@@ -1345,7 +1345,9 @@ function Dashboard({
   marketStatus,
   lastSyncTime,
   onSelectStock,
-  onOpenCalendar
+  onOpenCalendar,
+  isVisible = true,
+  hasOpenModal = false
 }) {
   const stocks = Array.isArray(rawStocks) ? rawStocks : [];
   const indices = (rawIndices && typeof rawIndices === 'object') ? rawIndices : {};
@@ -2221,7 +2223,7 @@ function Dashboard({
   // Pre-fetch historical data and broker analysis for top candidate stocks in the background
   // to prevent cold-start cache starvation for Day Prime Pick & Breakout verification
   useEffect(() => {
-    if (!Array.isArray(stocks) || stocks.length === 0) return;
+    if (!isVisible || hasOpenModal || !Array.isArray(stocks) || stocks.length === 0) return;
     let isMounted = true;
 
     // 1. Watched & alert stocks (like KBL)
@@ -2303,13 +2305,13 @@ function Dashboard({
       if (isMounted && didUpdate) {
         setBacktestCacheVersion(v => v + 1);
       }
-    }, 500);
+    }, 1500);
 
     return () => {
       isMounted = false;
       clearTimeout(warmTimer);
     };
-  }, [stocks, watchedOrAlertSymbols]);
+  }, [stocks, watchedOrAlertSymbols, isVisible, hasOpenModal]);
 
   // ── 🏆 MASTER AMALGAMATED BREAKOUT & PRIME PICK PIPELINE ──
   const verifiedSymbolsRef = useRef(new Set());

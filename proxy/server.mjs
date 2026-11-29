@@ -32,12 +32,13 @@ import { setMacroCache, getMacroCache } from './quant/macroCache.mjs';
 import syncRouter from './syncRouter.mjs';
 import { requireAdminSecret, isValidAdminRequest } from './middleware/requireAdminSecret.mjs';
 import { requirePortfolioAuth } from './middleware/requirePortfolioAuth.mjs';
-import radarRouter from './routes/radarRoutes.js';
+import radarRouter, { warmDualTierCache } from './routes/radarRoutes.js';
 import aiGuruRouter from './routes/aiGuruRoutes.mjs';
 import floorsheetHubRouter, { broadcastSseContracts } from './routes/floorsheetHubRoutes.mjs';
 import stockTelemetryRouter from './routes/stockTelemetryRoutes.mjs';
 import signalTrackRecordRouter from './routes/signalTrackRecordRoutes.mjs';
 import { dataFreshnessTracker } from './utils/dataFreshnessTracker.mjs';
+import { shouldWriteLatestBrokerMatrixSnapshot, readExistingSnapshotBusinessDate, atomicWriteFile, atomicWriteFileSync } from './utils/snapshotGuard.mjs';
 import {
   seedFromDiskVault,
   rebuildHotCache,
@@ -2282,10 +2283,11 @@ app.get(['/api/market-indices', '/api/indices'], async (req, res) => {
       const appNow = getAppNow();
       const todayIso = formatNptDateIso(appNow);
       const sessionDate = targetDate || indices.asOfDate || todayIso;
-      const intradayTicks = getIntradayTicksForToday(sessionDate);
-      const resolved = (intradayTicks.length > 0) ? reconcileNepseWithIntradayTicks(indices, intradayTicks, sessionDate) : indices;
+      const isHistoricalReq = Boolean(targetDate && targetDate !== todayIso) || Boolean(indices.isHistorical);
+      const intradayTicks = isHistoricalReq ? [] : getIntradayTicksForToday(sessionDate);
+      const resolved = (!isHistoricalReq && intradayTicks.length > 0) ? reconcileNepseWithIntradayTicks(indices, intradayTicks, sessionDate) : indices;
 
-      if (resolved.nepse && (!resolved.nepse.turnover || resolved.nepse.turnover <= 0 || resolved.nepse.turnover === 8570096748.35)) {
+      if (!isHistoricalReq && resolved.nepse && (!resolved.nepse.turnover || resolved.nepse.turnover <= 0 || resolved.nepse.turnover === 8570096748.35)) {
         const liveTurnover = getLiveMarketTurnover(resolved.asOfDate || sessionDate);
         if (liveTurnover > 0) {
           resolved.nepse.turnover = liveTurnover;
@@ -8611,12 +8613,22 @@ async function computeBrokerHeatmapPayload({ businessDate, fromDate, toDate, sec
         const result = cacheAndSerializeHeatmap(cacheKey, aggData, 'full_session_floorsheet_authentic');
         setImmediate(async () => {
           try {
-            const compactMatrix = JSON.stringify(aggData);
             const outPath = path.join(__dirname, 'data', 'broker_matrix_latest.json');
-            await fs.promises.writeFile(outPath, compactMatrix, 'utf8');
             const srcPath = path.join(process.cwd(), 'src', 'data', 'broker_matrix_latest.json');
-            if (fs.existsSync(path.dirname(srcPath))) {
-              await fs.promises.writeFile(srcPath, compactMatrix, 'utf8');
+            const latestDbDate = Array.isArray(aggData.availableDates) ? (aggData.availableDates[0] || '') : '';
+            const existingDate = readExistingSnapshotBusinessDate(srcPath) || readExistingSnapshotBusinessDate(outPath);
+            if (shouldWriteLatestBrokerMatrixSnapshot({
+              requestedDate: businessDate,
+              aggBusinessDate: aggData.businessDate,
+              latestDbDate,
+              existingLatestDate: existingDate,
+              allowSameDateOverwrite: Boolean(refresh),
+            })) {
+              const compactMatrix = JSON.stringify(aggData);
+              await atomicWriteFile(outPath, compactMatrix);
+              if (fs.existsSync(path.dirname(srcPath))) {
+                await atomicWriteFile(srcPath, compactMatrix);
+              }
             }
             const srcHistPath = path.join(process.cwd(), 'src', 'data', 'broker_matrices_historical.json');
             if (fs.existsSync(srcHistPath) && aggData.businessDate) {
@@ -8626,7 +8638,7 @@ async function computeBrokerHeatmapPayload({ businessDate, fromDate, toDate, sec
               const recentDates = Object.keys(histSeed).sort().reverse().slice(0, 5);
               const prunedSeed = {};
               for (const rd of recentDates) prunedSeed[rd] = histSeed[rd];
-              await fs.promises.writeFile(srcHistPath, JSON.stringify(prunedSeed), 'utf8');
+              await atomicWriteFile(srcHistPath, JSON.stringify(prunedSeed));
             }
           } catch (_) {}
         });
@@ -8695,14 +8707,24 @@ async function computeBrokerHeatmapPayload({ businessDate, fromDate, toDate, sec
     }
   }
 
-  // 2. Multi-day horizon or custom range: check SQLite ledger first!
-  if (db && (!sector || sector.toUpperCase() === 'ALL')) {
+  // 2. Multi-day horizon, sector filter, or custom range: check SQLite ledger first!
+  let requestedSymbols = symbolsParam ? symbolsParam.split(',').map(s => s.trim().toUpperCase()).filter(Boolean) : null;
+  if (!requestedSymbols && sector && sector.toUpperCase() !== 'ALL') {
+    const cleanSector = sector.replace(/[\s\-_]/g, '').toLowerCase();
+    requestedSymbols = Object.entries(stockMap || {})
+      .filter(([, meta]) => {
+        const sec = String(meta?.sector || '').replace(/[\s\-_]/g, '').toLowerCase();
+        return sec && (sec.includes(cleanSector) || cleanSector.includes(sec));
+      })
+      .map(([sym]) => String(sym).toUpperCase());
+  }
+  if (db && (!requestedSymbols || requestedSymbols.length > 0)) {
     const ledgerMulti = aggregateBrokerMatrixFromLedger({
       targetDate: businessDate,
       days,
       fromDate,
       toDate,
-      symbols: symbolsParam ? symbolsParam.split(',').map(s => s.trim().toUpperCase()).filter(Boolean) : null
+      symbols: requestedSymbols
     });
     if (ledgerMulti && Array.isArray(ledgerMulti.matrix) && ledgerMulti.matrix.length > 0) {
       ledgerMulti.availableDates = await getHeatmapAvailableDates();
@@ -9876,6 +9898,76 @@ async function scrapeShareSansarHistory(rawSymbol, startDate, endDate, size = 50
 // ============================================================
 app.get('/api/market/summary', async (req, res) => {
   try {
+    const reqDate = String(req.query.date || '').trim();
+    const appTodayIso = formatNptDateIso(getAppNow());
+    const isHistoricalDate = Boolean(reqDate && reqDate !== appTodayIso);
+
+    if (isHistoricalDate) {
+      const [histIndices] = await Promise.all([
+        getMarketIndicesInternal(reqDate).catch(() => null)
+      ]);
+      const agg = db.prepare(`
+        SELECT
+          SUM(total_turnover) AS turnover,
+          SUM(total_volume) AS volume,
+          COUNT(*) AS scrips
+        FROM daily_stock_summary
+        WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0
+      `).get(reqDate);
+      const txRow = db.prepare(`
+        SELECT COUNT(*) AS tx
+        FROM floorsheet_contracts
+        WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0
+      `).get(reqDate);
+      const prevDateRow = db.prepare(`
+        SELECT DISTINCT trade_date
+        FROM daily_stock_summary
+        WHERE trade_date < ? AND COALESCE(is_quarantined, 0) = 0 AND calendar_status != 'PARTIAL_SESSION'
+        ORDER BY trade_date DESC
+        LIMIT 1
+      `).get(reqDate);
+      const curRows = db.prepare(`
+        SELECT symbol, close_price, open_price
+        FROM daily_stock_summary
+        WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0
+      `).all(reqDate);
+      const prevRows = prevDateRow?.trade_date
+        ? db.prepare(`SELECT symbol, close_price FROM daily_stock_summary WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0`).all(prevDateRow.trade_date)
+        : [];
+      const prevMap = new Map(prevRows.map(r => [r.symbol, r.close_price]));
+      let adv = 0, dec = 0, unc = 0;
+      for (const r of curRows) {
+        const pc = prevMap.get(r.symbol) || r.open_price;
+        const diff = Number(r.close_price || 0) - Number(pc || 0);
+        if (diff > 0.001) adv++;
+        else if (diff < -0.001) dec++;
+        else unc++;
+      }
+
+      return res.json({
+        success: true,
+        isMockData: false,
+        isHistorical: true,
+        date: reqDate,
+        source: 'LEDGER - Historical Daily Summary',
+        data: {
+          nepseIndex: Number(histIndices?.nepse?.value || 0),
+          change: Number(histIndices?.nepse?.change ?? 0),
+          changePercent: Number(histIndices?.nepse?.pChange ?? 0),
+          totalTurnover: Number(agg?.turnover || histIndices?.nepse?.turnover || 0),
+          totalTradedShares: Number(agg?.volume || histIndices?.nepse?.volume || 0),
+          totalTransactions: Number(txRow?.tx || 0),
+          totalScrips: Number(agg?.scrips || 0),
+          totalStocks: Number(agg?.scrips || 0),
+          marketCapitalization: 0,
+          advances: (adv > 0 || dec > 0 || unc > 0) ? adv : null,
+          declines: (adv > 0 || dec > 0 || unc > 0) ? dec : null,
+          unchanged: (adv > 0 || dec > 0 || unc > 0) ? unc : null,
+          asOf: reqDate
+        }
+      });
+    }
+
     const isMarketOpen = Boolean(getCachedMarketStatus()?.isOpen || getCachedMarketStatus()?.isPreOpen);
     const withTimeout = (p, ms = 3500) => Promise.race([
       p,
@@ -12097,38 +12189,39 @@ app.get(['/api/macro/nrb-indicators', '/api/macro/indicators'], async (req, res)
   const cached = getCache(cacheKey);
   if (cached) return res.json({ success: true, data: cached, cached: true });
 
-  // ── Live IBOR scraping from ShareSansar ─────────────────────────────
+  // ── Live IBOR scraping in parallel (bounded 3.5s so offline mode never blocks sockets) ──
   let liveIbor = null;
   let liveRepoRate = null;
   let iborSource = 'baseline';
-  try {
-    const ssRes = await axios.get('https://www.sharesansar.com/banking', {
-      headers: HEADERS, timeout: 8000
-    });
-    const $ss = cheerio.load(ssRes.data);
-    const text = $ss('body').text().replace(/\s+/g, ' ');
-    const iborMatch = text.match(/inter.?bank[^0-9]*([0-9]+(?:\.[0-9]+)?)\s*%/i)
-      || text.match(/IBOR[^0-9]*([0-9]+(?:\.[0-9]+)?)\s*%/i)
-      || text.match(/weighted\s+avg[^0-9]*([0-9]+(?:\.[0-9]+)?)\s*%/i);
-    if (iborMatch) {
-      const v = parseFloat(iborMatch[1]);
-      if (v >= 0.1 && v < 30) { liveIbor = v; iborSource = 'sharesansar'; }
-    }
-    const repoMatch = text.match(/policy\s+repo[^0-9]*([0-9]+(?:\.[0-9]+)?)\s*%/i)
-      || text.match(/repo\s+rate[^0-9]*([0-9]+(?:\.[0-9]+)?)\s*%/i);
-    if (repoMatch) {
-      const v = parseFloat(repoMatch[1]);
-      if (v >= 0.1 && v < 20) liveRepoRate = v;
-    }
-  } catch (_) {}
 
-  // Try merolagani as second source
-  if (liveIbor === null) {
+  const [ssFetch, mlFetch] = await Promise.allSettled([
+    axios.get('https://www.sharesansar.com/banking', { headers: HEADERS, timeout: 3500 }),
+    axios.get('https://merolagani.com/BankingIndicator.aspx', { headers: HEADERS, timeout: 3500 })
+  ]);
+
+  if (ssFetch.status === 'fulfilled' && ssFetch.value?.data) {
     try {
-      const mlRes = await axios.get('https://merolagani.com/BankingIndicator.aspx', {
-        headers: HEADERS, timeout: 8000
-      });
-      const $ml = cheerio.load(mlRes.data);
+      const $ss = cheerio.load(ssFetch.value.data);
+      const text = $ss('body').text().replace(/\s+/g, ' ');
+      const iborMatch = text.match(/inter.?bank[^0-9]*([0-9]+(?:\.[0-9]+)?)\s*%/i)
+        || text.match(/IBOR[^0-9]*([0-9]+(?:\.[0-9]+)?)\s*%/i)
+        || text.match(/weighted\s+avg[^0-9]*([0-9]+(?:\.[0-9]+)?)\s*%/i);
+      if (iborMatch) {
+        const v = parseFloat(iborMatch[1]);
+        if (v >= 0.1 && v < 30) { liveIbor = v; iborSource = 'sharesansar'; }
+      }
+      const repoMatch = text.match(/policy\s+repo[^0-9]*([0-9]+(?:\.[0-9]+)?)\s*%/i)
+        || text.match(/repo\s+rate[^0-9]*([0-9]+(?:\.[0-9]+)?)\s*%/i);
+      if (repoMatch) {
+        const v = parseFloat(repoMatch[1]);
+        if (v >= 0.1 && v < 20) liveRepoRate = v;
+      }
+    } catch (_) {}
+  }
+
+  if (liveIbor === null && mlFetch.status === 'fulfilled' && mlFetch.value?.data) {
+    try {
+      const $ml = cheerio.load(mlFetch.value.data);
       const text = $ml('body').text().replace(/\s+/g, ' ');
       const iborMatch = text.match(/inter.?bank[^0-9]*([0-9]+(?:\.[0-9]+)?)\s*%/i)
         || text.match(/IBOR[^0-9]*([0-9]+(?:\.[0-9]+)?)\s*%/i);
@@ -16342,7 +16435,10 @@ const server = app.listen(PORT, '0.0.0.0', () => {
         isWarmingUp = false;
         warmupStage = 'Ready';
         console.log(`[Proxy] ⚡ Warmup complete in ${Math.round((Date.now() - warmupStartTime)/1000)}s! Server fully operational.`);
-        setImmediate(() => warmBrokerHeatmapCacheFromSnapshot().catch(() => {}));
+        setImmediate(() => {
+          warmBrokerHeatmapCacheFromSnapshot().catch(() => {});
+          warmDualTierCache().catch(() => {});
+        });
         // Inject dependencies so workers can run full-universe Entry/Exit Analyzer scan and live News/IPO alerts
         initWorkerDependencies({
           getPriceHistoryInternal,
@@ -16582,10 +16678,19 @@ const server = app.listen(PORT, '0.0.0.0', () => {
                 const aggData = aggregateMarketFloorsheet(fullTrades, targetDate);
                 if (Array.isArray(aggData?.matrix) && aggData.matrix.length > 0) {
                   const outPath = path.join(__dirname, 'data', 'broker_matrix_latest.json');
-                  fs.writeFileSync(outPath, JSON.stringify(aggData, null, 2), 'utf8');
                   const srcPath = path.join(process.cwd(), 'src', 'data', 'broker_matrix_latest.json');
-                  if (fs.existsSync(path.dirname(srcPath))) {
-                    fs.writeFileSync(srcPath, JSON.stringify(aggData, null, 2), 'utf8');
+                  const existingDate = readExistingSnapshotBusinessDate(srcPath) || readExistingSnapshotBusinessDate(outPath);
+                  if (shouldWriteLatestBrokerMatrixSnapshot({
+                    requestedDate: targetDate,
+                    aggBusinessDate: aggData.businessDate || targetDate,
+                    latestDbDate: (await getMarketTradingDates().catch(() => []))[0] || '',
+                    existingLatestDate: existingDate,
+                  })) {
+                    const serialized = JSON.stringify(aggData, null, 2);
+                    atomicWriteFileSync(outPath, serialized);
+                    if (fs.existsSync(path.dirname(srcPath))) {
+                      atomicWriteFileSync(srcPath, serialized);
+                    }
                   }
                   const srcHistPath = path.join(process.cwd(), 'src', 'data', 'broker_matrices_historical.json');
                   if (fs.existsSync(srcHistPath)) {
@@ -16595,7 +16700,7 @@ const server = app.listen(PORT, '0.0.0.0', () => {
                     const recentDates = Object.keys(histSeed).sort().reverse().slice(0, 5);
                     const prunedSeed = {};
                     for (const rd of recentDates) prunedSeed[rd] = histSeed[rd];
-                    fs.writeFileSync(srcHistPath, JSON.stringify(prunedSeed), 'utf8');
+                    atomicWriteFileSync(srcHistPath, JSON.stringify(prunedSeed));
                   }
                   console.log(`[auto-archiver] ✅ Dual-written broker matrix for ${targetDate} to proxy & src`);
                 }

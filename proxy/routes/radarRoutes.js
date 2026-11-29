@@ -19,6 +19,8 @@ import {
   getLedgerStatusInfo,
   getScripLedgerTelemetry,
   auditAntiDematDumpGuard,
+  computeRadarForTimeframe,
+  computeEarlyIgnitionForDate,
   db,
   rebuildSignalTrackRecord
 } from "../db/ledgerStore.js";
@@ -164,12 +166,15 @@ router.get(["/radar", "/radar/accumulation-distribution"], async (req, res) => {
  * Operator Capital Rotation & Pair-Trade Detector Helper
  * Matches each heavyweight broker's #1 Dumped Stock with its #1 Accumulated Stock
  */
-export function computeCapitalRotations(validDays = 30, brokerIdFilter = "ALL") {
-  const universe = HOT_CACHE.radarByTimeframe[validDays] || [];
+export function computeCapitalRotations(validDays = 30, brokerIdFilter = "ALL", universeOverride = null) {
+  const universe = Array.isArray(universeOverride) ? universeOverride : (HOT_CACHE.radarByTimeframe[validDays] || []);
   const brokerFlowMap = new Map();
 
   for (const s of universe) {
-    const sDiag = Map.prototype.get.call(HOT_CACHE.stockDiagnostics, `${s.symbol}_${validDays}`) || s;
+    const cachedDiag = Array.isArray(universeOverride)
+      ? null
+      : Map.prototype.get.call(HOT_CACHE.stockDiagnostics, `${s.symbol}_${validDays}`);
+    const sDiag = cachedDiag || s;
     if (!sDiag) continue;
     const smMeta = stockMap[s.symbol] || {};
     const symCompany = smMeta.name || s.name || sDiag.companyName || s.symbol;
@@ -263,6 +268,12 @@ router.get("/radar/broker-tracker", async (req, res) => {
   await ensureHotCacheReady();
   const rawDays = Number(req.query.days) || 30;
   const validDays = resolveValidTimeframe(rawDays, 30);
+  const requestedDate = String(req.query.date || "").trim();
+  const isHistoricalDate = Boolean(
+    requestedDate &&
+    /^\d{4}-\d{2}-\d{2}$/.test(requestedDate) &&
+    requestedDate !== HOT_CACHE.lastUpdatedDate
+  );
   const mode = String(req.query.mode || "ACCUMULATING").toUpperCase();
   const brokerIdFilter = String(req.query.brokerId || "ALL").trim().toUpperCase();
   const sectorFilter = String(req.query.sector || "ALL").trim();
@@ -273,12 +284,16 @@ router.get("/radar/broker-tracker", async (req, res) => {
   const brokerNumberMatch = (/^(?:#|broker\s*|b)?(\d{1,3})$/i.exec(search))?.[1] || null;
   const limit = req.query.limit === "ALL" || search ? 500 : Math.max(1, Number(req.query.limit) || 10);
 
-  const universe = HOT_CACHE.radarByTimeframe[validDays] || [];
+  const universe = isHistoricalDate
+    ? computeRadarForTimeframe(validDays, requestedDate)
+    : (HOT_CACHE.radarByTimeframe[validDays] || []);
   const results = [];
 
   for (const stock of universe) {
-    const cachedDiag = Map.prototype.get.call(HOT_CACHE.stockDiagnostics, `${stock.symbol}_${validDays}`);
-    const diag = cachedDiag || (brokerIdFilter !== "ALL" || brokerNumberMatch
+    const cachedDiag = isHistoricalDate
+      ? null
+      : Map.prototype.get.call(HOT_CACHE.stockDiagnostics, `${stock.symbol}_${validDays}`);
+    const diag = cachedDiag || (!isHistoricalDate && (brokerIdFilter !== "ALL" || brokerNumberMatch)
       ? HOT_CACHE.stockDiagnostics.get(`${stock.symbol}_${validDays}`)
       : stock) || stock;
     const smInfo = stockMap[stock.symbol] || {};
@@ -407,7 +422,7 @@ router.get("/radar/broker-tracker", async (req, res) => {
   }
 
   // ── Operator Capital Rotation & Pair-Trade Detector ──
-  const { capitalRotations } = computeCapitalRotations(validDays, brokerIdFilter);
+  const { capitalRotations } = computeCapitalRotations(validDays, brokerIdFilter, isHistoricalDate ? universe : null);
 
   // Dynamic Multi-Criteria Sorting
   results.sort((a, b) => {
@@ -454,13 +469,21 @@ router.get("/radar/broker-tracker", async (req, res) => {
  */
 const handleEarlyIgnition = async (req, res) => {
   await ensureHotCacheReady();
+  const requestedDate = String(req.query.date || "").trim();
+  const isHistoricalDate = Boolean(
+    requestedDate &&
+    /^\d{4}-\d{2}-\d{2}$/.test(requestedDate) &&
+    requestedDate !== HOT_CACHE.lastUpdatedDate
+  );
   const stageFilter = String(req.query.stage || "ALL").toUpperCase().trim();
   const minRvol = req.query.minRvol !== undefined && req.query.minRvol !== "" ? Number(req.query.minRvol) : 1.2;
   const maxOperatorMargin = req.query.maxOperatorMargin !== undefined && req.query.maxOperatorMargin !== "" ? Number(req.query.maxOperatorMargin) : 8.0;
   const sectorFilter = String(req.query.sector || "ALL").toUpperCase().trim();
   const limit = req.query.limit === "ALL" ? Infinity : Math.max(1, parseInt(req.query.limit, 10) || 15);
 
-  const allRecords = HOT_CACHE.earlyIgnition || [];
+  const allRecords = isHistoricalDate
+    ? computeEarlyIgnitionForDate(requestedDate)
+    : (HOT_CACHE.earlyIgnition || []);
 
   // Summary counts
   let primeEntryCount = 0;
@@ -1346,6 +1369,22 @@ router.get(["/radar/flowchart-v3", "/swing/flowchart-v3"], async (req, res) => {
 const dualTierCache = new Map();
 const dualTierInFlight = new Map();
 
+function computeAndCacheDualTier({ maxPrice = 650, minTurnover = 2500000 } = {}) {
+  const cacheKey = `${maxPrice}_${minTurnover}`;
+  const result = scanDualTierCandidates({ db, maxPrice, minTurnover, limit: 20 });
+  if (dualTierCache.size >= FLOWCHART_V3_CACHE_MAX_ENTRIES) {
+    const oldest = dualTierCache.keys().next().value;
+    if (oldest !== undefined) dualTierCache.delete(oldest);
+  }
+  dualTierCache.set(cacheKey, { at: Date.now(), data: result });
+  return result;
+}
+
+export async function warmDualTierCache() {
+  if (!db) return null;
+  return computeAndCacheDualTier({ maxPrice: 650, minTurnover: 2500000 });
+}
+
 /**
  * GET /api/radar/dual-tier & /api/swing/dual-tier
  * Serves walk-forward Dual-Tier Unbiased Break & Retest setups (Tier-1 Sniper 87.5% WR, Combined Dual-Tier 75.0% WR).
@@ -1368,15 +1407,7 @@ router.get(["/radar/dual-tier", "/swing/dual-tier"], async (req, res) => {
 
     let pending = dualTierInFlight.get(cacheKey);
     if (!pending) {
-      pending = Promise.resolve().then(() => {
-        const result = scanDualTierCandidates({ db, maxPrice, minTurnover, limit: 20 });
-        if (dualTierCache.size >= FLOWCHART_V3_CACHE_MAX_ENTRIES) {
-          const oldest = dualTierCache.keys().next().value;
-          if (oldest !== undefined) dualTierCache.delete(oldest);
-        }
-        dualTierCache.set(cacheKey, { at: Date.now(), data: result });
-        return result;
-      }).finally(() => {
+      pending = Promise.resolve().then(() => computeAndCacheDualTier({ maxPrice, minTurnover })).finally(() => {
         dualTierInFlight.delete(cacheKey);
       });
       dualTierInFlight.set(cacheKey, pending);

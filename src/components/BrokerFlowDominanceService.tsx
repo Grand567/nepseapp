@@ -7,6 +7,7 @@ import { exportMarketBrokerSurveillance } from '../utils/floorsheetExport';
 import { StatCard, InfoBanner, Insight, Spinner, TimeframeFilterBar } from './ui';
 import latestBrokerMatrix from '../data/broker_matrix_latest.json';
 import SessionDateDropdown from './SessionDateDropdown';
+import LoadingShimmerBar from './LoadingShimmerBar';
 
 let _histMatricesCache: Record<string, any> | null = null;
 let _histMatricesPromise: Promise<Record<string, any> | null> | null = null;
@@ -150,13 +151,18 @@ export function BrokerFlowDominanceService({
   date,
   availableDates: propAvailableDates,
   initialSymbol,
+  onDateChange,
+  hideSessionDatePicker = false,
 }: {
   mode?: 'flow' | 'dominance' | 'top10' | 'matching' | 'brokerWise' | 'stockRetention';
   selectedDate?: string;
   date?: string;
   availableDates?: string[];
   initialSymbol?: string;
+  onDateChange?: (d: string) => void;
+  hideSessionDatePicker?: boolean;
 }) {
+  const initialDateProp = selectedDate || date || '';
   const [activeMode, setActiveMode] = useState<'flow' | 'dominance' | 'top10' | 'matching' | 'brokerWise' | 'stockRetention'>(mode || 'flow');
   const [primaryHub, setPrimaryHub] = useState<'market' | 'broker' | 'stock'>(() => {
     if (mode === 'top10') return 'broker';
@@ -165,17 +171,17 @@ export function BrokerFlowDominanceService({
   });
   const [brokerSubView, setBrokerSubView] = useState<'today_trades' | 'holding_till_now'>('today_trades');
   const [timeframe, setTimeframe] = useState('1D');
-  const [sessionDateFilter, setSessionDateFilter] = useState(selectedDate || date || '');
+  const [sessionDateFilter, setSessionDateFilter] = useState(initialDateProp);
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
-  const [loading, setLoading] = useState<boolean>(!latestBrokerMatrix);
+  const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState('');
   const [mobileView, setMobileView] = useState<'cards' | 'table'>('cards');
   const [smartMoneyFilter, setSmartMoneyFilter] = useState<'ALL' | 'ACCUMULATION' | 'TRAP' | 'RETAIL'>('ALL');
   const [stocks, setStocks] = useState<any[]>([]);
   const [floorsheet, setFloorsheet] = useState<any[]>([]);
-  const [heatmapData, setHeatmapData] = useState<any>(() => latestBrokerMatrix || null);
+  const [heatmapData, setHeatmapData] = useState<any>(() => (!initialDateProp && latestBrokerMatrix ? latestBrokerMatrix : null));
   const [fetchedDates, setFetchedDates] = useState<string[]>([]);
   const [selectedBrokerModal, setSelectedBrokerModal] = useState<BrokerStat | null>(null);
   const [selectedTop10BrokerId, setSelectedTop10BrokerId] = useState<string>('58');
@@ -234,21 +240,22 @@ export function BrokerFlowDominanceService({
   }, [mode]);
 
   useEffect(() => {
-    const incoming = selectedDate || date;
-    if (incoming && incoming !== sessionDateFilter) {
-      setSessionDateFilter(incoming);
-    }
+    const incoming = selectedDate || date || '';
+    setSessionDateFilter((prev) => (prev !== incoming ? incoming : prev));
   }, [selectedDate, date]);
+
+  const updateSessionDate = (newDate: string) => {
+    setSessionDateFilter(newDate);
+    setFromDate('');
+    setToDate('');
+    onDateChange?.(newDate);
+  };
 
   // Load authoritative trading dates on mount
   useEffect(() => {
     fetchAvailableTradingDates().then(dates => {
       if (Array.isArray(dates) && dates.length > 0) {
         setFetchedDates(dates);
-        const newest = dates[0];
-        if (!selectedDate && !date && !sessionDateFilter && newest && heatmapData?.businessDate && newest > heatmapData.businessDate) {
-          setSessionDateFilter(newest);
-        }
       }
     }).catch(() => {});
   }, []);
@@ -672,6 +679,8 @@ export function BrokerFlowDominanceService({
     }
   };
 
+  const lastLoadedDateRef = useRef<string>(initialDateProp);
+
   const loadData = async (
     activeTf = timeframe,
     targetDate = sessionDateFilter || selectedDate || date || '',
@@ -679,87 +688,106 @@ export function BrokerFlowDominanceService({
     targetTo = toDate
   ) => {
     const reqSeq = ++loadDataSeqRef.current;
-    // Only show full loading spinner if we have zero data in memory
-    if (!heatmapData) setLoading(true);
+    const days = DAYS_MAP[activeTf] || 1;
+    const effDate = String(targetDate || '').trim();
+    const isDateSwitch = effDate !== lastLoadedDateRef.current;
+    lastLoadedDateRef.current = effDate;
+
+    // Show clean loading state whenever date changes (or zero data in memory) so stale wrong-date rows never display
+    if (!heatmapData || isDateSwitch || (effDate && heatmapData?.businessDate && heatmapData.businessDate !== effDate)) {
+      if (isDateSwitch && heatmapData && effDate !== (heatmapData?.businessDate || '')) {
+        setHeatmapData(null);
+      }
+      setLoading(true);
+    }
     setRefreshing(true);
 
     try {
-      const days = DAYS_MAP[activeTf] || 1;
-      const effDate = targetDate || sessionDate || latestTradingSession(new Date(), !isMarketOpen(new Date()));
+      let hmResolved = false;
 
-      // Immediate local baseline switch (0ms) from dynamically loaded historical matrices (ONLY when 1D and date matches)
-      const histMatricesMap = (days === 1 && effDate) ? await loadHistoricalMatricesSeed() : null;
-      const histSeed = (days === 1 && effDate && histMatricesMap) ? histMatricesMap[effDate] : null;
-      const histList: any[] = Array.isArray(histSeed?.matrix)
-        ? histSeed.matrix
-        : (histSeed?.matrix && typeof histSeed.matrix === 'object' ? Object.values(histSeed.matrix) : []);
-
-      if (days === 1 && histList.length > 0 && (!histSeed?.businessDate || histSeed.businessDate === effDate)) {
-        setHeatmapData({ ...histSeed, businessDate: effDate, matrix: histList });
-      } else if (days === 1 && latestBrokerMatrix && ((latestBrokerMatrix as any)?.businessDate === effDate || !targetDate) && Array.isArray((latestBrokerMatrix as any)?.matrix)) {
+      // Instant baseline for Latest 1D when no date filter is active
+      if (days === 1 && !effDate && !targetFrom && !targetTo && latestBrokerMatrix && Array.isArray((latestBrokerMatrix as any)?.matrix)) {
         setHeatmapData(latestBrokerMatrix);
+        hmResolved = true;
       }
 
-      // Fetch lightweight broker heatmap and market live data first (ultra-fast, <200ms)
-      const [liveDataRes, hmRes, summaryMapRes] = await Promise.allSettled([
+      // Non-blocking opportunistic seed check for 1D historical date (never blocks network fetch)
+      if (days === 1 && effDate && !targetFrom && !targetTo) {
+        loadHistoricalMatricesSeed().then((histMatricesMap) => {
+          if (reqSeq !== loadDataSeqRef.current || hmResolved || !histMatricesMap) return;
+          const histSeed = histMatricesMap[effDate];
+          const histList: any[] = Array.isArray(histSeed?.matrix)
+            ? histSeed.matrix
+            : (histSeed?.matrix && typeof histSeed.matrix === 'object' ? Object.values(histSeed.matrix) : []);
+          if (histList.length > 0 && (!histSeed?.businessDate || histSeed.businessDate === effDate)) {
+            setHeatmapData({ ...histSeed, businessDate: effDate, matrix: histList });
+          }
+        }).catch(() => {});
+      }
+
+      // Fire primary broker heatmap immediately without waiting for slow secondary calls
+      const hmPromise = fetchBrokerHeatmap({ days, date: effDate, fromDate: targetFrom, toDate: targetTo })
+        .then((hmVal) => {
+          if (reqSeq !== loadDataSeqRef.current) return null;
+          const hmData = hmVal?.data || hmVal;
+          const hmList: any[] = Array.isArray(hmData?.matrix)
+            ? hmData.matrix
+            : (hmData?.matrix && typeof hmData.matrix === 'object' ? Object.values(hmData.matrix) : []);
+          if (hmList.length > 0) {
+            hmResolved = true;
+            setHeatmapData({ ...hmData, matrix: hmList });
+            setSelectedBrokerModal(prev => {
+              if (!prev) return null;
+              const prevId = String(prev.brokerId || '').replace(/^0+/, '');
+              const found = hmList.find((b: any) => String(b.broker || b.brokerId || '').replace(/^0+/, '') === prevId);
+              if (!found) return prev;
+              return {
+                ...prev,
+                buyAmount: Math.round(Number(found.totalBuy || 0)),
+                sellAmount: Math.round(Number(found.totalSell || 0)),
+                netFlow: Math.round(Number(found.netFlow != null ? found.netFlow : ((found.totalBuy || 0) - (found.totalSell || 0)))),
+                totalTrades: Number(found.totalTrades || prev.totalTrades),
+                topStock: found.topStock || prev.topStock,
+                bias: found.bias || prev.bias,
+                topAccumulation: found.topAccumulation || prev.topAccumulation,
+                topDistribution: found.topDistribution || prev.topDistribution,
+                topByNetQty: found.topByNetQty || prev.topByNetQty,
+                topByGrossBuyAmt: found.topByGrossBuyAmt || prev.topByGrossBuyAmt,
+                topByGrossBuyQty: found.topByGrossBuyQty || prev.topByGrossBuyQty,
+                topDistByNetQty: found.topDistByNetQty || prev.topDistByNetQty,
+                topDistByGrossSellAmt: found.topDistByGrossSellAmt || prev.topDistByGrossSellAmt,
+                topDistByGrossSellQty: found.topDistByGrossSellQty || prev.topDistByGrossSellQty,
+                scrips: found.scrips || prev.scrips
+              };
+            });
+          } else if (!effDate && !hmResolved && latestBrokerMatrix && Array.isArray((latestBrokerMatrix as any)?.matrix)) {
+            hmResolved = true;
+            setHeatmapData(latestBrokerMatrix);
+          }
+          return hmData;
+        })
+        .catch(() => null);
+
+      const stocksPromise = Promise.allSettled([
         loadNepseData(effDate),
-        fetchBrokerHeatmap({ days, date: effDate, fromDate: targetFrom, toDate: targetTo }),
         fetchMarketWideBrokerSummaryMap(days, { date: effDate })
-      ]);
-
-      if (reqSeq !== loadDataSeqRef.current) return;
-
-      if (liveDataRes.status === 'fulfilled') {
-        const liveStocks = liveDataRes.value?.stocks || [];
-        if (summaryMapRes.status === 'fulfilled' && summaryMapRes.value && typeof summaryMapRes.value === 'object') {
-          setStocks(liveStocks.map((st: any) => {
-            const sym = st.symbol;
-            const bSummary = summaryMapRes.value[sym];
-            return bSummary ? { ...st, brokerAnalysis: bSummary, realBrokerAnalysis: bSummary } : st;
-          }));
-        } else {
-          setStocks(liveStocks);
+      ]).then(([liveDataRes, summaryMapRes]) => {
+        if (reqSeq !== loadDataSeqRef.current) return;
+        if (liveDataRes.status === 'fulfilled') {
+          const liveStocks = liveDataRes.value?.stocks || [];
+          if (summaryMapRes.status === 'fulfilled' && summaryMapRes.value && typeof summaryMapRes.value === 'object') {
+            setStocks(liveStocks.map((st: any) => {
+              const sym = st.symbol;
+              const bSummary = summaryMapRes.value[sym];
+              return bSummary ? { ...st, brokerAnalysis: bSummary, realBrokerAnalysis: bSummary } : st;
+            }));
+          } else {
+            setStocks(liveStocks);
+          }
         }
-      }
+      });
 
-      const hmData = hmRes.status === 'fulfilled' ? (hmRes.value?.data || hmRes.value) : null;
-      const hmList: any[] = Array.isArray(hmData?.matrix)
-        ? hmData.matrix
-        : (hmData?.matrix && typeof hmData.matrix === 'object' ? Object.values(hmData.matrix) : []);
-
-      if (hmList.length > 0) {
-        setHeatmapData({ ...hmData, matrix: hmList });
-        // Live-sync modal if currently open!
-        setSelectedBrokerModal(prev => {
-          if (!prev) return null;
-          const prevId = String(prev.brokerId || '').replace(/^0+/, '');
-          const found = hmList.find((b: any) => String(b.broker || b.brokerId || '').replace(/^0+/, '') === prevId);
-          if (!found) return prev;
-          return {
-            ...prev,
-            buyAmount: Math.round(Number(found.totalBuy || 0)),
-            sellAmount: Math.round(Number(found.totalSell || 0)),
-            netFlow: Math.round(Number(found.netFlow != null ? found.netFlow : ((found.totalBuy || 0) - (found.totalSell || 0)))),
-            totalTrades: Number(found.totalTrades || prev.totalTrades),
-            topStock: found.topStock || prev.topStock,
-            bias: found.bias || prev.bias,
-            topAccumulation: found.topAccumulation || prev.topAccumulation,
-            topDistribution: found.topDistribution || prev.topDistribution,
-            topByNetQty: found.topByNetQty || prev.topByNetQty,
-            topByGrossBuyAmt: found.topByGrossBuyAmt || prev.topByGrossBuyAmt,
-            topByGrossBuyQty: found.topByGrossBuyQty || prev.topByGrossBuyQty,
-            topDistByNetQty: found.topDistByNetQty || prev.topDistByNetQty,
-            topDistByGrossSellAmt: found.topDistByGrossSellAmt || prev.topDistByGrossSellAmt,
-            topDistByGrossSellQty: found.topDistByGrossSellQty || prev.topDistByGrossSellQty,
-            scrips: found.scrips || prev.scrips
-          };
-        });
-      } else if (days === 1 && histList.length > 0 && (!histSeed?.businessDate || histSeed.businessDate === effDate)) {
-        setHeatmapData({ ...histSeed, businessDate: effDate, matrix: histList });
-      } else if (!targetDate && latestBrokerMatrix && Array.isArray((latestBrokerMatrix as any)?.matrix)) {
-        // Safe fallback: only if no specific historical date was picked
-        setHeatmapData(latestBrokerMatrix);
-      }
+      await Promise.allSettled([hmPromise, stocksPromise]);
 
       // Fetch floorsheet sample for bilateral deals asynchronously in background (sane size: 250 rows instead of 100k)
       fetchRealFloorsheet(null, effDate, 1, 250, { days, fromDate: targetFrom, toDate: targetTo })
@@ -1649,6 +1677,7 @@ export function BrokerFlowDominanceService({
 
   return (
     <div className="w-full max-w-7xl mx-auto px-1 py-1.5 sm:px-4 sm:py-5 space-y-3 sm:space-y-4 min-w-0 overflow-x-hidden">
+      <LoadingShimmerBar active={Boolean(loading)} />
       {/* ── 3-PILLAR MASTER WORKSTATION HEADER ── */}
       <div className="flex flex-col gap-3 bg-slate-900/90 p-3 sm:p-4 rounded-2xl border border-slate-800 shadow-xl w-full min-w-0">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 border-b border-slate-800/80 pb-3">
@@ -1657,6 +1686,12 @@ export function BrokerFlowDominanceService({
               <span className="px-2 py-0.5 rounded-md bg-blue-500/15 border border-blue-500/30 text-blue-400 font-mono text-[10px] font-black uppercase">
                 Institutional Telemetry
               </span>
+              {loading && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-500/30 text-sky-300 text-[10px] font-bold">
+                  <RefreshCw className="w-3 h-3 animate-spin" />
+                  <span>Syncing…</span>
+                </span>
+              )}
               <h2 className="text-sm sm:text-base font-extrabold text-white tracking-wide truncate">
                 Institutional Broker Flow &amp; Accumulation Workstation
               </h2>
@@ -2020,9 +2055,7 @@ export function BrokerFlowDominanceService({
           timeframes={['1D', '1W', '15D', '1M', '2M', '3M', '6M', '1Y', 'ALL']}
           onSelectTimeframe={(tf) => {
             setTimeframe(tf);
-            setSessionDateFilter('');
-            setFromDate('');
-            setToDate('');
+            updateSessionDate('');
           }}
           onRefresh={handleRefresh}
           isRefreshing={refreshing}
@@ -2030,29 +2063,23 @@ export function BrokerFlowDominanceService({
 
         {/* Historical Session Date Picker & Custom Date Range */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-800 bg-slate-900/60 p-2.5 text-xs">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-slate-400 font-bold flex items-center gap-1.5">
-              📅 Historical Session:
-            </span>
-            <SessionDateDropdown
-              selectedSessionDate={sessionDateFilter}
-              value={sessionDateFilter}
-              onSelectDate={(newDate: string) => {
-                setSessionDateFilter(newDate);
-                setFromDate('');
-                setToDate('');
-              }}
-              onChange={(newDate: string) => {
-                setSessionDateFilter(newDate);
-                setFromDate('');
-                setToDate('');
-              }}
-              availableDates={availableDates}
-              latestLabel={`Latest Session (${sessionDate})`}
-              placeholder={`Latest Session (${sessionDate})`}
-              label=""
-            />
-          </div>
+          {!hideSessionDatePicker && (
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-slate-400 font-bold flex items-center gap-1.5">
+                📅 Historical Session:
+              </span>
+              <SessionDateDropdown
+                selectedSessionDate={sessionDateFilter}
+                value={sessionDateFilter}
+                onSelectDate={updateSessionDate}
+                onChange={updateSessionDate}
+                availableDates={availableDates}
+                latestLabel={`Latest Session (${sessionDate})`}
+                placeholder={`Latest Session (${sessionDate})`}
+                label=""
+              />
+            </div>
+          )}
 
           {/* Custom Date Range Selector */}
           <div className="flex items-center gap-2 flex-wrap">
@@ -2642,28 +2669,26 @@ export function BrokerFlowDominanceService({
 
               {/* Dropdown Selector */}
               <div className="flex items-center gap-2.5 flex-wrap">
-                <div className="flex items-center gap-1.5">
-                  <label className="text-[11px] font-semibold text-slate-400 shrink-0">📅 Session:</label>
-                  <SessionDateDropdown
-                    selectedSessionDate={sessionDateFilter}
-                    value={sessionDateFilter}
-                    onSelectDate={(newDate: string) => {
-                      setSessionDateFilter(newDate);
-                    }}
-                    onChange={(newDate: string) => {
-                      setSessionDateFilter(newDate);
-                    }}
-                    availableDates={availableDates}
-                    latestLabel={`Latest Session (${sessionDate})`}
-                    placeholder={`Latest Session (${sessionDate})`}
-                    label=""
-                  />
-                </div>
+                {!hideSessionDatePicker && (
+                  <div className="flex items-center gap-1.5">
+                    <label className="text-[11px] font-semibold text-slate-400 shrink-0">📅 Session:</label>
+                    <SessionDateDropdown
+                      selectedSessionDate={sessionDateFilter}
+                      value={sessionDateFilter}
+                      onSelectDate={updateSessionDate}
+                      onChange={updateSessionDate}
+                      availableDates={availableDates}
+                      latestLabel={`Latest Session (${sessionDate})`}
+                      placeholder={`Latest Session (${sessionDate})`}
+                      label=""
+                    />
+                  </div>
+                )}
                 <div className="flex items-center gap-1.5">
                   <label className="text-[11px] font-semibold text-slate-400 shrink-0">Broker:</label>
                   <select
                     value={selectedTop10BrokerId}
-                    onChange={(e) => setSelectedTop10BrokerId(e.target.value)}
+                    onChange={(e) => handleSelectBroker(e.target.value)}
                     className="bg-slate-950 border border-slate-700 hover:border-slate-600 text-white text-xs font-bold rounded-xl px-3 py-1.5 focus:outline-none focus:ring-1 focus:ring-amber-500 cursor-pointer"
                   >
                     {brokerFlowList.map((b) => (
@@ -2697,7 +2722,7 @@ export function BrokerFlowDominanceService({
                   <button
                     key={pill.id}
                     type="button"
-                    onClick={() => setSelectedTop10BrokerId(pill.id)}
+                    onClick={() => handleSelectBroker(pill.id)}
                     className={`px-2.5 py-1 rounded-xl text-xs font-bold transition shrink-0 cursor-pointer flex items-center gap-1 ${
                       isSelected
                         ? 'bg-amber-500 text-slate-950 shadow-md font-black'
@@ -3901,7 +3926,7 @@ export function BrokerFlowDominanceService({
               type="button"
               onClick={() => {
                 setRetentionViewType('byBroker');
-                loadBrokerRetention(selectedRetentionBrokerId);
+                loadBrokerRetention(selectedRetentionBrokerId, sessionDateFilter);
               }}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black transition cursor-pointer ${
                 retentionViewType === 'byBroker'
@@ -3923,10 +3948,7 @@ export function BrokerFlowDominanceService({
                     <label className="text-xs font-bold text-slate-400 shrink-0">Select Broker:</label>
                     <select
                       value={selectedRetentionBrokerId}
-                      onChange={(e) => {
-                        setSelectedRetentionBrokerId(e.target.value);
-                        loadBrokerRetention(e.target.value);
-                      }}
+                      onChange={(e) => handleSelectBroker(e.target.value)}
                       className="bg-slate-950 border border-slate-700 hover:border-slate-600 text-white text-xs font-bold rounded-xl px-3 py-1.5 focus:outline-none focus:ring-1 focus:ring-purple-500 cursor-pointer font-mono"
                     >
                       {brokerFlowList.map((b) => (
@@ -3954,10 +3976,7 @@ export function BrokerFlowDominanceService({
                       <button
                         key={pill.id}
                         type="button"
-                        onClick={() => {
-                          setSelectedRetentionBrokerId(pill.id);
-                          loadBrokerRetention(pill.id);
-                        }}
+                        onClick={() => handleSelectBroker(pill.id)}
                         className={`px-2 py-0.5 rounded-lg text-xs font-mono font-black transition cursor-pointer ${
                           selectedRetentionBrokerId === pill.id
                             ? 'bg-purple-600 text-white shadow-md shadow-purple-600/30'
@@ -3974,7 +3993,7 @@ export function BrokerFlowDominanceService({
                 <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
                   <button
                     type="button"
-                    onClick={() => loadBrokerRetention(selectedRetentionBrokerId)}
+                    onClick={() => loadBrokerRetention(selectedRetentionBrokerId, sessionDateFilter)}
                     disabled={loadingBrokerRetention}
                     className="flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-950 hover:bg-slate-800 text-slate-300 border border-slate-800 transition cursor-pointer disabled:opacity-50"
                   >
@@ -4478,9 +4497,8 @@ export function BrokerFlowDominanceService({
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  setSelectedRetentionBrokerId(String(brokerId));
                                   setRetentionViewType('byBroker');
-                                  loadBrokerRetention(String(brokerId));
+                                  handleSelectBroker(String(brokerId));
                                 }}
                                 className="px-2 py-1 rounded-lg text-[10px] font-bold bg-purple-500/20 text-purple-300 border border-purple-500/30 hover:bg-purple-500/30 transition cursor-pointer"
                                 title={`Inspect Broker #${brokerId} all-time net portfolio`}
@@ -4600,9 +4618,8 @@ export function BrokerFlowDominanceService({
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            setSelectedRetentionBrokerId(String(brokerId));
                             setRetentionViewType('byBroker');
-                            loadBrokerRetention(String(brokerId));
+                            handleSelectBroker(String(brokerId));
                           }}
                           className="flex-1 py-1.5 rounded-xl text-[11px] font-bold bg-purple-600/20 text-purple-300 border border-purple-500/30 hover:bg-purple-600/30 transition text-center cursor-pointer"
                         >

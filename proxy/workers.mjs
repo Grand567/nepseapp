@@ -29,6 +29,7 @@ import { downloadAndArchiveDailyFloorsheet, exportCumulativeBrokerLedger, syncBr
 import { runCalendarGuardedDailyTransition } from './utils/rollingLedgerEngine.mjs';
 import { compileTodayStaticAnalytics, initTodayTickStream, tickEventEmitter } from './utils/todayDataEngine.mjs';
 import { compileHistoricalSubfiles } from './utils/historicalSubfilesEngine.mjs';
+import { shouldWriteLatestBrokerMatrixSnapshot, readExistingSnapshotBusinessDate, atomicWriteFileSync } from './utils/snapshotGuard.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -631,8 +632,16 @@ export async function runPostMarketCloseAnalysis(force = false) {
           const aggData = aggregateMarketFloorsheet(fullTrades, targetDate);
           const proxyPath = path.join(__dirname, 'data', 'broker_matrix_latest.json');
           const srcPath = path.resolve(__dirname, '..', 'src', 'data', 'broker_matrix_latest.json');
-          fs.writeFileSync(proxyPath, JSON.stringify(aggData, null, 2), 'utf8');
-          fs.writeFileSync(srcPath, JSON.stringify(aggData, null, 2), 'utf8');
+          const existingDate = readExistingSnapshotBusinessDate(srcPath) || readExistingSnapshotBusinessDate(proxyPath);
+          if (shouldWriteLatestBrokerMatrixSnapshot({
+            requestedDate: targetDate,
+            aggBusinessDate: aggData.businessDate || targetDate,
+            existingLatestDate: existingDate,
+          })) {
+            const serialized = JSON.stringify(aggData, null, 2);
+            atomicWriteFileSync(proxyPath, serialized);
+            atomicWriteFileSync(srcPath, serialized);
+          }
 
           const histPath = path.resolve(__dirname, '..', 'src', 'data', 'broker_matrices_historical.json');
           if (fs.existsSync(histPath)) {
@@ -643,7 +652,7 @@ export async function runPostMarketCloseAnalysis(force = false) {
               const recentDates = Object.keys(histData).sort().reverse().slice(0, 5);
               const prunedSeed = {};
               for (const rd of recentDates) prunedSeed[rd] = histData[rd];
-              fs.writeFileSync(histPath, JSON.stringify(prunedSeed), 'utf8');
+              atomicWriteFileSync(histPath, JSON.stringify(prunedSeed));
             } catch (hErr) {
               console.warn('[Post-Market Worker] broker_matrices_historical seed notice:', hErr.message);
             }

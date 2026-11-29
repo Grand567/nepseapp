@@ -12,12 +12,16 @@ interface FloorsheetServiceTabProps {
   onSelectSymbol?: (symbol: string) => void;
   selectedDate?: string;
   date?: string;
+  onDateChange?: (d: string) => void;
+  hideSessionDatePicker?: boolean;
 }
 
 export const FloorsheetServiceTab: React.FC<FloorsheetServiceTabProps> = ({
   onSelectSymbol,
   selectedDate: propSelectedDate,
   date: propDate,
+  onDateChange,
+  hideSessionDatePicker = false,
 }) => {
   const initialDate = propSelectedDate || propDate || "";
   const [data, setData] = useState<FloorsheetHubApiResponse | null>(null);
@@ -30,6 +34,11 @@ export const FloorsheetServiceTab: React.FC<FloorsheetServiceTabProps> = ({
       setSelectedDate(nextDate);
     }
   }, [propSelectedDate, propDate]);
+
+  const handleDateChange = (nextDate: string) => {
+    setSelectedDate(nextDate);
+    onDateChange?.(nextDate);
+  };
 
   // Filter States
   const [symbolInput, setSymbolInput] = useState<string>("");
@@ -130,19 +139,21 @@ export const FloorsheetServiceTab: React.FC<FloorsheetServiceTabProps> = ({
 
       {/* Sticky Multi-Dimensional Filter Bar */}
       <div className="sticky top-0 z-20 bg-slate-900/95 backdrop-blur border-b border-slate-800 px-4 py-2.5 flex flex-wrap items-center gap-2.5 text-xs">
-        <select
-          value={selectedDate}
-          onChange={(e) => {
-            triggerHaptic(25);
-            setSelectedDate(e.target.value);
-          }}
-          className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-indigo-300 font-medium cursor-pointer"
-        >
-          <option value="">Latest Session ({data?.asOfDate || "Today"})</option>
-          {Array.isArray(data?.availableDates) && data.availableDates.map(dt => (
-            <option key={dt} value={dt}>{dt}</option>
-          ))}
-        </select>
+        {!hideSessionDatePicker && (
+          <select
+            value={selectedDate}
+            onChange={(e) => {
+              triggerHaptic(25);
+              handleDateChange(e.target.value);
+            }}
+            className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-indigo-300 font-medium cursor-pointer"
+          >
+            <option value="">Latest Session ({data?.asOfDate || "Today"})</option>
+            {Array.isArray(data?.availableDates) && data.availableDates.map(dt => (
+              <option key={dt} value={dt}>{dt}</option>
+            ))}
+          </select>
+        )}
         <input
           type="text"
           placeholder="Scrip (e.g. NABIL)"

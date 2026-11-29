@@ -156,6 +156,7 @@ export default function NepseAgentDashboard({
 
   const verdictStyle = getVerdictStyle(agentResult?.verdict || dossier?.executionPlan?.stance);
   const VerdictIcon = verdictStyle.icon;
+  const activeModelOption = MODEL_OPTIONS.find((m) => m.id === selectedModel) || MODEL_OPTIONS[0];
 
   return (
     <div className="w-full max-w-7xl mx-auto px-1 py-1.5 sm:px-4 sm:py-5 flex flex-col gap-3 sm:gap-4 text-slate-100">
@@ -197,16 +198,28 @@ export default function NepseAgentDashboard({
                   fontWeight: 800,
                   padding: '2px 8px',
                   borderRadius: 12,
+                  background: 'rgba(16, 185, 129, 0.16)',
+                  color: '#34d399',
+                  border: '1px solid rgba(16, 185, 129, 0.35)',
+                  letterSpacing: '0.04em'
+                }}>
+                  {symbol}
+                </span>
+                <span style={{
+                  fontSize: 12,
+                  fontWeight: 800,
+                  padding: '2px 8px',
+                  borderRadius: 12,
                   background: 'rgba(59, 130, 246, 0.18)',
                   color: '#93c5fd',
                   border: '1px solid rgba(59, 130, 246, 0.35)',
                   letterSpacing: '0.04em'
                 }}>
-                  GEMINI 3.1 PRO CASCADE
+                  {activeModelOption.label.toUpperCase()} • {activeModelOption.badge.toUpperCase()}
                 </span>
               </div>
               <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 2 }}>
-                Deterministic quantitative aggregator & institutional market reasoning
+                Deterministic quantitative aggregator &amp; institutional market reasoning • Focus: {customQuery}
               </div>
             </div>
           </div>
@@ -382,7 +395,7 @@ export default function NepseAgentDashboard({
           alignItems: 'center',
           gap: 12
         }}>
-          <RefreshCw style={{ width: 18, height: 18, color: '#60a5fa', animation: 'spin 1s linear infinite', flexShrink: 0 }} />
+          <RefreshCw className="animate-spin" style={{ width: 18, height: 18, color: '#60a5fa', animation: 'spin 1s linear infinite', flexShrink: 0 }} />
           <div>
             <div style={{ fontSize: 13, fontWeight: 800, color: '#f8fafc' }}>
               {loadingStep || 'Executing NEPSE Agent reasoning loop...'}
@@ -534,7 +547,12 @@ export default function NepseAgentDashboard({
             }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 <Sparkles style={{ width: 12, height: 12, color: '#a855f7' }} />
-                <span>Model: <strong style={{ color: '#c084fc' }}>{agentResult?.meta?.modelUsed || selectedModel}</strong></span>
+                <span>
+                  Model: <strong style={{ color: '#c084fc' }}>{activeModelOption.label}</strong>
+                  {agentResult?.meta?.modelUsed && agentResult.meta.modelUsed !== selectedModel && (
+                    <span style={{ color: '#94a3b8', marginLeft: 6 }}>(Last run: {agentResult.meta.modelUsed})</span>
+                  )}
+                </span>
                 {agentResult?.meta?.isAiOffline && (
                   <span style={{ color: '#fbbf24', marginLeft: 6 }}>[Deterministic Quant Mode]</span>
                 )}

@@ -410,8 +410,8 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
   'gdp-vs-nepse': GdpVsNepseMacroService as ComponentType,
 
   // Trader's Zone
-  'decision-probability': () => (
-    <UniversalScreener sortFn={(a, b) => (b.dpi || 0) - (a.dpi || 0)} filterFn={(s) => (s.dpi || 0) >= 50}
+  'decision-probability': (props: any) => (
+    <UniversalScreener {...props} sortFn={(a, b) => (b.dpi || 0) - (a.dpi || 0)} filterFn={(s) => (s.dpi || 0) >= 50}
       customCols={[
         { key: 'dpi', label: 'DPI', align: 'right', bold: true, format: (v) => (v != null ? `${Number(v).toFixed(0)}/100` : '50/100'), colorFn: (v) => (v >= 70 ? '#16a34a' : v >= 50 ? '#38bdf8' : '#d97706') },
         { key: 'dpiDecision', label: 'Verdict', align: 'left', bold: true, colorFn: (v) => (v?.includes('Buy') ? '#16a34a' : v?.includes('Sell') ? '#dc2626' : '#94a3b8') },
@@ -419,8 +419,8 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
       banner={{ type: 'success', text: 'AI Decision Probability Index — 15+ quantitative signals (Smart Money flow, Technical momentum, Fundamentals, and Lock-in supply risk) fused into a 0–100 probability index.' }}
       insight="Stocks scoring above 70 DPI demonstrate high probability of positive follow-through. Combine with strict 5–7% stop-loss." />
   ),
-  'ai-momentum': () => (
-    <UniversalScreener filterFn={(s) => s.pChange >= 2 && s.volumeSurgeRatio >= 1.3}
+  'ai-momentum': (props: any) => (
+    <UniversalScreener {...props} filterFn={(s) => s.pChange >= 2 && s.volumeSurgeRatio >= 1.3}
       sortFn={(a, b) => (b.pChange * (b.volumeSurgeRatio || 1)) - (a.pChange * (a.volumeSurgeRatio || 1))}
       customCols={[{ key: 'volumeSurgeRatio', label: 'Vol ×', align: 'right', bold: true, format: (v) => (v ? `${v.toFixed(1)}×` : '1.0×') }]}
       banner={{ type: 'success', text: 'Momentum with volume confirmation. Wired to /top-gainer + /PriceVolume.' }}
@@ -428,8 +428,8 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
   ),
   'breakout-stocks': BreakoutTrapRadar,
   'breakout-trap-radar': BreakoutTrapRadar,
-  'volume-shockers': () => (
-    <UniversalScreener filterFn={(s) => s.isVolumeShocker} sortFn={(a, b) => b.volumeZScore - a.volumeZScore}
+  'volume-shockers': (props: any) => (
+    <UniversalScreener {...props} filterFn={(s) => s.isVolumeShocker} sortFn={(a, b) => b.volumeZScore - a.volumeZScore}
       customCols={[
         { key: 'volumeSurgeRatio', label: 'Vol Surge', align: 'right', bold: true, format: (v) => (v ? `${Number(v).toFixed(1)}×` : '1.0×') },
         { key: 'volumeZScore', label: 'Z-Score', align: 'right', bold: true, format: (v) => (v != null ? `${Number(v).toFixed(1)}σ` : '0.0σ'), colorFn: (v) => (Number(v) >= 2.0 ? '#16a34a' : '#d97706') }
@@ -438,8 +438,8 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
       insight="Z-score above 2σ = 95% statistical significance. Check news + broker flow before chasing." />
   ),
   'technical-ratings': TechnicalRatingsGaugeService as ComponentType,
-  'players-choices': () => (
-    <UniversalScreener
+  'players-choices': (props: any) => (
+    <UniversalScreener {...props}
       filterFn={(s) => isPureNepseEquity(s) && Number(s.turnover || 0) >= 5000000 && Number(s.pChange || 0) > 0 && (Number(s.nbar || 0) >= 1.05 || Number(s.adRatio || 0) >= 0.05 || Number(s.bcr3BuyPct || 0) >= 30 || Number(s.stealthAccumulation || 0) >= 55)}
       sortFn={(a, b) => b.turnover - a.turnover}
       customCols={[
@@ -449,8 +449,8 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
       banner={{ type: 'success', text: 'Institutional favorites with positive net broker accumulation. Wired to /turnover + 100% floorsheet telemetry.' }}
       insight="Follow smart-money turnover with positive broker accumulation for consistent outperformance." />
   ),
-  'circuit-setup': () => (
-    <UniversalScreener hideTimeframe={true} filterFn={(s) => Math.abs(s.pChange) >= 12} sortFn={(a, b) => Math.abs(b.pChange) - Math.abs(a.pChange)}
+  'circuit-setup': (props: any) => (
+    <UniversalScreener {...props} hideTimeframe={true} filterFn={(s) => Math.abs(s.pChange) >= 12} sortFn={(a, b) => Math.abs(b.pChange) - Math.abs(a.pChange)}
       customCols={[
         {
           key: 'pChange',
@@ -478,8 +478,8 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
   ),
   'candlestick-patterns': CandlestickPatternScannerService as ComponentType,
   'candlestick-pattern': CandlestickPatternScannerService as ComponentType,
-  'consolidating-stocks': () => (
-    <UniversalScreener filterFn={(s) => Math.abs(s.pChange) < 1 && s.volume > 5000} sortFn={(a, b) => b.volume - a.volume}
+  'consolidating-stocks': (props: any) => (
+    <UniversalScreener {...props} filterFn={(s) => Math.abs(s.pChange) < 1 && s.volume > 5000} sortFn={(a, b) => b.volume - a.volume}
       customCols={[
         {
           key: 'dayRange',
@@ -498,24 +498,24 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
       banner={{ type: 'info', text: 'Coiled springs: tight range + healthy volume. Wired to /trading-average.' }}
       insight="Set alerts for a +3% breakout with 1.5× volume." />
   ),
-  'consolidating': () => (
-    <UniversalScreener filterFn={(s) => Math.abs(s.pChange) < 1}
+  'consolidating': (props: any) => (
+    <UniversalScreener {...props} filterFn={(s) => Math.abs(s.pChange) < 1}
       banner={{ text: 'Consolidating stocks — volatility contraction before expansion.' }}
       insight="Wait for breakout direction before entering." />
   ),
-  'consolidating-picks': () => (
-    <UniversalScreener filterFn={(s) => Math.abs(s.pChange) < 0.5}
+  'consolidating-picks': (props: any) => (
+    <UniversalScreener {...props} filterFn={(s) => Math.abs(s.pChange) < 0.5}
       banner={{ type: 'info', text: 'Ultra-tight consolidations primed for expansion.' }}
       insight="Volatility contraction leads to expansion — position size small until breakout." />
   ),
-  'fresh-indicators': () => (
-    <UniversalScreener filterFn={(s) => s.rsi != null && (s.rsi < 35 || s.rsi > 65) && s.pChange > 0}
+  'fresh-indicators': (props: any) => (
+    <UniversalScreener {...props} filterFn={(s) => s.rsi != null && (s.rsi < 35 || s.rsi > 65) && s.pChange > 0}
       customCols={[{ key: 'rsi', label: 'RSI', align: 'right', format: (v) => (v != null && Number.isFinite(Number(v)) ? Number(v).toFixed(1) : '—'), colorFn: (v) => (v == null ? '#94a3b8' : Number(v) < 30 ? '#16a34a' : Number(v) > 70 ? '#dc2626' : '#d97706') }]}
       banner={{ type: 'info', text: 'Fresh RSI/MACD inflections. Wired to /technical-signals.' }}
       insight="Buy when RSI crosses back above 30 from oversold; book partial near 70." />
   ),
-  'support-resistance': () => (
-    <UniversalScreener filterFn={(s) => s.high52w && s.low52w}
+  'support-resistance': (props: any) => (
+    <UniversalScreener {...props} filterFn={(s) => s.high52w && s.low52w}
       customCols={[
         { key: 'high52w', label: '52W High', align: 'right', format: (v, s) => (v ? `Rs. ${v}` : (s.ltp ? `Rs. ${Math.round(s.ltp * 1.15)}` : 'Est.')) },
         { key: 'low52w', label: '52W Low', align: 'right', format: (v, s) => (v ? `Rs. ${v}` : (s.ltp ? `Rs. ${Math.round(s.ltp * 0.85)}` : 'Est.')) },
@@ -537,13 +537,13 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
       banner={{ type: 'info', text: '52W levels act as the strongest S/R zones. Wired to /securityDailyTradeStat.' }}
       insight="Bounces from 52W lows are strong reversal candidates — confirm with RSI divergence." />
   ),
-  'support-resistance-scanner': () => (
-    <UniversalScreener filterFn={(s) => s.high52w && s.low52w}
+  'support-resistance-scanner': (props: any) => (
+    <UniversalScreener {...props} filterFn={(s) => s.high52w && s.low52w}
       banner={{ text: '52-week support/resistance scan across the full board.' }}
       insight="52W high/low are the strongest zones — trade rejections, not breaks, without volume." />
   ),
-  'unusual-trades': () => (
-    <UniversalScreener hideTimeframe={true} filterFn={(s) => s.turnover > 10000000} sortFn={(a, b) => (Number(b.turnover) || 0) - (Number(a.turnover) || 0)}
+  'unusual-trades': (props: any) => (
+    <UniversalScreener {...props} hideTimeframe={true} filterFn={(s) => s.turnover > 10000000} sortFn={(a, b) => (Number(b.turnover) || 0) - (Number(a.turnover) || 0)}
       customCols={[
         { key: 'transactions', label: 'Trades', align: 'right', bold: true, format: (v, s) => { const tx = Number(v || s.totalTrades || s.trades || s.totalTransactions || 0); return tx > 0 ? tx.toLocaleString() : '—'; } },
         {
@@ -566,8 +566,8 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
       banner={{ type: 'warning', text: 'Block trades above Rs. 1 Crore. Wired to /floorsheet.' }}
       insight="Track the next 3–5 sessions — block flow often leads price." />
   ),
-  'relative-strength': () => (
-    <UniversalScreener sortFn={(a, b) => (b.rsSpread ?? b.pChange) - (a.rsSpread ?? a.pChange)}
+  'relative-strength': (props: any) => (
+    <UniversalScreener {...props} sortFn={(a, b) => (b.rsSpread ?? b.pChange) - (a.rsSpread ?? a.pChange)}
       customCols={[
         {
           key: 'rsSpread',
@@ -585,8 +585,8 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
       banner={{ type: 'info', text: 'Relative Strength (Alpha) vs the NEPSE index.' }}
       insight="RS leaders (positive Alpha vs index) tend to keep leading — institutional momentum persists." />
   ),
-  'magnetic-support': () => (
-    <UniversalScreener
+  'magnetic-support': (props: any) => (
+    <UniversalScreener {...props}
       filterFn={(s) => {
         const lowDist = s.low52w && s.ltp ? ((s.ltp - s.low52w) / s.low52w) * 100 : 999;
         return (lowDist <= 8 || (s.rsi && s.rsi >= 30 && s.rsi <= 45)) && (!s.isChurnDistribution);
@@ -615,8 +615,8 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
       insight="Buying within 3–6% of verified magnetic support provides asymmetric 3:1+ reward-to-risk setups."
     />
   ),
-  'breakable-resistance': () => (
-    <UniversalScreener
+  'breakable-resistance': (props: any) => (
+    <UniversalScreener {...props}
       filterFn={(s) => {
         const highDist = s.high52w && s.ltp ? ((s.high52w - s.ltp) / s.high52w) * 100 : 999;
         return highDist >= 0 && highDist <= 6 && (s.volumeSurgeRatio >= 1.2 || s.pChange > 0);
@@ -645,8 +645,8 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
       insight="Repeated tests of resistance with higher lows indicate supply exhaustion. Watch for explosive volume follow-through."
     />
   ),
-  'breakdown-stocks': () => (
-    <UniversalScreener
+  'breakdown-stocks': (props: any) => (
+    <UniversalScreener {...props}
       filterFn={(s) => s.pChange <= -2.5 || (s.rsi && s.rsi < 35 && s.pChange < 0)}
       sortFn={(a, b) => a.pChange - b.pChange}
       customCols={[
@@ -658,8 +658,8 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
       insight="Avoid catching falling knives during early breakdown stages. Wait for climactic washouts and RSI bullish divergence."
     />
   ),
-  'volatile-stocks': () => (
-    <UniversalScreener
+  'volatile-stocks': (props: any) => (
+    <UniversalScreener {...props}
       filterFn={(s) => s.high && s.low && s.ltp && ((s.high - s.low) / s.ltp) * 100 >= 3.0}
       sortFn={(a, b) => {
         const aRange = a.high && a.low && a.ltp ? ((a.high - a.low) / a.ltp) * 100 : 0;
@@ -686,8 +686,8 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
       insight="High volatility scrips require tight stop-loss discipline and scaling out at predetermined resistance levels."
     />
   ),
-  'hot-trending-stock': () => (
-    <UniversalScreener
+  'hot-trending-stock': (props: any) => (
+    <UniversalScreener {...props}
       filterFn={(s) => s.pChange >= 2.5 && (s.volumeSurgeRatio >= 1.2 || s.turnover >= 5000000)}
       sortFn={(a, b) => (b.pChange * (b.volumeSurgeRatio || 1)) - (a.pChange * (a.volumeSurgeRatio || 1))}
       customCols={[
@@ -703,14 +703,14 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
   // Analytics
   'graham-intrinsic': GrahamValuation,
   'broker-analysis': BrokerAnalysisService,
-  'stockwise-analysis': () => (
-    <UniversalScreener sortFn={(a, b) => b.technicalScore - a.technicalScore}
+  'stockwise-analysis': (props: any) => (
+    <UniversalScreener {...props} sortFn={(a, b) => b.technicalScore - a.technicalScore}
       customCols={[{ key: 'technicalRating', label: 'Rating', align: 'right', bold: true }]}
       banner={{ text: 'Stock-by-stock technical analysis, ranked.' }}
       insight="Combine technical rank with P/E under 25 for best results." />
   ),
-  'stocks-by-market-cap': () => (
-    <UniversalScreener hideTimeframe={true} sortFn={(a, b) => b.marketCap - a.marketCap}
+  'stocks-by-market-cap': (props: any) => (
+    <UniversalScreener {...props} hideTimeframe={true} sortFn={(a, b) => b.marketCap - a.marketCap}
       customCols={[
         { key: 'marketCap', label: 'Market Cap', align: 'right', bold: true, format: (v) => (v ? `Rs. ${(v / 1e9).toFixed(2)}B` : '—') },
         { key: 'sector', label: 'Sector', align: 'left', format: (v) => (v || '—') },
@@ -736,8 +736,8 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
       banner={{ text: 'All stocks ranked by market capitalization.' }}
       insight="Large caps = lower risk; small caps = higher growth potential." />
   ),
-  'stock-capitalization': () => (
-    <UniversalScreener hideTimeframe={true} sortFn={(a, b) => b.marketCap - a.marketCap}
+  'stock-capitalization': (props: any) => (
+    <UniversalScreener {...props} hideTimeframe={true} sortFn={(a, b) => b.marketCap - a.marketCap}
       customCols={[
         { key: 'marketCap', label: 'Market Cap', align: 'right', bold: true, format: (v) => (v ? `Rs. ${(v / 1e9).toFixed(2)}B` : '—') },
         { key: 'sector', label: 'Sector', align: 'left', format: (v) => (v || '—') },
@@ -747,8 +747,8 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
   ),
   'promoter-shares': PromoterSharesService,
   'lockin-tracker': PromoterSharesService,
-  'dividend-kings': () => (
-    <UniversalScreener hideTimeframe={true} filterFn={(s) => ((s.eps && s.eps >= 14) || (s.dividendYield && s.dividendYield > 3) || (s.bonusShare && s.bonusShare > 0))} sortFn={(a, b) => (b.eps || b.dividendYield || 0) - (a.eps || a.dividendYield || 0)}
+  'dividend-kings': (props: any) => (
+    <UniversalScreener {...props} hideTimeframe={true} filterFn={(s) => ((s.eps && s.eps >= 14) || (s.dividendYield && s.dividendYield > 3) || (s.bonusShare && s.bonusShare > 0))} sortFn={(a, b) => (b.eps || b.dividendYield || 0) - (a.eps || a.dividendYield || 0)}
       customCols={[
         { key: 'eps', label: 'EPS', align: 'right', bold: true, format: (v) => (v ? `Rs. ${Number(v).toFixed(1)}` : '—') },
         { key: 'dividendYield', label: 'Yield', align: 'right', bold: true, format: (v) => (v ? `${Number(v).toFixed(1)}%` : '—'), colorFn: () => '#10b981' },
@@ -757,8 +757,8 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
       banner={{ type: 'success', text: 'Consistent dividend & earnings capacity names across all sectors.' }}
       insight="Dividend kings compound wealth silently for decades — reinvest payouts." />
   ),
-  'dividend-leaders': () => (
-    <UniversalScreener hideTimeframe={true} filterFn={(s) => ((s.eps && s.eps >= 12) || (s.dividendYield && s.dividendYield > 0))} sortFn={(a, b) => (b.eps || 0) - (a.eps || 0)}
+  'dividend-leaders': (props: any) => (
+    <UniversalScreener {...props} hideTimeframe={true} filterFn={(s) => ((s.eps && s.eps >= 12) || (s.dividendYield && s.dividendYield > 0))} sortFn={(a, b) => (b.eps || 0) - (a.eps || 0)}
       customCols={[
         { key: 'eps', label: 'EPS', align: 'right', bold: true, format: (v) => (v ? `Rs. ${Number(v).toFixed(1)}` : '—') },
         { key: 'dividendYield', label: 'Yield', align: 'right', bold: true, format: (v) => (v ? `${Number(v).toFixed(1)}%` : '—'), colorFn: () => '#10b981' },
@@ -767,8 +767,8 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
       banner={{ type: 'success', text: 'High EPS = strong dividend capacity. Wired to /CompanyDetails fundamentals.' }}
       insight="High EPS + low P/E = value + income combo." />
   ),
-  'fundamentals-pro': () => (
-    <UniversalScreener hideTimeframe={true} filterFn={(s) => s.pe > 0 && s.pe <= 35 && (s.eps >= 12 || s.bookValue >= 90)} sortFn={(a, b) => a.pe - b.pe}
+  'fundamentals-pro': (props: any) => (
+    <UniversalScreener {...props} hideTimeframe={true} filterFn={(s) => s.pe > 0 && s.pe <= 35 && (s.eps >= 12 || s.bookValue >= 90)} sortFn={(a, b) => a.pe - b.pe}
       customCols={[
         { key: 'pe', label: 'P/E', align: 'right', format: (v) => (v ? Number(v).toFixed(1) : '—') },
         { key: 'eps', label: 'EPS', align: 'right', format: (v) => (v ? `Rs. ${Number(v).toFixed(1)}` : '—') },
@@ -778,8 +778,8 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
       banner={{ type: 'success', text: 'Pro-grade fundamental filter for long-term investors.' }}
       insight="Quality + reasonable price beats cheap + weak, every cycle." />
   ),
-  'fundamental-scanner': () => (
-    <UniversalScreener hideTimeframe={true} filterFn={(s) => s.pe > 0 && s.pe <= 35 && (s.eps >= 10 || s.bookValue >= 80)} sortFn={(a, b) => a.pe - b.pe}
+  'fundamental-scanner': (props: any) => (
+    <UniversalScreener {...props} hideTimeframe={true} filterFn={(s) => s.pe > 0 && s.pe <= 35 && (s.eps >= 10 || s.bookValue >= 80)} sortFn={(a, b) => a.pe - b.pe}
       customCols={[
         { key: 'pe', label: 'P/E', align: 'right', format: (v) => (v ? Number(v).toFixed(1) : '—') },
         { key: 'eps', label: 'EPS', align: 'right', format: (v) => (v ? `Rs. ${Number(v).toFixed(1)}` : '—') },
@@ -789,20 +789,20 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
       insight="Low P/E + high EPS = value + growth combo." />
   ),
   'broker-favourites': BrokerFavouritesService,
-  'hot-stocks': () => (
-    <UniversalScreener filterFn={(s) => s.pChange > 3 && s.volumeSurgeRatio > 1.5} sortFn={(a, b) => b.pChange - a.pChange}
+  'hot-stocks': (props: any) => (
+    <UniversalScreener {...props} filterFn={(s) => s.pChange > 3 && s.volumeSurgeRatio > 1.5} sortFn={(a, b) => b.pChange - a.pChange}
       banner={{ type: 'warning', text: 'Hottest stocks today — momentum + volume surge.' }}
       insight="Hot stocks can turn cold fast — always use a stop-loss." />
   ),
   'mutual-funds-unlock': MutualFundsService,
-  'price-vs-volume': () => (
-    <UniversalScreener filterFn={(s) => s.pChange > 0 && s.volumeSurgeRatio > 1.3}
+  'price-vs-volume': (props: any) => (
+    <UniversalScreener {...props} filterFn={(s) => s.pChange > 0 && s.volumeSurgeRatio > 1.3}
       sortFn={(a, b) => (b.pChange * (b.volumeSurgeRatio || 1)) - (a.pChange * (a.volumeSurgeRatio || 1))}
       banner={{ text: 'Price rise confirmed by volume — highest-probability setup.' }}
       insight="Price + volume together beat either signal alone." />
   ),
-  'price-volume': () => (
-    <UniversalScreener filterFn={(s) => s.pChange > 2 && s.volume > 15000}
+  'price-volume': (props: any) => (
+    <UniversalScreener {...props} filterFn={(s) => s.pChange > 2 && s.volume > 15000}
       banner={{ text: 'Price rise confirmed by volume. Wired to /PriceVolume.' }}
       insight="Best trades have both price and volume confirmation." />
   ),
@@ -818,8 +818,8 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
   'whale-scanner': (props: any) => (
     <FloorsheetServiceTab {...props} onSelectSymbol={(sym) => props?.onSelectStock?.({ symbol: sym })} />
   ),
-  'pe-ranking': () => (
-    <UniversalScreener hideTimeframe={true} filterFn={(s) => s.pe > 0 && isPureNepseEquity(s)} sortFn={(a, b) => a.pe - b.pe}
+  'pe-ranking': (props: any) => (
+    <UniversalScreener {...props} hideTimeframe={true} filterFn={(s) => s.pe > 0 && isPureNepseEquity(s)} sortFn={(a, b) => a.pe - b.pe}
       customCols={[
         { key: 'pe', label: 'P/E', align: 'right', bold: true, format: (v) => (v != null && Number.isFinite(Number(v)) ? Number(v).toFixed(2) : '—'), colorFn: (v) => (v < 15 ? '#16a34a' : v > 30 ? '#dc2626' : '#d97706') },
         { key: 'eps', label: 'EPS', align: 'right', format: (v) => (v ? `Rs. ${Number(v).toFixed(1)}` : '—') },
@@ -828,8 +828,8 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
       banner={{ text: 'Every stock ranked by P/E — cheapest earnings first. Wired to /fundamental-ratios.' }}
       insight="Lower P/E = cheaper per rupee of earnings. Always compare within sector." />
   ),
-  'float-analytics': () => (
-    <UniversalScreener sortFn={(a, b) => (Number(b.floatTurnoverPct) || 0) - (Number(a.floatTurnoverPct) || 0)}
+  'float-analytics': (props: any) => (
+    <UniversalScreener {...props} sortFn={(a, b) => (Number(b.floatTurnoverPct) || 0) - (Number(a.floatTurnoverPct) || 0)}
       customCols={[
         { key: 'promoterHolding', label: 'Promoter %', align: 'right', format: (v) => (v != null && Number(v) > 0 ? `${Number(v).toFixed(1)}%` : '—') },
         { key: 'publicFloat', label: 'Public Float %', align: 'right', format: (_, s) => { const prom = s.promoterHolding != null && Number(s.promoterHolding) > 0 ? Number(s.promoterHolding) : null; return prom != null ? `${(100 - prom).toFixed(1)}%` : '—'; } },
@@ -841,8 +841,8 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
   'stealth-accumulation': AccumulationDistributionRadar,
 
   // Live data
-  'live-market': () => (
-    <UniversalScreener includeNonEquities={true} sortFn={(a, b) => b.turnover - a.turnover}
+  'live-market': (props: any) => (
+    <UniversalScreener {...props} includeNonEquities={true} sortFn={(a, b) => b.turnover - a.turnover}
       banner={{ text: 'All actively trading NEPSE securities. Wired to /today-price (live) with fallback.' }}
       insight="Sort by turnover for liquidity; filter by % change for momentum." />
   ),
@@ -862,8 +862,8 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
   'top-transactions': (props: any) => <TopPerformersService type="transactions" {...props} />,
   'top-traded': (props: any) => <TopPerformersService type="transactions" {...props} />,
   'market-depth': MarketDepthService,
-  'volume-spread': () => (
-    <UniversalScreener filterFn={(s) => s.high && s.low && s.ltp > 0} sortFn={(a, b) => {
+  'volume-spread': (props: any) => (
+    <UniversalScreener {...props} filterFn={(s) => s.high && s.low && s.ltp > 0} sortFn={(a, b) => {
       const bLtp = Number(b.ltp) || 1;
       const aLtp = Number(a.ltp) || 1;
       return (Number(b.volume || 0) * ((b.high - b.low) / bLtp)) - (Number(a.volume || 0) * ((a.high - a.low) / aLtp));
@@ -874,33 +874,33 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
   'broker-flow': (props: any) => <BrokerFlowDominanceService mode="flow" {...props} />,
 
   // Trade lab
-  'support-setups': () => (
-    <UniversalScreener filterFn={(s) => s.pChange > -1 && s.pChange < 2}
+  'support-setups': (props: any) => (
+    <UniversalScreener {...props} filterFn={(s) => s.pChange > -1 && s.pChange < 2}
       banner={{ type: 'success', text: 'Basing near support — best risk/reward for swing trades.' }}
       insight="Buy support with stop just below; target 2R minimum." />
   ),
-  'next-breakouts': () => (
-    <UniversalScreener filterFn={(s) => s.pChange > 0 && s.pChange < 3 && s.volumeSurgeRatio > 1.2}
+  'next-breakouts': (props: any) => (
+    <UniversalScreener {...props} filterFn={(s) => s.pChange > 0 && s.pChange < 3 && s.volumeSurgeRatio > 1.2}
       banner={{ type: 'success', text: 'Coiling under resistance with rising volume.' }}
       insight="Enter with tight stops before the crowd notices." />
   ),
-  'breakout-tradable': () => (
-    <UniversalScreener filterFn={(s) => s.isBreakout} sortFn={(a, b) => b.pChange - a.pChange}
+  'breakout-tradable': (props: any) => (
+    <UniversalScreener {...props} filterFn={(s) => s.isBreakout} sortFn={(a, b) => b.pChange - a.pChange}
       banner={{ type: 'success', text: 'Actively breaking out right now.' }}
       insight="Best entries land within the first hour of the break." />
   ),
-  'trendline-breakout': () => (
-    <UniversalScreener filterFn={(s) => s.isBreakout}
+  'trendline-breakout': (props: any) => (
+    <UniversalScreener {...props} filterFn={(s) => s.isBreakout}
       banner={{ text: 'Trendline breakout candidates with volume.' }}
       insight="Breakouts with 1.5× volume mark potential trend change." />
   ),
-  'investment-picks': () => (
-    <UniversalScreener hideTimeframe={true} filterFn={(s) => s.pe && s.pe < 20 && s.pe > 0} sortFn={(a, b) => a.pe - b.pe}
+  'investment-picks': (props: any) => (
+    <UniversalScreener {...props} hideTimeframe={true} filterFn={(s) => s.pe && s.pe < 20 && s.pe > 0} sortFn={(a, b) => a.pe - b.pe}
       banner={{ type: 'success', text: 'Low-P/E value picks for long horizons.' }}
       insight="Buy quality at reasonable prices; hold through cycles." />
   ),
-  'sip-in-stocks': () => (
-    <UniversalScreener hideTimeframe={true} filterFn={(s) => s.eps > 15 && s.pe > 0 && s.pe < 25}
+  'sip-in-stocks': (props: any) => (
+    <UniversalScreener {...props} hideTimeframe={true} filterFn={(s) => s.eps > 15 && s.pe > 0 && s.pe < 25}
       banner={{ type: 'success', text: 'Quality compounders suitable for monthly SIP.' }}
       insight="SIP in fundamentals builds wealth while smoothing volatility." />
   ),
@@ -923,8 +923,8 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
   'bullion-rates': () => <RegulatoryHub initialTab="bullion" />,
   'regulatory-circulars': () => <RegulatoryHub initialTab="circulars" />,
   'nrb-indicators': () => <RegulatoryHub initialTab="macro" />,
-  'nrb-safety-shield': () => (
-    <UniversalScreener
+  'nrb-safety-shield': (props: any) => (
+    <UniversalScreener {...props}
       hideTimeframe={true}
       filterFn={(s) => {
         const isBank = (s.sector || '').toLowerCase().includes('bank') || (s.sector || '').toLowerCase().includes('finance');
@@ -946,8 +946,8 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
       insight="Banks meeting all NRB capital buffer thresholds have the highest dividend distribution safety."
     />
   ),
-  'lynch-garp': () => (
-    <UniversalScreener
+  'lynch-garp': (props: any) => (
+    <UniversalScreener {...props}
       hideTimeframe={true}
       filterFn={(s) => {
         if (!isPureNepseEquity(s)) return false;
@@ -991,8 +991,8 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
       insight="Lynch’s rule: PEG ≤ 1.0 identifies undervalued compounders without paying speculative bubble prices."
     />
   ),
-  'equity-risk-premium': () => (
-    <UniversalScreener
+  'equity-risk-premium': (props: any) => (
+    <UniversalScreener {...props}
       hideTimeframe={true}
       filterFn={(s) => isPureNepseEquity(s) && s.eps && s.ltp && ((s.eps / s.ltp) * 100) > 7.5}
       sortFn={(a, b) => ((b.eps / b.ltp) * 100) - ((a.eps / a.ltp) * 100)}
@@ -1010,14 +1010,14 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
   'target-alert': AlertsTool,
 
   // Information
-  '52w-high': () => (
-    <UniversalScreener hideTimeframe={true} filterFn={(s) => s.high52w && s.ltp && s.ltp / s.high52w > 0.95} sortFn={(a, b) => b.ltp / b.high52w - a.ltp / a.high52w}
+  '52w-high': (props: any) => (
+    <UniversalScreener {...props} hideTimeframe={true} filterFn={(s) => s.high52w && s.ltp && s.ltp / s.high52w > 0.95} sortFn={(a, b) => b.ltp / b.high52w - a.ltp / a.high52w}
       customCols={[{ key: 'high52w', label: '52W High', align: 'right', format: (v) => `Rs. ${v}` }]}
       banner={{ type: 'success', text: 'Trading within 5% of 52-week highs — leadership board.' }}
       insight="Breaking a 52W high on 2× volume often starts a new leg up." />
   ),
-  '52w-low': () => (
-    <UniversalScreener hideTimeframe={true} filterFn={(s) => s.low52w && s.ltp && s.ltp / s.low52w < 1.05} sortFn={(a, b) => a.ltp / a.low52w - b.ltp / b.low52w}
+  '52w-low': (props: any) => (
+    <UniversalScreener {...props} hideTimeframe={true} filterFn={(s) => s.low52w && s.ltp && s.ltp / s.low52w < 1.05} sortFn={(a, b) => a.ltp / a.low52w - b.ltp / b.low52w}
       customCols={[{ key: 'low52w', label: '52W Low', align: 'right', format: (v) => `Rs. ${v}` }]}
       banner={{ type: 'warning', text: 'Within 5% of 52-week lows — value or value-trap?' }}
       insight="Check fundamentals first: falling knife vs coiled value." />
@@ -1041,37 +1041,37 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
   'beginners-guide': GlossaryGuideService,
 
   // Scanner
-  'rsi-filter': () => (
-    <UniversalScreener filterFn={(s) => s.rsi != null} sortFn={(a, b) => a.rsi - b.rsi}
+  'rsi-filter': (props: any) => (
+    <UniversalScreener {...props} filterFn={(s) => s.rsi != null} sortFn={(a, b) => a.rsi - b.rsi}
       customCols={[{ key: 'rsi', label: 'RSI', align: 'right', bold: true, format: (v) => v?.toFixed(1), colorFn: (v) => (v < 30 ? '#16a34a' : v > 70 ? '#dc2626' : '#d97706') }]}
       banner={{ text: 'Full-board RSI scan. Wired to /technical-signals.' }}
       insight="RSI below 30 = oversold bounce zone; above 70 = overheated — wait for pullback." />
   ),
-  'ema-scanner': () => (
-    <UniversalScreener filterFn={(s) => s.ltp && s.ema20 && s.ltp > s.ema20} sortFn={(a, b) => b.pChange - a.pChange}
+  'ema-scanner': (props: any) => (
+    <UniversalScreener {...props} filterFn={(s) => s.ltp && s.ema20 && s.ltp > s.ema20} sortFn={(a, b) => b.pChange - a.pChange}
       customCols={[{ key: 'ema20', label: 'EMA-20', align: 'right', format: (v) => `Rs. ${v}` }]}
       banner={{ text: 'Stocks holding above EMA-20 — short-term bullish structure.' }}
       insight="Above EMA-20 + rising EMA-20 = uptrend intact." />
   ),
-  'ema-sma-scanner': () => (
-    <UniversalScreener filterFn={(s) => s.technicalScore > 60}
+  'ema-sma-scanner': (props: any) => (
+    <UniversalScreener {...props} filterFn={(s) => s.technicalScore > 60}
       customCols={[{ key: 'ema20', label: 'EMA-20', align: 'right' }, { key: 'ema50', label: 'EMA-50', align: 'right' }]}
       banner={{ text: 'Golden-cross structure: EMA-20 above SMA-50.' }}
       insight="20 above 50 + rising both = classic bullish alignment." />
   ),
-  'bollinger-scanner': () => (
-    <UniversalScreener filterFn={(s) => s.volumeSurgeRatio > 1.5}
+  'bollinger-scanner': (props: any) => (
+    <UniversalScreener {...props} filterFn={(s) => s.volumeSurgeRatio > 1.5}
       customCols={[{ key: 'volumeSurgeRatio', label: 'Vol ×', align: 'right' }]}
       banner={{ text: 'Bollinger squeeze + expansion candidates.' }}
       insight="Squeezes precede explosive moves — wait for the band break + volume." />
   ),
-  'volume-scanner': () => (
-    <UniversalScreener sortFn={(a, b) => b.volume - a.volume} defaultLimit={30}
+  'volume-scanner': (props: any) => (
+    <UniversalScreener {...props} sortFn={(a, b) => b.volume - a.volume} defaultLimit={30}
       banner={{ text: 'Top-30 volume board today. Wired to /trade-qty.' }}
       insight="Volume precedes price — new volume leaders deserve a watchlist slot." />
   ),
-  'pivot-points': () => (
-    <UniversalScreener filterFn={(s) => s.high && s.low && s.ltp} hideTimeframe={true}
+  'pivot-points': (props: any) => (
+    <UniversalScreener {...props} filterFn={(s) => s.high && s.low && s.ltp} hideTimeframe={true}
       customCols={[
         { key: 'high', label: 'High', align: 'right' },
         { key: 'low', label: 'Low', align: 'right' },
@@ -1082,30 +1082,30 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
       banner={{ text: 'Classic Floor Trader Pivot Points (P, R1, S1) derived from session High, Low, and Close.' }}
       insight="Trade rejections at pivots; trade breaks only with volume." />
   ),
-  'macd-signal': () => (
-    <UniversalScreener filterFn={(s) => s.macd && s.macd.histogram > 0} sortFn={(a, b) => b.macd.histogram - a.macd.histogram}
+  'macd-signal': (props: any) => (
+    <UniversalScreener {...props} filterFn={(s) => s.macd && s.macd.histogram > 0} sortFn={(a, b) => b.macd.histogram - a.macd.histogram}
       customCols={[{ key: 'macd', label: 'MACD Hist', align: 'right', bold: true, format: (v) => v?.histogram?.toFixed(2) }]}
       banner={{ text: 'MACD bullish regime — histogram above zero.' }}
       insight="Rising positive histogram = momentum building; flattening = take partial." />
   ),
   'fibonacci-levels': FibonacciCalculatorService,
-  'dow-signals': () => (
-    <UniversalScreener filterFn={(s) => s.pChange > 1 && s.technicalScore > 55}
+  'dow-signals': (props: any) => (
+    <UniversalScreener {...props} filterFn={(s) => s.pChange > 1 && s.technicalScore > 55}
       banner={{ text: 'Dow Theory confirmation: higher highs + higher lows.' }}
       insight="Confirmed uptrends deserve trailing stops, not premature exits." />
   ),
-  'parallel-channel': () => (
-    <UniversalScreener filterFn={(s) => Math.abs(s.pChange) < 3 && s.volume > 10000}
+  'parallel-channel': (props: any) => (
+    <UniversalScreener {...props} filterFn={(s) => Math.abs(s.pChange) < 3 && s.volume > 10000}
       banner={{ text: 'Range/channel traders — buy lower rail, sell upper rail.' }}
       insight="Trade channel rebounds toward the upper boundary; flip on confirmed break." />
   ),
-  'trend-continuation': () => (
-    <UniversalScreener filterFn={(s) => s.pChange > 0 && s.technicalScore > 60} sortFn={(a, b) => b.pChange - a.pChange}
+  'trend-continuation': (props: any) => (
+    <UniversalScreener {...props} filterFn={(s) => s.pChange > 0 && s.technicalScore > 60} sortFn={(a, b) => b.pChange - a.pChange}
       banner={{ text: 'Trend-continuation board — flags, pennants, rising EMAs.' }}
       insight="Ride confirmed trends with trailing stops under EMA-20." />
   ),
-  'strong-trend': () => (
-    <UniversalScreener filterFn={(s) => Math.abs(s.pChange) > 3 && s.volume > 20000} sortFn={(a, b) => Math.abs(b.pChange) - Math.abs(a.pChange)}
+  'strong-trend': (props: any) => (
+    <UniversalScreener {...props} filterFn={(s) => Math.abs(s.pChange) > 3 && s.volume > 20000} sortFn={(a, b) => Math.abs(b.pChange) - Math.abs(a.pChange)}
       banner={{ text: 'Strongest directional moves today.' }}
       insight="Trade with the trend, never against it, on day one." />
   ),
@@ -1117,8 +1117,8 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
   'stock-screener': (props: any) => <StockSelectionScreener stocks={props?.stocks} onSelectSymbol={props?.onSelectStock} />,
   'broker-accumulation-view': (props: any) => <BrokerAccumulationView initialSymbol={props?.initialSymbol || props?.selectedStock || 'SHIVM'} />,
   'watchlist-entry-alerts': (props: any) => <WatchlistEntryAlertModal onSelectStock={props?.onSelectStock} />,
-  'smart-money': () => (
-    <UniversalScreener
+  'smart-money': (props: any) => (
+    <UniversalScreener {...props}
       filterFn={(s) => s.turnover > 10000000 && (s.nbar || 1) >= 1.05 && (s.adRatio != null ? s.adRatio >= 0.05 : (s.bcr3BuyPct || 0) >= 30)}
       sortFn={(a, b) => b.turnover - a.turnover}
       customCols={[
@@ -1140,17 +1140,17 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
   'system-health': () => <PreferencesSettingsService initialTab="system-health" />,
 
   // Smart money
-  'broker-smart-flow': (props: any) => <BrokerSmartFlowTracker onSelectStock={props?.onSelectStock} />,
+  'broker-smart-flow': (props: any) => <BrokerSmartFlowTracker {...props} />,
   'stealth-accumulation-tracker': AccumulationDistributionRadar,
   'whale-daily-archive': (props: any) => <AccumulationDistributionRadar {...props} initialTab="archive" />,
   'daily-whale-tracker': (props: any) => <AccumulationDistributionRadar {...props} initialTab="archive" />,
-  'aggressive-accumulators': (props: any) => <BrokerSmartFlowTracker onSelectStock={props?.onSelectStock} defaultTimeframe={5} />,
+  'aggressive-accumulators': (props: any) => <BrokerSmartFlowTracker {...props} defaultTimeframe={5} />,
   'distribution-leaders': (props: any) => <AccumulationDistributionRadar {...props} initialStage="DISTRIBUTION" />,
   'broker-dominance': (props: any) => <BrokerFlowDominanceService mode="dominance" {...props} />,
   'broker-top10': (props: any) => <BrokerFlowDominanceService mode="top10" {...props} />,
-  'aggressive-holdings': (props: any) => <BrokerSmartFlowTracker onSelectStock={props?.onSelectStock} defaultTimeframe={15} />,
+  'aggressive-holdings': (props: any) => <BrokerSmartFlowTracker {...props} defaultTimeframe={15} />,
   'matching-buy-sell': (props: any) => <BrokerFlowDominanceService mode="matching" {...props} />,
-  'slow-accumulation': (props: any) => <BrokerSmartFlowTracker onSelectStock={props?.onSelectStock} defaultTimeframe={30} />,
+  'slow-accumulation': (props: any) => <BrokerSmartFlowTracker {...props} defaultTimeframe={30} />,
 };
 
 
@@ -1440,6 +1440,8 @@ export default function ServicesHub({
             isTrap: s.card_5_wyckoff_and_dump_guard?.is_trap,
             trapAudit: s.card_5_wyckoff_and_dump_guard,
             tacticalLevels: s.card_6_tactical_execution,
+            date: selectedSessionDate,
+            businessDate: selectedSessionDate,
             subfileScrip: s
           }));
           if (active && mapped.length > 0) {
@@ -1714,52 +1716,37 @@ export default function ServicesHub({
                 }
               };
 
+              const serviceProps: any = {
+                stocks: effStocks,
+                selectedDate: effDate,
+                date: effDate,
+                availableDates: effAvailDates,
+                onDateChange: isHistorical ? setSelectedSessionDate : undefined,
+                hideSessionDatePicker: isHistorical,
+                onSelectStock: handleStockSelect,
+                indices,
+                apiStatus,
+                userId,
+                onNavigateTab,
+                onAskGuruAi,
+                initialSymbol: serviceInitialSymbol || (typeof window !== 'undefined' ? localStorage.getItem('selected_entry_exit_symbol') : '') || '',
+                onSymbolChange: (newSym: string) => {
+                  if (newSym) setServiceInitialSymbol(newSym);
+                },
+              };
+
               return (
                 <ErrorBoundary moduleName={s.name} resetKey={s.id}>
-                  <Suspense fallback={<div className="p-8 text-center text-sm text-slate-400">Loading {s.name}...</div>}>
+                  <Suspense fallback={<div className="p-8 text-center text-sm text-slate-400 animate-pulse svc-loading-fallback">Loading {s.name}...</div>}>
                   {PRO_SERVICE_IDS.has(s.id) ? (
                     <ProGate
                       featureName={s.name}
                       description={`Unlock full institutional quantitative analytics, live floor sheet data, and smart-money signals for ${s.name} with a Pro monthly pass.`}
                     >
-                      <Component
-                        {...({
-                          stocks: effStocks,
-                          selectedDate: effDate,
-                          date: effDate,
-                          availableDates: effAvailDates,
-                          onSelectStock: handleStockSelect,
-                          indices,
-                          apiStatus,
-                          userId,
-                          onNavigateTab,
-                          onAskGuruAi,
-                          initialSymbol: serviceInitialSymbol || (typeof window !== 'undefined' ? localStorage.getItem('selected_entry_exit_symbol') : '') || '',
-                          onSymbolChange: (newSym: string) => {
-                            if (newSym) setServiceInitialSymbol(newSym);
-                          },
-                        } as any)}
-                      />
+                      <Component {...serviceProps} />
                     </ProGate>
                   ) : (
-                    <Component
-                      {...({
-                        stocks: effStocks,
-                        selectedDate: effDate,
-                        date: effDate,
-                        availableDates: effAvailDates,
-                        onSelectStock: handleStockSelect,
-                        indices,
-                        apiStatus,
-                        userId,
-                        onNavigateTab,
-                        onAskGuruAi,
-                        initialSymbol: serviceInitialSymbol || (typeof window !== 'undefined' ? localStorage.getItem('selected_entry_exit_symbol') : '') || '',
-                        onSymbolChange: (newSym: string) => {
-                          if (newSym) setServiceInitialSymbol(newSym);
-                        },
-                      } as any)}
-                    />
+                    <Component {...serviceProps} />
                   )}
                   </Suspense>
                 </ErrorBoundary>

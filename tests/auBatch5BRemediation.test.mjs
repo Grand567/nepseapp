@@ -10,7 +10,7 @@ const ROOT = path.join(__dirname, '..');
 test('BUG-058: Dashboard loadHeroHistory drops lastSyncTime dep & App auth timeout consolidated', () => {
   const dashSrc = fs.readFileSync(path.join(ROOT, 'src/components/Dashboard.jsx'), 'utf8');
   // Find loadHeroHistory useEffect
-  const heroMatch = dashSrc.match(/loadHeroHistory\(\);\s*return\s*\(\)\s*=>\s*\{\s*active\s*=\s*false;\s*\};\s*\}\s*,\s*\[([^\]]+)\]\);/);
+  const heroMatch = dashSrc.match(/loadHeroHistory\((?:false)?\);[\s\S]{0,350}?return\s*\(\)\s*=>\s*\{\s*active\s*=\s*false;[\s\S]{0,120}?\};\s*\}\s*,\s*\[([^\]]+)\]\);/);
   assert.ok(heroMatch, 'loadHeroHistory useEffect found');
   const deps = heroMatch[1];
   assert.ok(!deps.includes('lastSyncTime'), 'loadHeroHistory must not include lastSyncTime in deps');

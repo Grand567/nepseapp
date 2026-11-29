@@ -1935,54 +1935,51 @@ export async function rebuildHotCache() {
 /**
  * On-demand computation of 5D, 15D, or 30D timeframe for low-memory Render environments (<270MB RSS).
  */
-export function computeRadarForTimeframe(days) {
-  const targetDays = parseInt(days, 10);
-  if (![1, 3, 5, 15, 30].includes(targetDays)) return [];
-  if (HOT_CACHE._rawRadar && HOT_CACHE._rawRadar[targetDays] && HOT_CACHE._rawRadar[targetDays].length > 0) {
-    return HOT_CACHE._rawRadar[targetDays];
-  }
-  const nowNpt = new Date(Date.now() + (5 * 60 + 45) * 60 * 1000);
-  const todayNpt = nowNpt.toISOString().split('T')[0];
+const _historicalRadarCache = new Map();
+const _historicalEarlyIgnitionCache = new Map();
+
+function loadLedgerWindowAsOf(anchorDate, limitDays) {
   let dates = db
     .prepare(`
-      SELECT DISTINCT s.trade_date 
+      SELECT DISTINCT s.trade_date
       FROM daily_stock_summary s
-      WHERE s.calendar_status != 'PARTIAL_SESSION' 
+      WHERE s.calendar_status != 'PARTIAL_SESSION'
         AND COALESCE(s.is_quarantined, 0) = 0
         AND s.trade_date <= ?
         AND EXISTS (SELECT 1 FROM daily_broker_ledger b WHERE b.trade_date = s.trade_date AND COALESCE(b.is_quarantined, 0) = 0)
-      ORDER BY s.trade_date DESC 
+      ORDER BY s.trade_date DESC
       LIMIT ?
     `)
-    .all(todayNpt, targetDays)
+    .all(anchorDate, limitDays)
     .map((r) => r.trade_date);
 
   if (dates.length === 0) {
     dates = db
       .prepare(`SELECT DISTINCT trade_date FROM daily_stock_summary WHERE calendar_status != 'PARTIAL_SESSION' AND COALESCE(is_quarantined, 0) = 0 AND trade_date <= ? ORDER BY trade_date DESC LIMIT ?`)
-      .all(todayNpt, targetDays)
+      .all(anchorDate, limitDays)
       .map((r) => r.trade_date);
   }
-  if (dates.length === 0) return [];
+  if (dates.length === 0) return null;
   const oldestDate = dates[dates.length - 1];
+  const newestDate = dates[0];
 
   const symbols = db
     .prepare(`
-      SELECT symbol, SUM(total_turnover) as turnover 
-      FROM daily_stock_summary 
-      WHERE trade_date >= ?
+      SELECT symbol, SUM(total_turnover) as turnover
+      FROM daily_stock_summary
+      WHERE trade_date >= ? AND trade_date <= ?
         AND COALESCE(is_quarantined, 0) = 0
         AND calendar_status != 'PARTIAL_SESSION'
-      GROUP BY symbol 
+      GROUP BY symbol
       ORDER BY turnover DESC
     `)
-    .all(oldestDate)
+    .all(oldestDate, anchorDate)
     .map((r) => r.symbol)
     .filter((s) => !isNonEquityScrip(s));
 
   const allSummaries = db
-    .prepare(`SELECT * FROM daily_stock_summary WHERE trade_date >= ? AND COALESCE(is_quarantined, 0) = 0 AND calendar_status != 'PARTIAL_SESSION' ORDER BY trade_date DESC`)
-    .all(oldestDate);
+    .prepare(`SELECT * FROM daily_stock_summary WHERE trade_date >= ? AND trade_date <= ? AND COALESCE(is_quarantined, 0) = 0 AND calendar_status != 'PARTIAL_SESSION' ORDER BY trade_date DESC`)
+    .all(oldestDate, anchorDate);
   const summariesBySymbol = new Map();
   for (const s of allSummaries) {
     let arr = summariesBySymbol.get(s.symbol);
@@ -1994,8 +1991,8 @@ export function computeRadarForTimeframe(days) {
   }
 
   const allBrokers = db
-    .prepare(`SELECT trade_date, symbol, broker_id, buy_vol, sell_vol, buy_amt, sell_amt, cross_vol FROM daily_broker_ledger WHERE trade_date >= ? AND COALESCE(is_quarantined, 0) = 0`)
-    .all(oldestDate);
+    .prepare(`SELECT trade_date, symbol, broker_id, buy_vol, sell_vol, buy_amt, sell_amt, cross_vol FROM daily_broker_ledger WHERE trade_date >= ? AND trade_date <= ? AND COALESCE(is_quarantined, 0) = 0`)
+    .all(oldestDate, anchorDate);
   const brokersBySymDate = new Map();
   for (let idx = 0; idx < allBrokers.length; idx++) {
     const b = allBrokers[idx];
@@ -2016,6 +2013,32 @@ export function computeRadarForTimeframe(days) {
   }
   allBrokers.length = 0;
 
+  return { dates, oldestDate, newestDate, symbols, summariesBySymbol, brokersBySymDate };
+}
+
+export function computeRadarForTimeframe(days, asOfDate = null) {
+  const targetDays = parseInt(days, 10);
+  if (![1, 3, 5, 15, 30].includes(targetDays)) return [];
+  const requestedAsOf = asOfDate && /^\d{4}-\d{2}-\d{2}$/.test(String(asOfDate).trim())
+    ? String(asOfDate).trim()
+    : null;
+
+  if (!requestedAsOf && HOT_CACHE._rawRadar && HOT_CACHE._rawRadar[targetDays] && HOT_CACHE._rawRadar[targetDays].length > 0) {
+    return HOT_CACHE._rawRadar[targetDays];
+  }
+  const histKey = requestedAsOf ? `${targetDays}_${requestedAsOf}` : null;
+  if (histKey && _historicalRadarCache.has(histKey)) {
+    return _historicalRadarCache.get(histKey);
+  }
+
+  const nowNpt = new Date(Date.now() + (5 * 60 + 45) * 60 * 1000);
+  const todayNpt = nowNpt.toISOString().split('T')[0];
+  const anchorDate = requestedAsOf || todayNpt;
+
+  const win = loadLedgerWindowAsOf(anchorDate, targetDays);
+  if (!win) return [];
+  const { symbols, summariesBySymbol, brokersBySymDate } = win;
+
   const resultList = [];
   for (let i = 0; i < symbols.length; i++) {
     const symbol = symbols[i];
@@ -2033,10 +2056,10 @@ export function computeRadarForTimeframe(days) {
       brokers: brokersBySymDate.get(`${symbol}_${s.trade_date}`) || [],
     }));
 
-    const diag = calculateMultiDayDiagnostics(dailyHistory, targetDays, { lean: true });
+    const diag = calculateMultiDayDiagnostics(dailyHistory, targetDays, { lean: !requestedAsOf });
     if (diag) {
       const smInfo = stockMap[symbol] || {};
-      resultList.push({
+      const entry = {
         symbol,
         companyName: smInfo.name || symbol,
         sector: smInfo.sector || 'Others',
@@ -2078,18 +2101,73 @@ export function computeRadarForTimeframe(days) {
           volume: s.sellVol,
           amount: s.sellAmt
         }))
-      });
+      };
+      if (requestedAsOf) {
+        entry.allBrokers = diag.allBrokers || [];
+      }
+      resultList.push(entry);
     }
   }
 
-  if (HOT_CACHE._rawRadar) {
+  if (requestedAsOf) {
+    if (_historicalRadarCache.size >= 6) {
+      const oldestKey = _historicalRadarCache.keys().next().value;
+      if (oldestKey) _historicalRadarCache.delete(oldestKey);
+    }
+    _historicalRadarCache.set(histKey, resultList);
+  } else if (HOT_CACHE._rawRadar) {
     HOT_CACHE._rawRadar[targetDays] = resultList;
   }
   if (global.gc) {
     try { global.gc(); } catch (_) {}
   }
-  console.log(`[Drabyashree Cache] On-demand computed ${resultList.length} stocks for ${targetDays}D horizon`);
+  console.log(`[Drabyashree Cache] On-demand computed ${resultList.length} stocks for ${targetDays}D horizon${requestedAsOf ? ` (as of ${requestedAsOf})` : ''}`);
   return resultList;
+}
+
+export function computeEarlyIgnitionForDate(asOfDate) {
+  const requestedAsOf = asOfDate && /^\d{4}-\d{2}-\d{2}$/.test(String(asOfDate).trim())
+    ? String(asOfDate).trim()
+    : null;
+  if (!requestedAsOf) return HOT_CACHE.earlyIgnition || [];
+  if (_historicalEarlyIgnitionCache.has(requestedAsOf)) {
+    return _historicalEarlyIgnitionCache.get(requestedAsOf);
+  }
+
+  const win = loadLedgerWindowAsOf(requestedAsOf, 30);
+  if (!win) return [];
+  const { symbols, summariesBySymbol, brokersBySymDate } = win;
+  const list = [];
+  for (let i = 0; i < symbols.length; i++) {
+    const symbol = symbols[i];
+    const summs = summariesBySymbol.get(symbol) || [];
+    if (summs.length === 0) continue;
+    const dailyHistory = summs.map((s) => ({
+      date: s.trade_date,
+      openPrice: s.open_price,
+      highPrice: s.high_price,
+      lowPrice: s.low_price,
+      closePrice: s.close_price,
+      totalVolume: s.total_volume,
+      totalTurnover: s.total_turnover,
+      brokers: brokersBySymDate.get(`${symbol}_${s.trade_date}`) || [],
+    }));
+    const diag3 = calculateMultiDayDiagnostics(dailyHistory, 3, { lean: true });
+    const diag30 = calculateMultiDayDiagnostics(dailyHistory, 30, { lean: true });
+    if (diag3) {
+      try {
+        const ignition = evaluateEarlyIgnition(symbol, diag3, diag30, dailyHistory);
+        if (ignition) list.push(ignition);
+      } catch (_) {}
+    }
+  }
+  list.sort((a, b) => b.ignitionScore - a.ignitionScore);
+  if (_historicalEarlyIgnitionCache.size >= 4) {
+    const oldestKey = _historicalEarlyIgnitionCache.keys().next().value;
+    if (oldestKey) _historicalEarlyIgnitionCache.delete(oldestKey);
+  }
+  _historicalEarlyIgnitionCache.set(requestedAsOf, list);
+  return list;
 }
 
 /**

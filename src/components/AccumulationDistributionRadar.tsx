@@ -579,6 +579,8 @@ interface AccumulationDistributionRadarProps {
   date?: string;
   availableDates?: string[];
   stocks?: any[];
+  onDateChange?: (d: string) => void;
+  hideSessionDatePicker?: boolean;
 }
 
 export function AccumulationDistributionRadar({
@@ -591,6 +593,8 @@ export function AccumulationDistributionRadar({
   date: propDate,
   availableDates: propAvailableDates,
   stocks: propStocks,
+  onDateChange,
+  hideSessionDatePicker = false,
 }: AccumulationDistributionRadarProps) {
   const incomingDate = propSelectedDate || propDate || '';
   const [activeTab, setActiveTab] = useState<'radar' | 'archive' | 'diagnostic' | 'playbook' | 'smart-flow' | 'portfolio-shield'>(initialTab || 'radar');
@@ -602,8 +606,12 @@ export function AccumulationDistributionRadar({
   const [showAllSectorChamps, setShowAllSectorChamps] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedStockSymbol, setSelectedStockSymbol] = useState(initialSymbol || 'NABIL');
-  const [loading, setLoading] = useState(false);
-  const [stocks, setStocks] = useState<any[]>(() => (Array.isArray(propStocks) && propStocks.length > 0 ? propStocks : getCachedStocks()));
+  const [loading, setLoading] = useState(true);
+  const hasCapturedRef = React.useRef(false);
+  const [stocks, setStocks] = useState<any[]>(() => {
+    if (Array.isArray(propStocks) && propStocks.length > 0) return propStocks;
+    return incomingDate ? [] : getCachedStocks();
+  });
   const [floorsheet, setFloorsheet] = useState<any[]>([]);
   const [availableSessionDates, setAvailableSessionDates] = useState<string[]>(() => {
     const list = Array.isArray(propAvailableDates) && propAvailableDates.length > 0 ? propAvailableDates : [BUNDLED_BROKER_DATE];
@@ -611,6 +619,7 @@ export function AccumulationDistributionRadar({
     return list;
   });
   const [stockBrokerDataMap, setStockBrokerDataMap] = useState<Record<string, any>>(() => {
+    if (incomingDate) return {};
     const pre = bundledBrokerMap || {};
     const keyed: Record<string, any> = {};
     for (const [k, v] of Object.entries(pre)) {
@@ -630,10 +639,10 @@ export function AccumulationDistributionRadar({
   const [radarDays, setRadarDays] = useState<number>(1);
   const [radarDate, setRadarDate] = useState<string>(incomingDate || '');
 
-  // Sync date when incoming props from ServicesHub or App change
+  // Sync date cleanly when incoming props from ServicesHub or App change (including resetting back to '')
   useEffect(() => {
     const nextDate = propSelectedDate || propDate || '';
-    if (nextDate && nextDate !== radarDate) {
+    if (nextDate !== radarDate) {
       handleRadarDateChange(nextDate);
     }
   }, [propSelectedDate, propDate]);
@@ -648,9 +657,6 @@ export function AccumulationDistributionRadar({
     if (Array.isArray(propAvailableDates) && propAvailableDates.length > 0) {
       const merged = Array.from(new Set([...propAvailableDates])).filter(Boolean).sort().reverse();
       setAvailableSessionDates(prev => Array.from(new Set([...merged, ...prev])).filter(Boolean).sort().reverse());
-      if (!incomingDate && merged[0] && (!radarDate || radarDate < merged[0])) {
-        handleRadarDateChange(merged[0]);
-      }
     }
   }, [propAvailableDates]);
   const [selectedPhase, setSelectedPhase] = useState<string | null>(null);
@@ -691,6 +697,55 @@ export function AccumulationDistributionRadar({
     }
   };
 
+  const buildRadarBrokerMapFromFastStocks = (fastRadar: any, daysKey: number): Record<string, any> => {
+    const batchMap: Record<string, any> = {};
+    if (!fastRadar?.success || !Array.isArray(fastRadar.stocks)) return batchMap;
+    for (const st of fastRadar.stocks) {
+      const symUpper = String(st.symbol || '').toUpperCase().trim();
+      if (!symUpper) continue;
+      const entry = st.brokerData || {
+        symbol: symUpper,
+        bcr3BuyPct: Math.min(100, Math.max(0, Number(st.bcr3BuyPct ?? st.grossBuyConcentrationPct ?? 0))),
+        bcr3SellPct: Math.min(100, Math.max(0, Number(st.bcr3SellPct ?? st.grossSellConcentrationPct ?? 0))),
+        bcr5BuyPct: Math.min(100, Math.max(0, Number(st.bcr5BuyPct ?? st.grossBuyConcentrationPct ?? st.bcr5NetPct ?? 0))),
+        bcr5NetPct: Math.min(100, Math.max(0, Number(st.bcr5NetPct ?? 0))),
+        scr3NetPct: Math.min(100, Math.max(0, Number(st.scr3NetPct ?? 0))),
+        grossBuyConcentrationPct: st.grossBuyConcentrationPct,
+        grossSellConcentrationPct: st.grossSellConcentrationPct,
+        smartMoneyNetFlowPct: st.smartMoneyNetFlowPct,
+        phase: st.phase,
+        phaseLabel: st.phaseLabel,
+        bigBrokerVWAP: st.bigBrokerVWAP,
+        buyZoneMin: st.buyZoneMin,
+        buyZoneMax: st.buyZoneMax,
+        entryStatus: st.entryStatus,
+        totalVolume: st.totalVolume,
+        totalTurnover: st.totalTurnover,
+        timeframeDays: st.timeframeDays,
+        scopeLabel: st.scopeLabel,
+        topBuyers: st.topBuyers || [],
+        topSellers: st.topSellers || [],
+        topBuyerBrokers: st.topBuyers || [],
+        topSellerBrokers: st.topSellers || [],
+      };
+      batchMap[symUpper] = entry;
+      batchMap[`${symUpper}_${daysKey}`] = entry;
+    }
+    return batchMap;
+  };
+
+  const applyBrokerSummaryMapToRecord = (brokerMap: Record<string, any> | null | undefined, daysKey: number): Record<string, any> => {
+    const keyed: Record<string, any> = {};
+    if (!brokerMap || typeof brokerMap !== 'object') return keyed;
+    for (const [k, v] of Object.entries(brokerMap)) {
+      const symU = String(k).toUpperCase().trim();
+      if (!symU) continue;
+      keyed[symU] = v;
+      keyed[`${symU}_${daysKey}`] = v;
+    }
+    return keyed;
+  };
+
   const handleRadarTimeframeChange = async (d: number) => {
     const reqId = ++radarReqIdRef.current;
     setRadarDays(d);
@@ -710,50 +765,15 @@ export function AccumulationDistributionRadar({
         }
       }
       if (fastRadar?.success && Array.isArray(fastRadar.stocks) && fastRadar.stocks.length > 0) {
-        const brokerMap: Record<string, any> = {};
-        for (const st of fastRadar.stocks) {
-          const symUpper = String(st.symbol).toUpperCase().trim();
-          const entry = {
-            symbol: symUpper,
-            bcr3BuyPct: Math.min(100, Math.max(0, Number(st.bcr3BuyPct ?? st.grossBuyConcentrationPct ?? 0))),
-            bcr3SellPct: Math.min(100, Math.max(0, Number(st.bcr3SellPct ?? st.grossSellConcentrationPct ?? 0))),
-            bcr5BuyPct: Math.min(100, Math.max(0, Number(st.bcr5BuyPct ?? st.grossBuyConcentrationPct ?? st.bcr5NetPct ?? 0))),
-            bcr5NetPct: Math.min(100, Math.max(0, Number(st.bcr5NetPct ?? 0))),
-            scr3NetPct: Math.min(100, Math.max(0, Number(st.scr3NetPct ?? 0))),
-            grossBuyConcentrationPct: st.grossBuyConcentrationPct,
-            grossSellConcentrationPct: st.grossSellConcentrationPct,
-            smartMoneyNetFlowPct: st.smartMoneyNetFlowPct,
-            phase: st.phase,
-            phaseLabel: st.phaseLabel,
-            bigBrokerVWAP: st.bigBrokerVWAP,
-            buyZoneMin: st.buyZoneMin,
-            buyZoneMax: st.buyZoneMax,
-            entryStatus: st.entryStatus,
-            totalVolume: st.totalVolume,
-            totalTurnover: st.totalTurnover,
-            timeframeDays: st.timeframeDays,
-            scopeLabel: st.scopeLabel,
-            topBuyers: st.topBuyers || [],
-            topSellers: st.topSellers || [],
-            topBuyerBrokers: st.topBuyers || [],
-            topSellerBrokers: st.topSellers || []
-          };
-          brokerMap[symUpper] = entry;
-          brokerMap[`${symUpper}_${d}`] = entry;
-        }
+        const brokerMap = buildRadarBrokerMapFromFastStocks(fastRadar, d);
         if (radarReqIdRef.current === reqId) {
           setStockBrokerDataMap(prev => ({ ...prev, ...brokerMap }));
         }
       } else {
         const brokerMap = await fetchMarketWideBrokerSummaryMap(d, { date: radarDate || undefined, refresh: true });
         if (radarReqIdRef.current !== reqId) return;
-        if (brokerMap && typeof brokerMap === 'object' && Object.keys(brokerMap).length > 0) {
-          const mapWithKeys: Record<string, any> = {};
-          for (const [k, v] of Object.entries(brokerMap)) {
-            const u = String(k).toUpperCase();
-            mapWithKeys[u] = v;
-            mapWithKeys[`${u}_${d}`] = v;
-          }
+        const mapWithKeys = applyBrokerSummaryMapToRecord(brokerMap, d);
+        if (Object.keys(mapWithKeys).length > 0) {
           setStockBrokerDataMap(prev => ({ ...prev, ...mapWithKeys }));
         }
       }
@@ -819,39 +839,75 @@ export function AccumulationDistributionRadar({
     }
   };
 
-  // FIX BUG-A2-01: Populate both `sym` and `${sym}_${radarDays}` keys when switching session dates
+  // Shared deterministic merge helper: preserves full 91-broker summary maps underneath diagnostic bounds without letting 3-broker fastBatch clobber complete broker ledgers
+  const mergeRadarBrokerLayers = (
+    daysKey: number,
+    brokerMap: Record<string, any> | null | undefined,
+    fastRadar: any
+  ): Record<string, any> => {
+    const keyedMap = applyBrokerSummaryMapToRecord(brokerMap, daysKey);
+    const bundled = daysKey === 1 ? applyBrokerSummaryMapToRecord(bundledBrokerMap, daysKey) : {};
+    const fastBatch = daysKey === 1 && fastRadar ? buildRadarBrokerMapFromFastStocks(fastRadar, daysKey) : {};
+    const merged: Record<string, any> = {
+      ...bundled,
+      ...fastBatch,
+      ...keyedMap,
+    };
+    for (const [k, fastRec] of Object.entries(fastBatch)) {
+      const fullRec = keyedMap[k] || bundled[k];
+      if (fullRec && fastRec) {
+        merged[k] = {
+          ...fastRec,
+          ...fullRec,
+          bigBrokerVWAP: fullRec.bigBrokerVWAP || fastRec.bigBrokerVWAP,
+          buyZoneMin: fullRec.buyZoneMin || fastRec.buyZoneMin,
+          buyZoneMax: fullRec.buyZoneMax || fastRec.buyZoneMax,
+          entryStatus: fullRec.entryStatus || fastRec.entryStatus,
+          phase: fullRec.phase || fastRec.phase,
+          phaseLabel: fullRec.phaseLabel || fastRec.phaseLabel,
+        };
+      }
+    }
+    return merged;
+  };
+
+  // FIX BUG-A2-01: Populate both `sym` and `${sym}_${radarDays}` keys identically on initial load & date switches/reset
   const handleRadarDateChange = async (dt: string) => {
     const reqId = ++radarReqIdRef.current;
     setRadarDate(dt);
+    const latestArchiveSnap = getStoredWhaleArchive();
+    setSelectedArchiveDate(dt || latestArchiveSnap[0]?.date || whaleArchive[0]?.date || '');
+    onDateChange?.(dt);
     setLoading(true);
     setIsRecalculatingTimeframe(true);
     try {
-      const [liveRes, brokerMap, fsRes] = await Promise.all([
+      const [liveRes, brokerMap, fsRes, fastRadar] = await Promise.all([
         loadNepseData(dt || '').catch(() => null),
-        fetchMarketWideBrokerSummaryMap(radarDays, { date: dt || undefined, refresh: true }).catch(() => null),
-        fetchRealFloorsheet('', dt || '').catch(() => [])
+        fetchMarketWideBrokerSummaryMap(radarDays, { date: dt || undefined, refresh: false }).catch(() => null),
+        fetchRealFloorsheet('', dt || undefined).catch(() => []),
+        (!dt && radarDays === 1) ? fetchPrecomputedRadar(1).catch(() => null) : Promise.resolve(null),
       ]);
       if (radarReqIdRef.current !== reqId) return;
       if (Array.isArray(liveRes?.stocks) && liveRes.stocks.length > 0) {
         setStocks(liveRes.stocks);
+      } else if (!dt && Array.isArray(propStocks) && propStocks.length > 0) {
+        setStocks(propStocks);
       }
       const fsRows = Array.isArray(fsRes) ? fsRes : (fsRes?.content || fsRes?.data || fsRes?.rows || []);
-      if (Array.isArray(fsRows) && fsRows.length > 0) {
-        setFloorsheet(fsRows);
-      }
-      if (brokerMap && typeof brokerMap === 'object') {
-        const keyedMap: Record<string, any> = {};
-        for (const [k, v] of Object.entries(brokerMap)) {
-          const symU = String(k).toUpperCase().trim();
-          keyedMap[symU] = v;
-          keyedMap[`${symU}_${radarDays}`] = v;
+      setFloorsheet(Array.isArray(fsRows) ? fsRows : []);
+      if (!dt) {
+        if (fastRadar?.success) {
+          if (typeof fastRadar.loadedTradingDays === 'number') setLoadedTradingDays(fastRadar.loadedTradingDays);
+          if (typeof fastRadar.isBackfilling === 'boolean') setIsBackfilling(Boolean(fastRadar.isBackfilling));
         }
-        setStockBrokerDataMap(prev => ({ ...prev, ...keyedMap }));
+        setStockBrokerDataMap(mergeRadarBrokerLayers(radarDays, brokerMap, fastRadar));
+      } else {
+        setStockBrokerDataMap(applyBrokerSummaryMapToRecord(brokerMap, radarDays));
       }
-      if (selectedStockSymbol) {
+      if ((dt || activeTab === 'diagnostic') && selectedStockSymbol) {
         const symU = selectedStockSymbol.toUpperCase().trim();
         const diagFast = await fetchPrecomputedDiagnostic(symU, radarDays, dt ? { date: dt } : {}).catch(() => null);
-        const res = diagFast || await fetchRealBrokerAnalysis(symU, radarDays, { date: dt, refresh: true }).catch(() => null);
+        const res = diagFast || await fetchRealBrokerAnalysis(symU, radarDays, { date: dt, refresh: Boolean(dt) }).catch(() => null);
         if (radarReqIdRef.current !== reqId) return;
         if (res) {
           setStockBrokerDataMap(prev => ({
@@ -914,86 +970,59 @@ export function AccumulationDistributionRadar({
   useEffect(() => {
     let isMounted = true;
     async function init() {
+      const reqId = ++radarReqIdRef.current;
       setLoading(true);
       try {
         const effInitialDate = radarDate || incomingDate || '';
-        const [liveRes, datesRes, brokerMapRes, fsRes] = await Promise.allSettled([
+        const [liveRes, datesRes, brokerMapRes, fsRes, fastRadarRes] = await Promise.allSettled([
           loadNepseData(effInitialDate),
           fetchAvailableTradingDates(),
           fetchMarketWideBrokerSummaryMap(1, { date: effInitialDate || undefined }),
-          fetchRealFloorsheet(effInitialDate || undefined)
+          fetchRealFloorsheet('', effInitialDate || undefined),
+          !effInitialDate ? fetchPrecomputedRadar(1) : Promise.resolve(null),
         ]);
-        if (!isMounted) return;
-        if (fsRes.status === 'fulfilled' && Array.isArray(fsRes.value)) {
-          setFloorsheet(fsRes.value);
-        }
+        if (!isMounted || radarReqIdRef.current !== reqId) return;
+        const rawFs: any = fsRes.status === 'fulfilled' ? fsRes.value : null;
+        const fsRows = Array.isArray(rawFs) ? rawFs : (rawFs?.content || rawFs?.data || rawFs?.rows || []);
+        setFloorsheet(Array.isArray(fsRows) ? fsRows : []);
         if (datesRes.status === 'fulfilled' && Array.isArray(datesRes.value) && datesRes.value.length > 0) {
           setAvailableSessionDates(datesRes.value);
           setLoadedTradingDays(datesRes.value.length);
         }
-        if (brokerMapRes.status === 'fulfilled' && brokerMapRes.value && typeof brokerMapRes.value === 'object') {
-          const map1D: Record<string, any> = {};
-          for (const [k, v] of Object.entries(brokerMapRes.value)) {
-            const u = String(k).toUpperCase();
-            map1D[u] = v;
-            map1D[`${u}_1`] = v;
-          }
-          setStockBrokerDataMap(prev => ({ ...prev, ...map1D }));
+        const fastR = fastRadarRes.status === 'fulfilled' ? fastRadarRes.value : null;
+        if (fastR?.success) {
+          if (typeof fastR.loadedTradingDays === 'number') setLoadedTradingDays(fastR.loadedTradingDays);
+          if (typeof fastR.isBackfilling === 'boolean') setIsBackfilling(Boolean(fastR.isBackfilling));
         }
-        fetchPrecomputedRadar(1).then(fastR => {
-          if (fastR?.success) {
-            if (typeof fastR.loadedTradingDays === 'number') setLoadedTradingDays(fastR.loadedTradingDays);
-            if (typeof fastR.isBackfilling === 'boolean') setIsBackfilling(Boolean(fastR.isBackfilling));
-            if (Array.isArray(fastR.stocks)) {
-              const batchMap: Record<string, any> = {};
-              fastR.stocks.forEach((st: any) => {
-                const sSym = (st.symbol || '').toUpperCase().trim();
-                if (sSym) {
-                  const entry = st.brokerData || {
-                    symbol: sSym,
-                    bcr3BuyPct: Math.min(100, Math.max(0, Number(st.bcr3BuyPct ?? st.grossBuyConcentrationPct ?? 0))),
-                    bcr3SellPct: Math.min(100, Math.max(0, Number(st.bcr3SellPct ?? st.grossSellConcentrationPct ?? 0))),
-                    bcr5BuyPct: Math.min(100, Math.max(0, Number(st.bcr5BuyPct ?? st.grossBuyConcentrationPct ?? st.bcr5NetPct ?? 0))),
-                    bcr5NetPct: Math.min(100, Math.max(0, Number(st.bcr5NetPct ?? 0))),
-                    scr3NetPct: Math.min(100, Math.max(0, Number(st.scr3NetPct ?? 0))),
-                    grossBuyConcentrationPct: st.grossBuyConcentrationPct,
-                    grossSellConcentrationPct: st.grossSellConcentrationPct,
-                    smartMoneyNetFlowPct: st.smartMoneyNetFlowPct,
-                    phase: st.phase,
-                    phaseLabel: st.phaseLabel,
-                    bigBrokerVWAP: st.bigBrokerVWAP,
-                    buyZoneMin: st.buyZoneMin,
-                    buyZoneMax: st.buyZoneMax,
-                    entryStatus: st.entryStatus,
-                    totalVolume: st.totalVolume,
-                    totalTurnover: st.totalTurnover,
-                    timeframeDays: st.timeframeDays,
-                    scopeLabel: st.scopeLabel,
-                    topBuyers: st.topBuyers || [],
-                    topSellers: st.topSellers || [],
-                    topBuyerBrokers: st.topBuyers || [],
-                    topSellerBrokers: st.topSellers || []
-                  };
-                  batchMap[sSym] = entry;
-                  batchMap[`${sSym}_1`] = entry;
-                }
-              });
-              if (Object.keys(batchMap).length > 0) {
-                setStockBrokerDataMap(prev => ({ ...prev, ...batchMap }));
-              }
-            }
+        const mergedMap = !effInitialDate
+          ? mergeRadarBrokerLayers(1, brokerMapRes.status === 'fulfilled' ? brokerMapRes.value : null, fastR)
+          : applyBrokerSummaryMapToRecord(brokerMapRes.status === 'fulfilled' ? brokerMapRes.value : null, 1);
+        setStockBrokerDataMap(mergedMap);
+        const liveStocks = (liveRes.status === 'fulfilled' && Array.isArray(liveRes.value?.stocks) && liveRes.value.stocks.length > 0)
+          ? liveRes.value.stocks
+          : [];
+        if (liveStocks.length > 0) {
+          setStocks(liveStocks);
+          if (!initialSymbol) {
+            setSelectedStockSymbol(liveStocks[0].symbol);
           }
-        }).catch(() => {});
-        if (liveRes.status === 'fulfilled' && liveRes.value?.stocks) {
-          setStocks(liveRes.value.stocks);
-          if (!initialSymbol && liveRes.value.stocks.length > 0) {
-            setSelectedStockSymbol(liveRes.value.stocks[0].symbol);
+          if (!effInitialDate && !hasCapturedRef.current) {
+            hasCapturedRef.current = true;
+            const enrichedForArchive = liveStocks.map((st: any) => {
+              const sU = String(st?.symbol || '').toUpperCase().trim();
+              const ba = mergedMap[`${sU}_1`] || mergedMap[sU];
+              return ba ? { ...st, realBrokerAnalysis: ba } : st;
+            });
+            captureDailyWhaleSnapshot(enrichedForArchive, fsRows);
+            const updatedArchive = getStoredWhaleArchive();
+            setWhaleArchive(updatedArchive);
+            setSelectedArchiveDate(prev => prev || updatedArchive[0]?.date || '');
           }
         }
       } catch (e) {
         console.error('Failed to load live accumulation data:', e);
       } finally {
-        if (isMounted) setLoading(false);
+        if (isMounted && radarReqIdRef.current === reqId) setLoading(false);
       }
     }
     init();
@@ -1381,10 +1410,9 @@ export function AccumulationDistributionRadar({
     return activeSectorChampions.length > 0 ? activeSectorChampions : sectorChampions.slice(0, 3);
   }, [sectorChampions, selectedSector, activeSectorChampions]);
 
-  // Auto-capture Daily Whale Snapshot once per session load (guarded against recursive re-renders)
-  const hasCapturedRef = React.useRef(false);
+  // Auto-capture Daily Whale Snapshot once per latest-session load (never overwrite with historical date slice)
   useEffect(() => {
-    if (stocks.length > 0 && !loading && !hasCapturedRef.current) {
+    if (!radarDate && !incomingDate && radarDays === 1 && stocks.length > 0 && !loading && !hasCapturedRef.current) {
       hasCapturedRef.current = true;
       const dataset = (analyzedStocks.length > 0) ? analyzedStocks : stocks;
       captureDailyWhaleSnapshot(dataset, floorsheet);
@@ -1392,7 +1420,7 @@ export function AccumulationDistributionRadar({
       setWhaleArchive(updated);
       setSelectedArchiveDate(prev => prev || updated[0]?.date || '');
     }
-  }, [stocks.length, loading, floorsheet.length]);
+  }, [stocks.length, loading, floorsheet.length, radarDate, incomingDate, radarDays]);
 
   // Sector Aggregations for Sector Rotation Flow Bar
   const sectorFlowStats = useMemo(() => {
@@ -1830,7 +1858,13 @@ export function AccumulationDistributionRadar({
         </div>
 
         {/* ── Sub-Millisecond Progress Bar Shimmer Line for Acc/Dist Radar ── */}
-        <LoadingShimmerBar active={Boolean(radarDate ? false : isBackfilling)} />
+        <LoadingShimmerBar active={Boolean(loading || isRecalculatingTimeframe || (!radarDate && isBackfilling))} />
+        {(loading || isRecalculatingTimeframe) && (
+          <div className="mt-2 flex items-center gap-2 px-3 py-1.5 rounded-lg bg-sky-950/40 border border-sky-500/30 text-xs text-sky-300 font-semibold">
+            <RefreshCw className="w-3.5 h-3.5 animate-spin text-sky-400" />
+            <span>{radarDate ? `Loading session ${radarDate} smart money radar...` : `Calculating ${radarDays}D smart money accumulation...`}</span>
+          </div>
+        )}
 
         {/* ── LIVE NOTIFICATION STATUS BAR (RADAR REAL-TIME TELEMETRY STREAM) ── */}
         <div className="mt-4 p-2.5 sm:p-3 rounded-xl bg-slate-950/90 border border-emerald-500/40 shadow-inner flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
@@ -1976,30 +2010,32 @@ export function AccumulationDistributionRadar({
             ))}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider shrink-0">Session Date:</span>
-            <select
-              value={radarDate}
-              onChange={(e) => handleRadarDateChange(e.target.value)}
-              className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-slate-900 text-slate-200 border border-slate-700 focus:outline-none focus:border-emerald-500 cursor-pointer"
-            >
-              <option value="">Latest Session ({radarDays}D Cumulative)</option>
-              {radarAvailableDates.map((dt) => (
-                <option key={dt} value={dt}>
-                  {dt}
-                </option>
-              ))}
-            </select>
-            {radarDate && (
-              <button
-                onClick={() => handleRadarDateChange('')}
-                className="px-2 py-1 text-xs text-slate-400 hover:text-amber-400 border border-slate-800 rounded bg-slate-900"
-                title="Reset to Latest"
+          {!hideSessionDatePicker && (
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider shrink-0">Session Date:</span>
+              <select
+                value={radarDate}
+                onChange={(e) => handleRadarDateChange(e.target.value)}
+                className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-slate-900 text-slate-200 border border-slate-700 focus:outline-none focus:border-emerald-500 cursor-pointer"
               >
-                Reset
-              </button>
-            )}
-          </div>
+                <option value="">Latest Session ({radarDays}D Cumulative)</option>
+                {radarAvailableDates.map((dt) => (
+                  <option key={dt} value={dt}>
+                    {dt}
+                  </option>
+                ))}
+              </select>
+              {radarDate && (
+                <button
+                  onClick={() => handleRadarDateChange('')}
+                  className="px-2 py-1 text-xs text-slate-400 hover:text-amber-400 border border-slate-800 rounded bg-slate-900"
+                  title="Reset to Latest"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* ── REAL HISTORICAL DATA WINDOW GUARANTEE BADGE (ZERO MOCK DATA) ── */}

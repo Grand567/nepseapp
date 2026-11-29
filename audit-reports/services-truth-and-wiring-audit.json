@@ -1,0 +1,2137 @@
+{
+  "auditedAt": "2026-11-29T01:40:13.699Z",
+  "wiringSummary": {
+    "totalServices": 128,
+    "cleanWiringCount": 128,
+    "flaggedWiringCount": 0,
+    "issueCounts": {}
+  },
+  "truthSummary": {
+    "totalChecks": 29,
+    "passedChecks": 29,
+    "failedChecks": 0
+  },
+  "truthFailures": [],
+  "truthAll": [
+    {
+      "category": "SnapshotCache",
+      "name": "Broker Matrix Latest Snapshot (src/data/broker_matrix_latest.json)",
+      "date": "2026-11-27",
+      "endpointOrFile": "src/data/broker_matrix_latest.json",
+      "passed": true,
+      "expectedSummary": {
+        "latestDate": "2026-11-27"
+      },
+      "actualSummary": {
+        "snapDate": "2026-11-27",
+        "b58Top3": [
+          {
+            "sym": "CITY",
+            "net": 55113542,
+            "netQty": 183695
+          },
+          {
+            "sym": "LSL",
+            "net": 19031608,
+            "netQty": 66501
+          },
+          {
+            "sym": "NICA",
+            "net": 15757770,
+            "netQty": 59516
+          }
+        ]
+      },
+      "discrepancies": []
+    },
+    {
+      "category": "SnapshotCache",
+      "name": "Broker Matrix Latest Snapshot (proxy/data/broker_matrix_latest.json)",
+      "date": "2026-11-27",
+      "endpointOrFile": "proxy/data/broker_matrix_latest.json",
+      "passed": true,
+      "expectedSummary": {
+        "latestDate": "2026-11-27"
+      },
+      "actualSummary": {
+        "snapDate": "2026-11-27",
+        "b58Top3": [
+          {
+            "sym": "CITY",
+            "net": 55113542,
+            "netQty": 183695
+          },
+          {
+            "sym": "LSL",
+            "net": 19031608,
+            "netQty": 66501
+          },
+          {
+            "sym": "NICA",
+            "net": 15757770,
+            "netQty": 59516
+          }
+        ]
+      },
+      "discrepancies": []
+    },
+    {
+      "category": "SnapshotCache",
+      "name": "All-Time Holdings Seed (Broker #58)",
+      "date": "ALL_TIME",
+      "endpointOrFile": "src/data/broker_holdings_alltime.json",
+      "passed": true,
+      "expectedSummary": [
+        {
+          "sym": "GHL",
+          "qty": 2719490,
+          "net_amt": 780687409
+        },
+        {
+          "sym": "GVL",
+          "qty": 533881,
+          "net_amt": 305256898
+        },
+        {
+          "sym": "PCBL",
+          "qty": 444472,
+          "net_amt": 114983148
+        }
+      ],
+      "actualSummary": [
+        {
+          "sym": "GHL",
+          "qty": 2719490,
+          "netAmt": 780687409
+        },
+        {
+          "sym": "GVL",
+          "qty": 533881,
+          "netAmt": 305256898
+        },
+        {
+          "sym": "PCBL",
+          "qty": 444472,
+          "netAmt": 114983148
+        }
+      ],
+      "discrepancies": []
+    },
+    {
+      "category": "SmartMoney",
+      "name": "Broker Heatmap & B58 Top Accumulation (2026-11-27)",
+      "date": "2026-11-27",
+      "endpointOrFile": "/api/smart-money/broker-heatmap?days=1&date=2026-11-27",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": [
+        {
+          "sym": "CITY",
+          "net_qty": 183695,
+          "net_amt": 55113542
+        },
+        {
+          "sym": "LSL",
+          "net_qty": 66501,
+          "net_amt": 19031608
+        },
+        {
+          "sym": "NICA",
+          "net_qty": 59516,
+          "net_amt": 15757770
+        }
+      ],
+      "actualSummary": {
+        "businessDate": "2026-11-27",
+        "b58Top3": [
+          {
+            "sym": "CITY",
+            "net": 55113542
+          },
+          {
+            "sym": "LSL",
+            "net": 19031608
+          },
+          {
+            "sym": "NICA",
+            "net": 15757770
+          }
+        ]
+      },
+      "discrepancies": []
+    },
+    {
+      "category": "SmartMoney",
+      "name": "Broker #58 Cumulative Holdings As-Of (2026-11-27)",
+      "date": "2026-11-27",
+      "endpointOrFile": "/api/smart-money/broker-holdings/58?date=2026-11-27",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": [
+        {
+          "sym": "GHL",
+          "cum_qty": 2719490
+        },
+        {
+          "sym": "GVL",
+          "cum_qty": 533881
+        },
+        {
+          "sym": "PCBL",
+          "cum_qty": 444472
+        }
+      ],
+      "actualSummary": [
+        {
+          "sym": "GHL",
+          "qty": 2719490
+        },
+        {
+          "sym": "GVL",
+          "qty": 533881
+        },
+        {
+          "sym": "PCBL",
+          "qty": 444472
+        }
+      ],
+      "discrepancies": []
+    },
+    {
+      "category": "SmartMoney",
+      "name": "Broker Analysis NABIL 1D (2026-11-27)",
+      "date": "2026-11-27",
+      "endpointOrFile": "/api/broker-analysis/NABIL?days=1&date=2026-11-27",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": {
+        "broker_id": 75,
+        "buy_vol": 11036,
+        "sell_vol": 0,
+        "net_qty": 11036
+      },
+      "actualSummary": {
+        "broker": "75"
+      },
+      "discrepancies": []
+    },
+    {
+      "category": "Market",
+      "name": "Floorsheet Hub (2026-11-27)",
+      "date": "2026-11-27",
+      "endpointOrFile": "/api/floorsheet/hub?date=2026-11-27&limit=50",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": {
+        "total_contracts": 42821,
+        "total_kitta": 13198757
+      },
+      "actualSummary": {
+        "asOfDate": "2026-11-27",
+        "contractsSampled": 50,
+        "summary": {
+          "totalContracts": 42821,
+          "totalKitta": 13198757,
+          "totalTurnover": 4824732214,
+          "whaleContractCount": 6822,
+          "whaleTurnoverPct": 68,
+          "internalCrossKittaPct": 3.8,
+          "marketBuyAggressorPct": 36.2
+        }
+      },
+      "discrepancies": []
+    },
+    {
+      "category": "Market",
+      "name": "Today Prices Historical Slice (2026-11-27)",
+      "date": "2026-11-27",
+      "endpointOrFile": "/api/today-prices?date=2026-11-27",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": {
+        "symbol": "NABIL",
+        "close_price": 557,
+        "total_volume": 47616
+      },
+      "actualSummary": {
+        "count": 353
+      },
+      "discrepancies": []
+    },
+    {
+      "category": "Market",
+      "name": "Market Summary Historical Slice (2026-11-27)",
+      "date": "2026-11-27",
+      "endpointOrFile": "/api/market/summary?date=2026-11-27",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": {
+        "turnover": 4824732213.82,
+        "volume": 13198757,
+        "tx": 42821
+      },
+      "actualSummary": {
+        "turnover": 4824732213.82,
+        "volume": 13198757,
+        "tx": 42821
+      },
+      "discrepancies": []
+    },
+    {
+      "category": "SmartMoney",
+      "name": "Broker Heatmap & B58 Top Accumulation (2026-11-26)",
+      "date": "2026-11-26",
+      "endpointOrFile": "/api/smart-money/broker-heatmap?days=1&date=2026-11-26",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": [
+        {
+          "sym": "MEN",
+          "net_qty": 40729,
+          "net_amt": 23338133
+        },
+        {
+          "sym": "LBBL",
+          "net_qty": 34995,
+          "net_amt": 19118091
+        },
+        {
+          "sym": "RFPL",
+          "net_qty": 21881,
+          "net_amt": 8591053
+        }
+      ],
+      "actualSummary": {
+        "businessDate": "2026-11-26",
+        "b58Top3": [
+          {
+            "sym": "MEN",
+            "net": 23338133
+          },
+          {
+            "sym": "LBBL",
+            "net": 19118091
+          },
+          {
+            "sym": "RFPL",
+            "net": 8591053
+          }
+        ]
+      },
+      "discrepancies": []
+    },
+    {
+      "category": "SmartMoney",
+      "name": "Broker #58 Cumulative Holdings As-Of (2026-11-26)",
+      "date": "2026-11-26",
+      "endpointOrFile": "/api/smart-money/broker-holdings/58?date=2026-11-26",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": [
+        {
+          "sym": "GHL",
+          "cum_qty": 2849439
+        },
+        {
+          "sym": "GVL",
+          "cum_qty": 602475
+        },
+        {
+          "sym": "PCBL",
+          "cum_qty": 444763
+        }
+      ],
+      "actualSummary": [
+        {
+          "sym": "GHL",
+          "qty": 2849439
+        },
+        {
+          "sym": "GVL",
+          "qty": 602475
+        },
+        {
+          "sym": "PCBL",
+          "qty": 444763
+        }
+      ],
+      "discrepancies": []
+    },
+    {
+      "category": "SmartMoney",
+      "name": "Broker Analysis NABIL 1D (2026-11-26)",
+      "date": "2026-11-26",
+      "endpointOrFile": "/api/broker-analysis/NABIL?days=1&date=2026-11-26",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": {
+        "broker_id": 28,
+        "buy_vol": 45500,
+        "sell_vol": 15,
+        "net_qty": 45485
+      },
+      "actualSummary": {
+        "broker": "28"
+      },
+      "discrepancies": []
+    },
+    {
+      "category": "Market",
+      "name": "Floorsheet Hub (2026-11-26)",
+      "date": "2026-11-26",
+      "endpointOrFile": "/api/floorsheet/hub?date=2026-11-26&limit=50",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": {
+        "total_contracts": 49806,
+        "total_kitta": 14710298
+      },
+      "actualSummary": {
+        "asOfDate": "2026-11-26",
+        "contractsSampled": 50,
+        "summary": {
+          "totalContracts": 49806,
+          "totalKitta": 14710298,
+          "totalTurnover": 5489584102,
+          "whaleContractCount": 8601,
+          "whaleTurnoverPct": 67.4,
+          "internalCrossKittaPct": 3.1,
+          "marketBuyAggressorPct": 42
+        }
+      },
+      "discrepancies": []
+    },
+    {
+      "category": "Market",
+      "name": "Today Prices Historical Slice (2026-11-26)",
+      "date": "2026-11-26",
+      "endpointOrFile": "/api/today-prices?date=2026-11-26",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": {
+        "symbol": "NABIL",
+        "close_price": 559,
+        "total_volume": 72688
+      },
+      "actualSummary": {
+        "count": 355
+      },
+      "discrepancies": []
+    },
+    {
+      "category": "Market",
+      "name": "Market Summary Historical Slice (2026-11-26)",
+      "date": "2026-11-26",
+      "endpointOrFile": "/api/market/summary?date=2026-11-26",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": {
+        "turnover": 5489584101.96,
+        "volume": 14710298,
+        "tx": 49806
+      },
+      "actualSummary": {
+        "turnover": 5489584101.96,
+        "volume": 14710298,
+        "tx": 49806
+      },
+      "discrepancies": []
+    },
+    {
+      "category": "SmartMoney",
+      "name": "Broker Heatmap & B58 Top Accumulation (2026-11-25)",
+      "date": "2026-11-25",
+      "endpointOrFile": "/api/smart-money/broker-heatmap?days=1&date=2026-11-25",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": [
+        {
+          "sym": "HURJA",
+          "net_qty": 234449,
+          "net_amt": 67778520
+        },
+        {
+          "sym": "SOHL",
+          "net_qty": 26468,
+          "net_amt": 17096819
+        },
+        {
+          "sym": "RIDI",
+          "net_qty": 48550,
+          "net_amt": 16167538
+        }
+      ],
+      "actualSummary": {
+        "businessDate": "2026-11-25",
+        "b58Top3": [
+          {
+            "sym": "HURJA",
+            "net": 67778520
+          },
+          {
+            "sym": "SOHL",
+            "net": 17096819
+          },
+          {
+            "sym": "RIDI",
+            "net": 16167538
+          }
+        ]
+      },
+      "discrepancies": []
+    },
+    {
+      "category": "SmartMoney",
+      "name": "Broker #58 Cumulative Holdings As-Of (2026-11-25)",
+      "date": "2026-11-25",
+      "endpointOrFile": "/api/smart-money/broker-holdings/58?date=2026-11-25",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": [
+        {
+          "sym": "GHL",
+          "cum_qty": 2876307
+        },
+        {
+          "sym": "GVL",
+          "cum_qty": 594598
+        },
+        {
+          "sym": "PCBL",
+          "cum_qty": 431507
+        }
+      ],
+      "actualSummary": [
+        {
+          "sym": "GHL",
+          "qty": 2876307
+        },
+        {
+          "sym": "GVL",
+          "qty": 594598
+        },
+        {
+          "sym": "PCBL",
+          "qty": 431507
+        }
+      ],
+      "discrepancies": []
+    },
+    {
+      "category": "SmartMoney",
+      "name": "Broker Analysis HURJA 1D (2026-11-25)",
+      "date": "2026-11-25",
+      "endpointOrFile": "/api/broker-analysis/HURJA?days=1&date=2026-11-25",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": {
+        "broker_id": 58,
+        "buy_vol": 306857,
+        "sell_vol": 72408,
+        "net_qty": 234449
+      },
+      "actualSummary": {
+        "broker": "58"
+      },
+      "discrepancies": []
+    },
+    {
+      "category": "Market",
+      "name": "Floorsheet Hub (2026-11-25)",
+      "date": "2026-11-25",
+      "endpointOrFile": "/api/floorsheet/hub?date=2026-11-25&limit=50",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": {
+        "total_contracts": 50638,
+        "total_kitta": 15573749
+      },
+      "actualSummary": {
+        "asOfDate": "2026-11-25",
+        "contractsSampled": 50,
+        "summary": {
+          "totalContracts": 50638,
+          "totalKitta": 15573749,
+          "totalTurnover": 5966651628,
+          "whaleContractCount": 8730,
+          "whaleTurnoverPct": 69.8,
+          "internalCrossKittaPct": 6.3,
+          "marketBuyAggressorPct": 47.2
+        }
+      },
+      "discrepancies": []
+    },
+    {
+      "category": "Market",
+      "name": "Today Prices Historical Slice (2026-11-25)",
+      "date": "2026-11-25",
+      "endpointOrFile": "/api/today-prices?date=2026-11-25",
+      "passed": true,
+      "httpStatus": 200,
+      "actualSummary": {
+        "count": 292
+      },
+      "discrepancies": []
+    },
+    {
+      "category": "Market",
+      "name": "Market Summary Historical Slice (2026-11-25)",
+      "date": "2026-11-25",
+      "endpointOrFile": "/api/market/summary?date=2026-11-25",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": {
+        "turnover": 5966651628.2,
+        "volume": 15573749,
+        "tx": 50638
+      },
+      "actualSummary": {
+        "turnover": 5966651628.2,
+        "volume": 15573749,
+        "tx": 50638
+      },
+      "discrepancies": []
+    },
+    {
+      "category": "Flagship",
+      "name": "Flowchart v3 Radar",
+      "date": "2026-11-27",
+      "endpointOrFile": "/api/radar/flowchart-v3?maxPrice=500",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": "HTTP 200 with non-empty authentic data",
+      "actualSummary": [
+        "success",
+        "cached",
+        "asOfDate",
+        "methodology",
+        "maxPrice",
+        "totalScanned"
+      ],
+      "discrepancies": []
+    },
+    {
+      "category": "SmartMoney",
+      "name": "Broker Tracker Radar (30D)",
+      "date": "2026-11-27",
+      "endpointOrFile": "/api/radar/broker-tracker?days=30&mode=ACCUMULATING&limit=10",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": "HTTP 200 with non-empty authentic data",
+      "actualSummary": [
+        "success",
+        "timeframeDays",
+        "mode",
+        "brokerId",
+        "sector",
+        "sortBy"
+      ],
+      "discrepancies": []
+    },
+    {
+      "category": "SmartMoney",
+      "name": "Early Ignition Radar",
+      "date": "2026-11-27",
+      "endpointOrFile": "/api/radar/early-ignition?stage=PRIME_ENTRY&limit=10",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": "HTTP 200 with non-empty authentic data",
+      "actualSummary": [
+        "success",
+        "timeframe",
+        "stage",
+        "minRvol",
+        "maxOperatorMargin",
+        "sector"
+      ],
+      "discrepancies": []
+    },
+    {
+      "category": "Trading",
+      "name": "Candlestick Scanner",
+      "date": "2026-11-27",
+      "endpointOrFile": "/api/scanner/candlesticks?type=all",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": "HTTP 200 with non-empty authentic data",
+      "actualSummary": [
+        "success",
+        "count",
+        "data"
+      ],
+      "discrepancies": []
+    },
+    {
+      "category": "Trading",
+      "name": "Technical Ratings Scanner",
+      "date": "2026-11-27",
+      "endpointOrFile": "/api/scanner/technical-ratings",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": "HTTP 200 with non-empty authentic data",
+      "actualSummary": [
+        "success",
+        "count",
+        "data"
+      ],
+      "discrepancies": []
+    },
+    {
+      "category": "Valuation",
+      "name": "Dividend History (NABIL)",
+      "date": "2026-11-27",
+      "endpointOrFile": "/api/dividend-history/NABIL",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": "HTTP 200 with non-empty authentic data",
+      "actualSummary": [
+        "success",
+        "data",
+        "source"
+      ],
+      "discrepancies": []
+    },
+    {
+      "category": "Market",
+      "name": "Market Summary",
+      "date": "2026-11-27",
+      "endpointOrFile": "/api/market-summary",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": "HTTP 200 with non-empty authentic data",
+      "actualSummary": [
+        "success",
+        "data",
+        "source",
+        "cached"
+      ],
+      "discrepancies": []
+    },
+    {
+      "category": "Regulatory",
+      "name": "NRB Forex Rates",
+      "date": "2026-11-27",
+      "endpointOrFile": "/api/forex/rates",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": "HTTP 200 with non-empty authentic data",
+      "actualSummary": [
+        "success",
+        "unavailable",
+        "error"
+      ],
+      "discrepancies": []
+    }
+  ],
+  "wiringFlagged": [],
+  "wiringAll": [
+    {
+      "id": "swing-trade-selector",
+      "name": "🎯 Short-Term Swing Selector & Edge Validator",
+      "cat": "flagship",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "SwingTradeSelectorView",
+      "componentFile": "src\\components\\swing\\SwingTradeSelectorView.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "master-100-profit",
+      "name": "👑 Master Guide: 100% Profit Engine",
+      "cat": "flagship",
+      "isHistorical": false,
+      "isPro": true,
+      "targetComponent": "Master100ProfitWorkstation",
+      "componentFile": "src\\components\\Master100ProfitWorkstation.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "multibagger-hunter",
+      "name": "🎯 100% Hunter — 8-Gate Multibagger Screener",
+      "cat": "flagship",
+      "isHistorical": false,
+      "isPro": true,
+      "targetComponent": "MultibaggerHunterService",
+      "componentFile": "src\\components\\MultibaggerHunterService.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "minervini-leaderboard",
+      "name": "🏆 Minervini Stage 2 Leader Board + OAMI",
+      "cat": "flagship",
+      "isHistorical": false,
+      "isPro": true,
+      "targetComponent": "MinerviniLeaderboard",
+      "componentFile": "src\\components\\MinerviniLeaderboard.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "daily-prime-pick",
+      "name": "Daily Prime Breakout & Buy-Zone Pick",
+      "cat": "flagship",
+      "isHistorical": false,
+      "isPro": true,
+      "targetComponent": "PrimePickService",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "short-term-profit-plan",
+      "name": "1–2W Short-Term Profit Plan",
+      "cat": "flagship",
+      "isHistorical": false,
+      "isPro": true,
+      "targetComponent": "ShortTermProfitPlan",
+      "componentFile": null,
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "entry-exit-analyzer",
+      "name": "Entry/Exit Analyzer & Target Matrix",
+      "cat": "flagship",
+      "isHistorical": false,
+      "isPro": true,
+      "targetComponent": "EntryExitAnalyzer",
+      "componentFile": "src\\components\\EntryExitAnalyzer.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "stock-momentum",
+      "name": "Multi-Timeframe Momentum Analyzer",
+      "cat": "flagship",
+      "isHistorical": false,
+      "isPro": true,
+      "targetComponent": "StockMomentumAnalyzer",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "stealth-accumulation-tracker",
+      "name": "Accumulation & Distribution Radar",
+      "cat": "flagship",
+      "isHistorical": true,
+      "isPro": true,
+      "targetComponent": "AccumulationDistributionRadar",
+      "componentFile": "src\\components\\AccumulationDistributionRadar.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "graham-intrinsic",
+      "name": "Graham Intrinsic Value Calculator",
+      "cat": "flagship",
+      "isHistorical": false,
+      "isPro": true,
+      "targetComponent": "GrahamValuation",
+      "componentFile": "src\\components\\calculators.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "gdp-vs-nepse",
+      "name": "GDP vs NEPSE (Buffett Indicator)",
+      "cat": "flagship",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "GdpVsNepseMacroService",
+      "componentFile": "src\\components\\ShareHubScannersSuite.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "decision-probability",
+      "name": "Decision Probability Index (DPI 0–100)",
+      "cat": "flagship",
+      "isHistorical": false,
+      "isPro": true,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "seasonality",
+      "name": "NEPSE 10-Year Seasonality Analytics",
+      "cat": "flagship",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "SeasonalityAnalyticsService",
+      "componentFile": "src\\components\\SeasonalityAnalyticsService.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "strategy-lab",
+      "name": "Strategy Lab Backtesting Engine",
+      "cat": "flagship",
+      "isHistorical": false,
+      "isPro": true,
+      "targetComponent": "StrategyLabService",
+      "componentFile": "src\\components\\StrategyLabService.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "backtest-report",
+      "name": "Backtest Engine & Walk-Forward Report",
+      "cat": "flagship",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "BacktestReportScreen",
+      "componentFile": "src\\components\\BacktestReportScreen.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "paper-trading-journal",
+      "name": "Paper Trading Mode & Trade Journal",
+      "cat": "flagship",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "PaperTradingJournalScreen",
+      "componentFile": "src\\components\\PaperTradingJournalScreen.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "stock-selection-screener",
+      "name": "Stock Selection Screener & Scoring",
+      "cat": "flagship",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "StockSelectionScreener",
+      "componentFile": "src\\components\\StockSelectionScreener.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "broker-accumulation-view",
+      "name": "Broker Accumulation & CR5 Telemetry",
+      "cat": "flagship",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "BrokerAccumulationView",
+      "componentFile": "src\\components\\BrokerAccumulationView.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "watchlist-entry-alerts",
+      "name": "Watchlist Entry & Risk Alerts",
+      "cat": "flagship",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "WatchlistEntryAlertModal",
+      "componentFile": "src\\components\\WatchlistEntryAlertModal.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "ai-agent-dossier",
+      "name": "Autonomous AI Scrip Intelligence Agent",
+      "cat": "flagship",
+      "isHistorical": false,
+      "isPro": true,
+      "targetComponent": "NepseAgentDashboard",
+      "componentFile": null,
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "signals-track-record",
+      "name": "Algorithmic Signal Track Record & Audit",
+      "cat": "flagship",
+      "isHistorical": false,
+      "isPro": true,
+      "targetComponent": "InlineWrapper",
+      "componentFile": null,
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "alpha-playbook",
+      "name": "⚡ Alpha Playbook: 5-Step Edge Execution Plan",
+      "cat": "flagship",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "AlphaPlaybookService",
+      "componentFile": "src\\components\\AlphaPlaybookService.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "broker-smart-flow",
+      "name": "⚡ Broker Smart Flow & Early Ignition Workstation",
+      "cat": "smart-money",
+      "isHistorical": true,
+      "isPro": true,
+      "targetComponent": "BrokerSmartFlowTracker",
+      "componentFile": "src\\components\\BrokerSmartFlowTracker.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "whale-daily-archive",
+      "name": "Daily Top 5 Whale Archive (दैनिक ह्वेल)",
+      "cat": "smart-money",
+      "isHistorical": true,
+      "isPro": false,
+      "targetComponent": "AccumulationDistributionRadar",
+      "componentFile": "src\\components\\AccumulationDistributionRadar.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "unusual-trades",
+      "name": "Top Unusual Block Deals (≥ 1 Cr)",
+      "cat": "smart-money",
+      "isHistorical": true,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "players-choices",
+      "name": "Smart Money / Big Players Choices",
+      "cat": "smart-money",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "broker-analysis",
+      "name": "Broker A/D Flow Analysis",
+      "cat": "smart-money",
+      "isHistorical": true,
+      "isPro": true,
+      "targetComponent": "BrokerAnalysisService",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "broker-dominance",
+      "name": "Broker Dominance & Cornering (BCR3)",
+      "cat": "smart-money",
+      "isHistorical": true,
+      "isPro": true,
+      "targetComponent": "BrokerFlowDominanceService",
+      "componentFile": "src\\components\\BrokerFlowDominanceService.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "distribution-leaders",
+      "name": "🚨 Distribution Leaders & Smart Money Exit Radar",
+      "cat": "smart-money",
+      "isHistorical": true,
+      "isPro": true,
+      "targetComponent": "AccumulationDistributionRadar",
+      "componentFile": "src\\components\\AccumulationDistributionRadar.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "broker-top10",
+      "name": "Broker Top 10 Stocks (Brokers 58, 45, 34)",
+      "cat": "smart-money",
+      "isHistorical": true,
+      "isPro": false,
+      "targetComponent": "BrokerFlowDominanceService",
+      "componentFile": "src\\components\\BrokerFlowDominanceService.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "broker-heatmap",
+      "name": "Broker Network Heatmap",
+      "cat": "smart-money",
+      "isHistorical": true,
+      "isPro": true,
+      "targetComponent": "BrokerHeatmapService",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "broker-favourites",
+      "name": "Broker Historical Favourites",
+      "cat": "smart-money",
+      "isHistorical": true,
+      "isPro": true,
+      "targetComponent": "BrokerFavouritesService",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "broker-flow",
+      "name": "Institutional Broker Flow Telemetry",
+      "cat": "smart-money",
+      "isHistorical": true,
+      "isPro": true,
+      "targetComponent": "BrokerFlowDominanceService",
+      "componentFile": "src\\components\\BrokerFlowDominanceService.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "candlestick-patterns",
+      "name": "28 Candlestick Patterns Scanner",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "CandlestickPatternScannerService",
+      "componentFile": "src\\components\\ShareHubScannersSuite.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "technical-ratings",
+      "name": "Technical Speedometer (12 Indicators)",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "TechnicalRatingsGaugeService",
+      "componentFile": "src\\components\\ShareHubScannersSuite.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "breakout-stocks",
+      "name": "Breakout & Trap Radar",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": true,
+      "targetComponent": "BreakoutTrapRadar",
+      "componentFile": "src\\components\\BreakoutTrapRadar.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "next-breakouts",
+      "name": "Coiling Under Resistance (Pre-Breakout)",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "breakout-tradable",
+      "name": "Real-Time Breakout Scanner",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "trendline-breakout",
+      "name": "Trendline Breakout with Volume",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "consolidating-stocks",
+      "name": "Consolidating & Coiling Base",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "consolidating-picks",
+      "name": "Ultra-Tight Volatility Contraction Picks",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "circuit-setup",
+      "name": "Circuit Setup Radar (±15% Daily Limit)",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": true,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "volume-shockers",
+      "name": "Volume Shockers & Z-Score Anomaly",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": true,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "relative-strength",
+      "name": "Relative Strength (Alpha vs NEPSE)",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "fresh-indicators",
+      "name": "Fresh RSI / MACD Inflection Signals",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "support-resistance",
+      "name": "52W Support & Resistance Radar",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "support-setups",
+      "name": "Basing Near Support (Swing Setups)",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "magnetic-support",
+      "name": "Drabyashree Magnetic Support Anchors",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": true,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "breakable-resistance",
+      "name": "Drabyashree Breakable Resistance Radar",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": true,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "breakdown-stocks",
+      "name": "Drabyashree Breakdown & Selloff Radar",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": true,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "volatile-stocks",
+      "name": "Drabyashree High Volatility & ATR Movers",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": true,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "hot-trending-stock",
+      "name": "Drabyashree Hot Trending Velocity Screener",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": true,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "ai-momentum",
+      "name": "AI Momentum with Volume Confirmation",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": true,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "hot-stocks",
+      "name": "Hot Stocks Today (Turnover + Surge)",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "price-vs-volume",
+      "name": "Price Rise Confirmed by Volume (PVA)",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "volume-spread",
+      "name": "Volume Spread Analysis (VSA Wyckoff)",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "rsi-filter",
+      "name": "Full-Board Multi-Zone RSI Scanner",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "macd-signal",
+      "name": "MACD Bullish Momentum Expansion",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "ema-scanner",
+      "name": "EMA-20 Short-Term Trend Confirmation",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "ema-sma-scanner",
+      "name": "Golden Cross Scanner (EMA-20 > SMA-50)",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "bollinger-scanner",
+      "name": "Bollinger Bands Squeeze & Expansion",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "volume-scanner",
+      "name": "Top 30 High-Volume Board",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "pivot-points",
+      "name": "Classic Floor Pivot Points (R1/S1/P)",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "fibonacci-levels",
+      "name": "Fibonacci Retracement & Extension Levels",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "FibonacciCalculatorService",
+      "componentFile": "src\\components\\FibonacciCalculatorService.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "dow-signals",
+      "name": "Dow Theory Trend Confirmation (HH/HL)",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "parallel-channel",
+      "name": "Regression & Parallel Channel Scanner",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "trend-continuation",
+      "name": "Trend Continuation (Flags & Pennants)",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "strong-trend",
+      "name": "Strong Directional Trend Leaders",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "advanced-charts",
+      "name": "Interactive TradingView Charting Engine",
+      "cat": "trading",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "TradingViewChartService",
+      "componentFile": "src\\components\\TradingViewChartService.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "dividend-history",
+      "name": "Corporate Dividend Track Record",
+      "cat": "valuation",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "DividendHistoryPanel",
+      "componentFile": "src\\components\\DividendHistoryPanel.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "dividend-kings",
+      "name": "Dividend Kings & High Yield Compounders",
+      "cat": "valuation",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "dividend-leaders",
+      "name": "Top Earnings Capacity Dividend Leaders",
+      "cat": "valuation",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "fundamentals-pro",
+      "name": "Pro-Grade Fundamentals & Solvency Filter",
+      "cat": "valuation",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "fundamental-scanner",
+      "name": "Undervalued Fundamental Growth Scanner",
+      "cat": "valuation",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "pe-ranking",
+      "name": "P/E & PBV Sector Valuation Ranking",
+      "cat": "valuation",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "lynch-garp",
+      "name": "Peter Lynch Growth-At-A-Reasonable-Price",
+      "cat": "valuation",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "equity-risk-premium",
+      "name": "Equity Risk Premium vs Bank FD (> 7.5%)",
+      "cat": "valuation",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "promoter-shares",
+      "name": "🔒 Promoter Share Lock-in Expiry Countdown",
+      "cat": "valuation",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "PromoterSharesService",
+      "componentFile": "src\\components\\PromoterSharesService.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "mutual-funds-unlock",
+      "name": "Mutual Funds Portfolio & NAV Analysis",
+      "cat": "valuation",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "MutualFundsService",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "float-analytics",
+      "name": "Public Float & Free-Float Turnover Analysis",
+      "cat": "valuation",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "stocks-by-market-cap",
+      "name": "Total Market Capitalization Ladder",
+      "cat": "valuation",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "stock-capitalization",
+      "name": "Tier-Based Capitalization Screener",
+      "cat": "valuation",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "stockwise-analysis",
+      "name": "Stock-by-Stock Fundamental Matrix",
+      "cat": "valuation",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "investment-picks",
+      "name": "Long-Term Value & Defensive Picks",
+      "cat": "valuation",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "compare-stocks",
+      "name": "Compare Stocks Side-by-Side",
+      "cat": "valuation",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "CompareStocks",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "regulatory-hub",
+      "name": "Unified NRB & SEBON Regulatory Center",
+      "cat": "regulatory",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "RegulatoryHub",
+      "componentFile": "src\\components\\RegulatoryHub.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "nrb-safety-shield",
+      "name": "NRB Safety Shield (CAR ≥ 11.5%, NPL ≤ 3.5%)",
+      "cat": "regulatory",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "nrb-forex",
+      "name": "Live NRB Forex Rates & Currency Converter",
+      "cat": "regulatory",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "InlineFn",
+      "componentFile": null,
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "bullion-rates",
+      "name": "Federation Bullion Benchmark (Gold & Silver)",
+      "cat": "regulatory",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "InlineFn",
+      "componentFile": null,
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "regulatory-circulars",
+      "name": "Central Bank & SEBON Directives & Circulars",
+      "cat": "regulatory",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "InlineFn",
+      "componentFile": null,
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "nrb-indicators",
+      "name": "Macroeconomic & Monetary Policy Indicators",
+      "cat": "regulatory",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "InlineFn",
+      "componentFile": null,
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "live-market",
+      "name": "Live Market Real-Time Trading Board",
+      "cat": "market",
+      "isHistorical": true,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "market-summary",
+      "name": "Market Summary, Breadth & Indices",
+      "cat": "market",
+      "isHistorical": true,
+      "isPro": false,
+      "targetComponent": "MarketSummaryService",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "sector-heatmap",
+      "name": "Sector Performance & Rotation Heatmap",
+      "cat": "market",
+      "isHistorical": true,
+      "isPro": false,
+      "targetComponent": "SectorHeatmapService",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "market-depth",
+      "name": "Real-Time 5-Depth Market Order Book",
+      "cat": "market",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "MarketDepthService",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "floor-sheet",
+      "name": "Official Floor Sheet & Live Trade Tape",
+      "cat": "market",
+      "isHistorical": true,
+      "isPro": false,
+      "targetComponent": "FloorsheetServiceTab",
+      "componentFile": "src\\components\\FloorsheetServiceTab.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "top-gainers",
+      "name": "Top Percentage Gainers",
+      "cat": "market",
+      "isHistorical": true,
+      "isPro": false,
+      "targetComponent": "TopPerformersService",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "top-losers",
+      "name": "Top Percentage Losers",
+      "cat": "market",
+      "isHistorical": true,
+      "isPro": false,
+      "targetComponent": "TopPerformersService",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "volume-leaders",
+      "name": "Volume Turnover Leaders",
+      "cat": "market",
+      "isHistorical": true,
+      "isPro": false,
+      "targetComponent": "TopPerformersService",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "turnover-leaders",
+      "name": "Rupee Turnover Leaders",
+      "cat": "market",
+      "isHistorical": true,
+      "isPro": false,
+      "targetComponent": "TopPerformersService",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "top-transactions",
+      "name": "Transaction Count Leaders",
+      "cat": "market",
+      "isHistorical": true,
+      "isPro": false,
+      "targetComponent": "TopPerformersService",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "52w-high",
+      "name": "52-Week High Breakout Watch",
+      "cat": "market",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "52w-low",
+      "name": "52-Week Low Oversold Rebound Watch",
+      "cat": "market",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "UniversalScreener",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "ipo-pipeline",
+      "name": "SEBON IPO, FPO & Right Share Pipeline",
+      "cat": "market",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "IPOPipelineService",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "ipo-current",
+      "name": "Current & Active IPOs / Debentures",
+      "cat": "market",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "InlineFn",
+      "componentFile": null,
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "ipo-result",
+      "name": "IPO Allotment Result Lookup",
+      "cat": "market",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "IPOList",
+      "componentFile": "src\\components\\IPOList.jsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "mero-share",
+      "name": "MeroShare Apply Portal Integration",
+      "cat": "market",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "IPOList",
+      "componentFile": "src\\components\\IPOList.jsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "apply-history",
+      "name": "IPO Application History & Verification",
+      "cat": "market",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "IPOList",
+      "componentFile": "src\\components\\IPOList.jsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "brokers",
+      "name": "NEPSE Licensed Stockbrokers Directory (1–101)",
+      "cat": "market",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "BrokersDirectoryService",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "news",
+      "name": "Real-Time Financial News & Scrip Announcements",
+      "cat": "market",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "NewsService",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "beginners-guide",
+      "name": "NEPSE Beginner\\",
+      "cat": "market",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "GlossaryGuideService",
+      "componentFile": "src\\components\\GlossaryGuideService.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "api-status",
+      "name": "Core API & Proxy Telemetry Health Status",
+      "cat": "market",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "ApiStatusService",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "calculator",
+      "name": "SEBON Brokerage & Net P&L Calculator",
+      "cat": "calculators",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "BrokerageCalculator",
+      "componentFile": "src\\components\\calculators.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "margin-loan",
+      "name": "Margin Loan (NRB 70% LTV Valuation)",
+      "cat": "calculators",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "MarginLoanCalculator",
+      "componentFile": "src\\components\\calculators.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "bonus-adjustment",
+      "name": "Bonus Share Book-Closure Price Adjustment",
+      "cat": "calculators",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "BonusAdjustmentCalculator",
+      "componentFile": "src\\components\\calculators.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "right-adjustment",
+      "name": "Right Share Book-Closure Price Adjustment",
+      "cat": "calculators",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "RightAdjustmentCalculator",
+      "componentFile": "src\\components\\calculators.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "stock-split",
+      "name": "✂️ Stock Split & Par Value Adjustment",
+      "cat": "calculators",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "StockSplitCalculator",
+      "componentFile": "src\\components\\calculators.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "wacc-averaging",
+      "name": "⚖️ Multi-Lot Buy Averaging & Blended WACC",
+      "cat": "calculators",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "WaccAveragingCalculator",
+      "componentFile": "src\\components\\calculators.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "dividend-calculator",
+      "name": "Cash & Stock Dividend Yield Calculator",
+      "cat": "calculators",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "DividendCalculator",
+      "componentFile": "src\\components\\calculators.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "sip-calculator",
+      "name": "SIP Wealth & Compounding Simulator",
+      "cat": "calculators",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "SIPCalculator",
+      "componentFile": "src\\components\\calculators.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "risk-reward",
+      "name": "Position Sizing & Risk/Reward Calculator",
+      "cat": "calculators",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "RiskRewardCalculator",
+      "componentFile": "src\\components\\calculators.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "capital-simulator",
+      "name": "Dynamic Capital & Risk Simulator",
+      "cat": "calculators",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "CapitalRiskSimulatorView",
+      "componentFile": "src\\components\\CapitalRiskSimulatorView.jsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "portfolio",
+      "name": "Portfolio Tracker & Real P&L",
+      "cat": "desk",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "PortfolioTool",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "watchlist",
+      "name": "Watchlist & Telemetry Alerts",
+      "cat": "desk",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "WatchlistTool",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "smart-trade-journal",
+      "name": "Drabyashree Smart Trade Journal & Setup Notes",
+      "cat": "desk",
+      "isHistorical": false,
+      "isPro": true,
+      "targetComponent": "TradeNotesTool",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "stock-alerts",
+      "name": "Real-Time Price Target & Stop Alerts",
+      "cat": "desk",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "AlertsTool",
+      "componentFile": "src\\components\\services.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "credentials",
+      "name": "Credentials & Local Vault Storage",
+      "cat": "desk",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "PreferencesSettingsService",
+      "componentFile": "src\\components\\PreferencesSettingsService.tsx",
+      "issues": [],
+      "details": []
+    },
+    {
+      "id": "edit",
+      "name": "Preferences, Themes & Settings",
+      "cat": "desk",
+      "isHistorical": false,
+      "isPro": false,
+      "targetComponent": "InlineFn",
+      "componentFile": null,
+      "issues": [],
+      "details": []
+    }
+  ]
+}

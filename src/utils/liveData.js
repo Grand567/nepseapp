@@ -958,8 +958,8 @@ export async function fetchFromBackend(path, timeoutMs = 35000) {
       // Do not permanently blacklist localhost across future calls on a single slow analytical timeout
     }
 
-    // 1b. If running in browser and base is localhost, also try relative path (via Vite dev server proxy)
-    if (isLocal && typeof window !== 'undefined' && window.location.protocol !== 'file:') {
+    // 1b. If running in browser and explicit local proxy base is configured (not ''), also try relative path (via Vite dev server proxy)
+    if (isLocal && base && typeof window !== 'undefined' && window.location.protocol !== 'file:') {
       try {
         const res = await tryFetchJSON(path, 2500);
         if (res && res.success !== false) {
@@ -1596,11 +1596,14 @@ export async function fetchLiveMarket(date = '') {
 
 export async function fetchMarketSummary(targetDate) {
   ensureSnapshot();
+  const isHist = Boolean(targetDate && String(targetDate).trim());
   let marketStatus = getDetailedMarketStatus();
-  const defaultSource = marketStatus.isEmergencyHalt ? 'halt-confirmed' : (marketStatus.isOpen ? 'live' : 'closing');
+  const defaultSource = isHist
+    ? 'historical-ledger'
+    : (marketStatus.isEmergencyHalt ? 'halt-confirmed' : (marketStatus.isOpen ? 'live' : 'closing'));
 
   // Trigger background news cross-verification only if clock says open but turnover is literally zero after 11:30 AM
-  if (marketStatus.isOpen && !marketStatus.isEmergencyHalt) {
+  if (!isHist && marketStatus.isOpen && !marketStatus.isEmergencyHalt) {
     const memTurnover = Number(MEM_SUMMARY?.totalTurnover || 0);
     const nptMins = marketStatus.nptTotalMinutes || 0;
     if (memTurnover === 0 && nptMins >= 11 * 60 + 30) {
@@ -1614,78 +1617,82 @@ export async function fetchMarketSummary(targetDate) {
     const pSum = await fetchFromBackend(sumUrl, 10000);
     const d = pSum?.data;
     if (d && (d.nepseIndex || d.totalTurnover !== undefined)) {
-      const isZeroTurnover = Number(d.totalTurnover || 0) === 0;
-      if (!isZeroTurnover) {
-        clearDynamicMarketHalt();
-        marketStatus = getDetailedMarketStatus();
-      } else if (marketStatus.isOpen && (marketStatus.nptTotalMinutes || 0) >= 11 * 60 + 30) {
-        import('../services/merolaganiNewsService.js').then(m => m.detectMarketHaltFromNews()).catch(() => {});
+      if (!isHist) {
+        const isZeroTurnover = Number(d.totalTurnover || 0) === 0;
+        if (!isZeroTurnover) {
+          clearDynamicMarketHalt();
+          marketStatus = getDetailedMarketStatus();
+        } else if (marketStatus.isOpen && (marketStatus.nptTotalMinutes || 0) >= 11 * 60 + 30) {
+          import('../services/merolaganiNewsService.js').then(m => m.detectMarketHaltFromNews()).catch(() => {});
+        }
+        if (MEM_SUMMARY) {
+          if (d.nepseIndex) MEM_SUMMARY.nepseIndex = Number(d.nepseIndex);
+          if (d.change) MEM_SUMMARY.change = Number(d.change);
+          if (d.changePercent) MEM_SUMMARY.changePercent = Number(d.changePercent);
+          if (d.totalTurnover) MEM_SUMMARY.totalTurnover = Number(d.totalTurnover);
+          if (d.totalTradedShares) MEM_SUMMARY.totalTradedShares = Number(d.totalTradedShares);
+          if (d.totalTransactions) MEM_SUMMARY.totalTransactions = Number(d.totalTransactions);
+          if (d.advances != null && (d.advances > 0 || d.declines > 0)) MEM_SUMMARY.advances = Number(d.advances);
+          if (d.declines != null && (d.advances > 0 || d.declines > 0)) MEM_SUMMARY.declines = Number(d.declines);
+          if (d.unchanged != null) MEM_SUMMARY.unchanged = Number(d.unchanged);
+        }
       }
-      if (MEM_SUMMARY) {
-        if (d.nepseIndex) MEM_SUMMARY.nepseIndex = Number(d.nepseIndex);
-        if (d.change) MEM_SUMMARY.change = Number(d.change);
-        if (d.changePercent) MEM_SUMMARY.changePercent = Number(d.changePercent);
-        if (d.totalTurnover) MEM_SUMMARY.totalTurnover = Number(d.totalTurnover);
-        if (d.totalTradedShares) MEM_SUMMARY.totalTradedShares = Number(d.totalTradedShares);
-        if (d.totalTransactions) MEM_SUMMARY.totalTransactions = Number(d.totalTransactions);
-        if (d.advances != null && (d.advances > 0 || d.declines > 0)) MEM_SUMMARY.advances = Number(d.advances);
-        if (d.declines != null && (d.advances > 0 || d.declines > 0)) MEM_SUMMARY.declines = Number(d.declines);
-        if (d.unchanged != null) MEM_SUMMARY.unchanged = Number(d.unchanged);
-      }
-      const cachedNepse = getCachedIndices()?.nepse;
+      const cachedNepse = !isHist ? getCachedIndices()?.nepse : null;
       return {
         data: {
-          nepseIndex: d.nepseIndex ? Number(d.nepseIndex) : (MEM_SUMMARY?.nepseIndex ? Number(MEM_SUMMARY.nepseIndex) : (cachedNepse?.value || null)),
-          change: d.change != null ? Number(d.change) : (MEM_SUMMARY?.change != null ? Number(MEM_SUMMARY.change) : (cachedNepse?.change ?? null)),
-          changePercent: d.changePercent != null ? Number(d.changePercent) : (MEM_SUMMARY?.changePercent != null ? Number(MEM_SUMMARY.changePercent) : (cachedNepse?.pChange ?? null)),
-          totalTurnover: Number(d.totalTurnover || MEM_SUMMARY?.totalTurnover || 0),
-          totalTradedShares: Number(d.totalTradedShares || MEM_SUMMARY?.totalTradedShares || 0),
-          totalTransactions: Number(d.totalTransactions || MEM_SUMMARY?.totalTransactions || 0),
-          marketStatus: marketStatus.isEmergencyHalt ? 'EMERGENCY_HALT' : (marketStatus.isOpen ? 'OPEN' : 'CLOSED'),
-          advances: (d.advances != null && (d.advances > 0 || d.declines > 0)) ? Number(d.advances) : (MEM_SUMMARY?.advances ?? null),
-          declines: (d.declines != null && (d.advances > 0 || d.declines > 0)) ? Number(d.declines) : (MEM_SUMMARY?.declines ?? null),
-          unchanged: d.unchanged != null ? Number(d.unchanged) : (MEM_SUMMARY?.unchanged ?? null),
+          nepseIndex: d.nepseIndex ? Number(d.nepseIndex) : (!isHist && MEM_SUMMARY?.nepseIndex ? Number(MEM_SUMMARY.nepseIndex) : (cachedNepse?.value || null)),
+          change: d.change != null ? Number(d.change) : (!isHist && MEM_SUMMARY?.change != null ? Number(MEM_SUMMARY.change) : (cachedNepse?.change ?? null)),
+          changePercent: d.changePercent != null ? Number(d.changePercent) : (!isHist && MEM_SUMMARY?.changePercent != null ? Number(MEM_SUMMARY.changePercent) : (cachedNepse?.pChange ?? null)),
+          totalTurnover: Number(d.totalTurnover || (!isHist ? MEM_SUMMARY?.totalTurnover : 0) || 0),
+          totalTradedShares: Number(d.totalTradedShares || (!isHist ? MEM_SUMMARY?.totalTradedShares : 0) || 0),
+          totalTransactions: Number(d.totalTransactions || (!isHist ? MEM_SUMMARY?.totalTransactions : 0) || 0),
+          marketStatus: isHist ? 'CLOSED' : (marketStatus.isEmergencyHalt ? 'EMERGENCY_HALT' : (marketStatus.isOpen ? 'OPEN' : 'CLOSED')),
+          advances: (d.advances != null && (d.advances > 0 || d.declines > 0)) ? Number(d.advances) : (!isHist ? (MEM_SUMMARY?.advances ?? null) : (d.advances ?? null)),
+          declines: (d.declines != null && (d.advances > 0 || d.declines > 0)) ? Number(d.declines) : (!isHist ? (MEM_SUMMARY?.declines ?? null) : (d.declines ?? null)),
+          unchanged: d.unchanged != null ? Number(d.unchanged) : (!isHist ? (MEM_SUMMARY?.unchanged ?? null) : null),
         },
         source: defaultSource,
       };
     }
   } catch (_) {}
 
-  // 2. Direct MeroLagani market_summary handler for overall live turnover & trade counts
-  try {
-    const directUrl = 'https://merolagani.com/handlers/webrequesthandler.ashx?type=market_summary';
-    const j = await tryFetchJSON(directUrl, 8000);
-    if (j?.overall && j.overall.t) {
-      const totalTurnover = Number(j.overall.t) || MEM_SUMMARY?.totalTurnover || 0;
-      const totalTradedShares = Number(j.overall.q) || MEM_SUMMARY?.totalTradedShares || 0;
-      const totalTransactions = Number(j.overall.tn) || MEM_SUMMARY?.totalTransactions || 0;
-      if (totalTurnover > 0) {
-        clearDynamicMarketHalt();
-        marketStatus = getDetailedMarketStatus();
+  // 2. Direct MeroLagani market_summary handler for overall live turnover & trade counts (live sessions only)
+  if (!isHist) {
+    try {
+      const directUrl = 'https://merolagani.com/handlers/webrequesthandler.ashx?type=market_summary';
+      const j = await tryFetchJSON(directUrl, 8000);
+      if (j?.overall && j.overall.t) {
+        const totalTurnover = Number(j.overall.t) || MEM_SUMMARY?.totalTurnover || 0;
+        const totalTradedShares = Number(j.overall.q) || MEM_SUMMARY?.totalTradedShares || 0;
+        const totalTransactions = Number(j.overall.tn) || MEM_SUMMARY?.totalTransactions || 0;
+        if (totalTurnover > 0) {
+          clearDynamicMarketHalt();
+          marketStatus = getDetailedMarketStatus();
+        }
+        if (MEM_SUMMARY) {
+          MEM_SUMMARY.totalTurnover = totalTurnover;
+          MEM_SUMMARY.totalTradedShares = totalTradedShares;
+          MEM_SUMMARY.totalTransactions = totalTransactions;
+        }
+        const cachedNepseDirect = getCachedIndices()?.nepse;
+        return {
+          data: {
+            nepseIndex: MEM_SUMMARY?.nepseIndex ? Number(MEM_SUMMARY.nepseIndex) : (cachedNepseDirect?.value || null),
+            change: MEM_SUMMARY?.change != null ? Number(MEM_SUMMARY.change) : (cachedNepseDirect?.change ?? null),
+            changePercent: MEM_SUMMARY?.changePercent != null ? Number(MEM_SUMMARY.changePercent) : (cachedNepseDirect?.pChange ?? null),
+            totalTurnover,
+            totalTradedShares,
+            totalTransactions,
+            marketStatus: marketStatus.isEmergencyHalt ? 'EMERGENCY_HALT' : (marketStatus.isOpen ? 'OPEN' : 'CLOSED'),
+            advances: MEM_SUMMARY?.advances, declines: MEM_SUMMARY?.declines, unchanged: MEM_SUMMARY?.unchanged,
+          },
+          source: defaultSource,
+        };
       }
-      if (MEM_SUMMARY) {
-        MEM_SUMMARY.totalTurnover = totalTurnover;
-        MEM_SUMMARY.totalTradedShares = totalTradedShares;
-        MEM_SUMMARY.totalTransactions = totalTransactions;
-      }
-      const cachedNepseDirect = getCachedIndices()?.nepse;
-      return {
-        data: {
-          nepseIndex: MEM_SUMMARY?.nepseIndex ? Number(MEM_SUMMARY.nepseIndex) : (cachedNepseDirect?.value || null),
-          change: MEM_SUMMARY?.change != null ? Number(MEM_SUMMARY.change) : (cachedNepseDirect?.change ?? null),
-          changePercent: MEM_SUMMARY?.changePercent != null ? Number(MEM_SUMMARY.changePercent) : (cachedNepseDirect?.pChange ?? null),
-          totalTurnover,
-          totalTradedShares,
-          totalTransactions,
-          marketStatus: marketStatus.isEmergencyHalt ? 'EMERGENCY_HALT' : (marketStatus.isOpen ? 'OPEN' : 'CLOSED'),
-          advances: MEM_SUMMARY?.advances, declines: MEM_SUMMARY?.declines, unchanged: MEM_SUMMARY?.unchanged,
-        },
-        source: defaultSource,
-      };
-    }
-  } catch (_) {}
+    } catch (_) {}
+  }
 
-  return { data: MEM_SUMMARY, source: LAST_SOURCE };
+  return { data: isHist ? null : MEM_SUMMARY, source: isHist ? defaultSource : LAST_SOURCE };
 }
 
 export async function fetchMerolaganiSummaryDirect() {
@@ -2306,8 +2313,11 @@ function mergeBrokerDataOntoStocks(stocks) {
 export async function loadNepseData(date = '') {
   const reqDate = String(date || '').trim();
   const isBrokerCacheEmpty = realBrokerAnalysisCache.size === 0 && (!brokerDataCache || brokerDataCache.size === 0) && (!marketWideBrokerSummaryMapCache.data || Object.keys(marketWideBrokerSummaryMapCache.data).length === 0);
-  if (isBrokerCacheEmpty) {
-    fetchMarketWideBrokerSummaryMap(1, { date: reqDate }).then((map) => {
+  const warmBrokerPromise = isBrokerCacheEmpty
+    ? fetchMarketWideBrokerSummaryMap(1, { date: reqDate }).catch(() => null)
+    : null;
+  if (warmBrokerPromise) {
+    warmBrokerPromise.then((map) => {
       if (map && MEM_STOCKS && Array.isArray(MEM_STOCKS)) {
         mergeBrokerDataOntoStocks(MEM_STOCKS);
       }
@@ -2335,9 +2345,9 @@ export async function loadNepseData(date = '') {
 
   if (result && Array.isArray(result.stocks)) {
     mergeBrokerDataOntoStocks(result.stocks);
-    if (isBrokerCacheEmpty) {
+    if (warmBrokerPromise) {
       const targetStocks = result.stocks;
-      fetchMarketWideBrokerSummaryMap(1, { date: reqDate }).then((map) => {
+      warmBrokerPromise.then((map) => {
         if (map && Array.isArray(targetStocks)) {
           mergeBrokerDataOntoStocks(targetStocks);
         }
@@ -2439,6 +2449,7 @@ DEFAULT_OFFICIAL_INDICES.data = DEFAULT_OFFICIAL_INDICES;
 
 export function saveCachedIndices(indices) {
   try {
+    if (indices?.isHistorical) return;
     if (indices && indices.nepse && indices.nepse.value > 0) {
       const todayIso = formatNptDateIso(new Date());
       const toSave = {
@@ -2840,8 +2851,13 @@ export async function fetchMarketIndices(targetDate) {
       return null;
     };
 
-    // Execute concurrently, prioritizing the direct live feed, then backend & intraday ticks
-    const directResults = await Promise.allSettled([tryNepaliPaisa(), tryFastBackend(), tryIntradayTicks(), tryShareSansar()]);
+    // Execute concurrently, prioritizing live feeds ONLY for live session requests
+    const directResults = await Promise.allSettled([
+      isLive ? tryNepaliPaisa() : Promise.resolve(null),
+      tryFastBackend(),
+      isLive ? tryIntradayTicks() : Promise.resolve(null),
+      isLive ? tryShareSansar() : Promise.resolve(null)
+    ]);
     for (const r of directResults) {
       if (r.status === 'fulfilled' && r.value?.nepse?.value > 0) {
         indicesData = r.value;
@@ -2850,8 +2866,8 @@ export async function fetchMarketIndices(targetDate) {
     }
 
     // Consistency reconciliation guard: if intraday ticks for today's session have a closing tick, reconcile
-    const intradayFeed = directResults[2]?.status === 'fulfilled' ? directResults[2].value : null;
-    if (intradayFeed?.nepse?.value > 0) {
+    const intradayFeed = (isLive && directResults[2]?.status === 'fulfilled') ? directResults[2].value : null;
+    if (isLive && intradayFeed?.nepse?.value > 0) {
       const intradayClose = Number(intradayFeed.nepse.value);
       const isPostClose = !calStatus.isOpen;
       if (indicesData?.nepse && (isPostClose || Math.abs(Number(indicesData.nepse.value) - intradayClose) > 0.01)) {
@@ -2878,8 +2894,8 @@ export async function fetchMarketIndices(targetDate) {
       }
     }
 
-    // 3. Secondary Fallback: Multi-endpoint query if initial parallel race missed
-    if (!indicesData || !indicesData.nepse || !indicesData.nepse.value) {
+    // 3. Secondary Fallback: Multi-endpoint query if initial parallel race missed (live sessions only)
+    if (isLive && (!indicesData || !indicesData.nepse || !indicesData.nepse.value)) {
       try {
         const [indicesRes, sectorRes, summaryRes] = await Promise.all([
           fetchFromBackend(`/api/indices`, 4000).catch(() => null),
@@ -2978,8 +2994,8 @@ export async function fetchMarketIndices(targetDate) {
       } catch (_) {}
     }
 
-    // 4. Fallback: Secondary ShareSansar attempt if previous missed
-    if (!indicesData || !indicesData.nepse || !indicesData.nepse.value) {
+    // 4. Fallback: Secondary ShareSansar attempt if previous missed (live sessions only)
+    if (isLive && (!indicesData || !indicesData.nepse || !indicesData.nepse.value)) {
       try {
         const ssHtml = await tryFetchText('https://www.sharesansar.com/market', 5000);
         if (ssHtml) {
@@ -2991,20 +3007,20 @@ export async function fetchMarketIndices(targetDate) {
       } catch (_) {}
     }
 
-    // Synchronize MEM_SUMMARY and cache immediately
+    // Synchronize MEM_SUMMARY and cache ONLY for live session queries (never overwrite with historical snapshots)
     if (indicesData?.nepse?.value > 0) {
-      ensureSnapshot();
-      if (MEM_SUMMARY) {
-        MEM_SUMMARY.nepseIndex    = indicesData.nepse.value;
-        MEM_SUMMARY.change        = indicesData.nepse.change;
-        MEM_SUMMARY.changePercent = indicesData.nepse.pChange;
-        if (indicesData.nepse.turnover > 0) MEM_SUMMARY.totalTurnover = indicesData.nepse.turnover;
-        if (!indicesData.sensitive && MEM_SUMMARY.sensitiveIndex > 0) {
-          indicesData.sensitive = { value: MEM_SUMMARY.sensitiveIndex, change: 0, pChange: 0 };
-        }
-      }
-      saveCachedIndices(indicesData);
       if (isLive) {
+        ensureSnapshot();
+        if (MEM_SUMMARY) {
+          MEM_SUMMARY.nepseIndex    = indicesData.nepse.value;
+          MEM_SUMMARY.change        = indicesData.nepse.change;
+          MEM_SUMMARY.changePercent = indicesData.nepse.pChange;
+          if (indicesData.nepse.turnover > 0) MEM_SUMMARY.totalTurnover = indicesData.nepse.turnover;
+          if (!indicesData.sensitive && MEM_SUMMARY.sensitiveIndex > 0) {
+            indicesData.sensitive = { value: MEM_SUMMARY.sensitiveIndex, change: 0, pChange: 0 };
+          }
+        }
+        saveCachedIndices(indicesData);
         _lastIndicesFetchResult = indicesData;
         _lastIndicesFetchTime = Date.now();
       }
@@ -3014,7 +3030,11 @@ export async function fetchMarketIndices(targetDate) {
     console.warn('[liveData] fetchMarketIndices request error:', err?.message || err);
   }
 
-  // Fallback to cached or authentic defaults
+  if (!isLive) {
+    return null;
+  }
+
+  // Fallback to cached or authentic defaults (live sessions only)
   const cached = getCachedIndices();
   if (cached && cached.nepse && Number(cached.nepse.value) > 0) {
     if (isLive) {
@@ -3449,7 +3469,7 @@ export function getCachedMarketWideBrokerSummaryMap(days = 1) {
   const numDays = Math.max(1, parseInt(days || 1, 10) || 1);
   const cacheKey = `${numDays}_latest`;
   const cached = marketWideBrokerSummaryMapCaches.get(cacheKey);
-  return cached?.data || marketWideBrokerSummaryMapCache.data || null;
+  return cached?.data || (numDays === 1 ? marketWideBrokerSummaryMapCache.data : null) || null;
 }
 
 export async function fetchMarketWideBrokerSummaryMap(days = 1, options = {}) {
@@ -3488,22 +3508,101 @@ export async function fetchMarketWideBrokerSummaryMap(days = 1, options = {}) {
         for (const [symKey, dataObj] of Object.entries(rawMap)) {
           if (dataObj && typeof dataObj === 'object') {
             const normKey = String(symKey).toUpperCase().trim();
+            const rawBuyers = Array.isArray(dataObj.allBuyers) ? dataObj.allBuyers : [];
+            const rawSellers = Array.isArray(dataObj.allSellers) ? dataObj.allSellers : [];
+            let fullBrokers = Array.isArray(dataObj.brokers) && dataObj.brokers.length > 0
+              ? dataObj.brokers
+              : (Array.isArray(dataObj.allBrokers) && dataObj.allBrokers.length > 0 ? dataObj.allBrokers : []);
+            if (fullBrokers.length === 0 && (rawBuyers.length > 0 || rawSellers.length > 0)) {
+              const mergedBrokers = new Map();
+              for (const b of rawBuyers) {
+                const bId = String(b?.broker || b?.brokerId || b?.id || '').trim();
+                if (!bId) continue;
+                const bQty = Number(b.buyQty ?? b.volume ?? 0);
+                const bAmt = Number(b.buyAmt ?? b.amount ?? 0);
+                mergedBrokers.set(bId, {
+                  id: bId,
+                  broker: bId,
+                  brokerId: bId,
+                  name: b.brokerName || b.name || getBrokerName(bId),
+                  brokerName: b.brokerName || b.name || getBrokerName(bId),
+                  buyQty: bQty,
+                  buyAmt: bAmt,
+                  buyAmount: bAmt,
+                  sellQty: Number(b.sellQty || 0),
+                  sellAmt: Number(b.sellAmt || 0),
+                  sellAmount: Number(b.sellAmt || 0),
+                  netQty: b.netQty !== undefined ? Number(b.netQty) : bQty,
+                  netAmt: b.netAmt !== undefined ? Number(b.netAmt) : bAmt,
+                  totalQty: bQty + Number(b.sellQty || 0),
+                });
+              }
+              for (const s of rawSellers) {
+                const bId = String(s?.broker || s?.brokerId || s?.id || '').trim();
+                if (!bId) continue;
+                const sQty = Number(s.sellQty ?? s.volume ?? 0);
+                const sAmt = Number(s.sellAmt ?? s.amount ?? 0);
+                const prev = mergedBrokers.get(bId) || {
+                  id: bId,
+                  broker: bId,
+                  brokerId: bId,
+                  name: s.brokerName || s.name || getBrokerName(bId),
+                  brokerName: s.brokerName || s.name || getBrokerName(bId),
+                  buyQty: 0,
+                  buyAmt: 0,
+                  buyAmount: 0,
+                  sellQty: 0,
+                  sellAmt: 0,
+                  sellAmount: 0,
+                  netQty: 0,
+                  netAmt: 0,
+                  totalQty: 0,
+                };
+                prev.sellQty += sQty;
+                prev.sellAmt += sAmt;
+                prev.sellAmount += sAmt;
+                prev.netQty = prev.buyQty - prev.sellQty;
+                prev.netAmt = prev.buyAmt - prev.sellAmt;
+                prev.totalQty = prev.buyQty + prev.sellQty;
+                mergedBrokers.set(bId, prev);
+              }
+              fullBrokers = Array.from(mergedBrokers.values());
+            }
+
+            const totalBuyVol = Number(dataObj.totalBuyVolume || rawBuyers.reduce((a, b) => a + Number(b?.buyQty ?? b?.volume ?? 0), 0) || dataObj.totalVolume || 0);
+            const totalSellVol = Number(dataObj.totalSellVolume || rawSellers.reduce((a, s) => a + Number(s?.sellQty ?? s?.volume ?? 0), 0) || dataObj.totalVolume || 0);
+            const topBuyersList = (dataObj.topBuyerBrokers || dataObj.topBuyers || rawBuyers.slice().sort((a, b) => Number(b.buyQty || 0) - Number(a.buyQty || 0)).slice(0, 5));
+            const topSellersList = (dataObj.topSellerBrokers || dataObj.topSellers || rawSellers.slice().sort((a, b) => Number(b.sellQty || 0) - Number(a.sellQty || 0)).slice(0, 5));
+            const computedBcr3Buy = totalBuyVol > 0 ? +((topBuyersList.slice(0, 3).reduce((sum, b) => sum + Number(b.buyQty ?? b.volume ?? 0), 0) / totalBuyVol) * 100).toFixed(2) : 0;
+            const computedBcr3Sell = totalSellVol > 0 ? +((topSellersList.slice(0, 3).reduce((sum, s) => sum + Number(s.sellQty ?? s.volume ?? 0), 0) / totalSellVol) * 100).toFixed(2) : 0;
+            const computedBcr5Buy = totalBuyVol > 0 ? +((topBuyersList.slice(0, 5).reduce((sum, b) => sum + Number(b.buyQty ?? b.volume ?? 0), 0) / totalBuyVol) * 100).toFixed(2) : 0;
+            const bcr3BuyVal = dataObj.bcr3BuyPct ?? computedBcr3Buy;
+            const bcr3SellVal = dataObj.bcr3SellPct ?? dataObj.scr3SellPct ?? computedBcr3Sell;
+            const derivedNetFlowPct = dataObj.smartMoneyNetFlowPct ?? +(bcr3BuyVal - bcr3SellVal).toFixed(2);
             const topAcc = dataObj.topAccumulator || dataObj.leadAccumulator || dataObj.topNetBuyers?.[0] || dataObj.topAccumulators?.[0] || null;
             const topDist = dataObj.topDistributor || dataObj.leadDistributor || dataObj.topNetSellers?.[0] || dataObj.topDistributors?.[0] || null;
             const enrichedObj = {
               ...dataObj,
               symbol: normKey,
+              totalBuyVolume: totalBuyVol,
+              totalSellVolume: totalSellVol,
+              bcr3BuyPct: bcr3BuyVal,
+              bcr3SellPct: bcr3SellVal,
+              bcr5BuyPct: dataObj.bcr5BuyPct ?? computedBcr5Buy,
+              smartMoneyNetFlowPct: derivedNetFlowPct,
               topAccumulator: topAcc,
               topDistributor: topDist,
-              topBuyerBrokers: dataObj.topBuyerBrokers || dataObj.topBuyers || [],
-              topSellerBrokers: dataObj.topSellerBrokers || dataObj.topSellers || [],
+              topBuyers: dataObj.topBuyers || topBuyersList,
+              topSellers: dataObj.topSellers || topSellersList,
+              topBuyerBrokers: topBuyersList,
+              topSellerBrokers: topSellersList,
               topNetAccumulators: dataObj.topNetAccumulators || dataObj.topNetBuyers || (topAcc ? [topAcc] : []),
               topNetDistributors: dataObj.topNetDistributors || dataObj.topNetSellers || (topDist ? [topDist] : []),
-              concentrationPct: dataObj.concentrationPct ?? dataObj.bcr3BuyPct ?? 0,
-              adRatio: dataObj.adRatio ?? (dataObj.smartMoneyNetFlowPct != null ? +(dataObj.smartMoneyNetFlowPct / 100).toFixed(4) : 0),
-              adStrength: dataObj.adStrength || (dataObj.smartMoneyNetFlowPct != null ? `${Math.abs(dataObj.smartMoneyNetFlowPct)}%` : '0%'),
-              brokers: dataObj.brokers || dataObj.allBrokers || [],
-              allBrokers: dataObj.allBrokers || dataObj.brokers || []
+              concentrationPct: dataObj.concentrationPct ?? bcr3BuyVal,
+              adRatio: dataObj.adRatio ?? +(derivedNetFlowPct / 100).toFixed(4),
+              adStrength: dataObj.adStrength || `${Math.abs(derivedNetFlowPct)}%`,
+              brokers: fullBrokers,
+              allBrokers: fullBrokers
             };
             map[normKey] = enrichedObj;
             if (numDays === 1 && !options?.date) {
@@ -3513,9 +3612,11 @@ export async function fetchMarketWideBrokerSummaryMap(days = 1, options = {}) {
           }
         }
         const cacheEntry = { timestamp: Date.now(), data: map };
-        marketWideBrokerSummaryMapCache = cacheEntry;
         marketWideBrokerSummaryMapCaches.set(cacheKey, cacheEntry);
-        bulkSetCachedBrokerData(map);
+        if (numDays === 1 && !options?.date) {
+          marketWideBrokerSummaryMapCache = cacheEntry;
+          bulkSetCachedBrokerData(map);
+        }
         return map;
       }
 
@@ -3576,9 +3677,11 @@ export async function fetchMarketWideBrokerSummaryMap(days = 1, options = {}) {
               };
             }
             const cacheEntry = { timestamp: Date.now(), data: map };
-            marketWideBrokerSummaryMapCache = cacheEntry;
             marketWideBrokerSummaryMapCaches.set(cacheKey, cacheEntry);
-            bulkSetCachedBrokerData(map);
+            if (numDays === 1 && !options?.date) {
+              marketWideBrokerSummaryMapCache = cacheEntry;
+              bulkSetCachedBrokerData(map);
+            }
             for (const [symKey, dataObj] of Object.entries(map)) {
               if (numDays === 1 && !options?.date) {
                 realBrokerAnalysisCache.set(symKey, dataObj);
@@ -3595,7 +3698,7 @@ export async function fetchMarketWideBrokerSummaryMap(days = 1, options = {}) {
       _brokerSummaryMapPromises.delete(cacheKey);
     }
 
-    return existing?.data || marketWideBrokerSummaryMapCache.data || {};
+    return existing?.data || (numDays === 1 && !options?.date ? marketWideBrokerSummaryMapCache.data : null) || {};
   })();
 
   _brokerSummaryMapPromises.set(cacheKey, p);
@@ -4012,7 +4115,7 @@ export async function fetchRealBrokerAnalysis(symbol, days = 1, options = {}) {
 
   // Tier 4: Check or fetch market-wide summary map
   try {
-    const marketMap = await fetchMarketWideBrokerSummaryMap(numDays);
+    const marketMap = await fetchMarketWideBrokerSummaryMap(numDays, date ? { date } : {});
     if (marketMap && marketMap[sym]) {
       const item = marketMap[sym];
       setCachedRealBrokerAnalysis(sym, item, numDays, options);
@@ -4418,6 +4521,7 @@ export async function fetchBrokerTracker(params = {}) {
   const syndicateOnly = params.syndicateOnly ? 'true' : 'false';
   const limit = params.limit || 10;
   const search = params.search ? String(params.search).trim() : '';
+  const date = params.date ? String(params.date).trim() : '';
 
   const queryObj = {
     days: String(days),
@@ -4429,11 +4533,15 @@ export async function fetchBrokerTracker(params = {}) {
     limit: String(limit)
   };
   if (search) queryObj.search = search;
+  if (date) queryObj.date = date;
 
   const q = new URLSearchParams(queryObj).toString();
 
   try {
-    const res = await fetchFromBackend(`/api/radar/broker-tracker?${q}`, 6000);
+    let res = await fetchFromBackend(`/api/radar/broker-tracker?${q}`, 30000);
+    if (!res) {
+      res = await fetchFromBackend(`/api/radar/broker-tracker?${q}`, 15000);
+    }
     if (res?.success && Array.isArray(res.topStocks)) {
       return res;
     }
@@ -4501,17 +4609,21 @@ export async function fetchEarlyIgnition(params = {}) {
   const maxOperatorMargin = params.maxOperatorMargin !== undefined ? params.maxOperatorMargin : 8.0;
   const sector = params.sector || 'ALL';
   const limit = params.limit || 15;
+  const date = params.date ? String(params.date).trim() : '';
 
-  const q = new URLSearchParams({
+  const queryObj = {
     stage,
     minRvol: String(minRvol),
     maxOperatorMargin: String(maxOperatorMargin),
     sector,
     limit: String(limit)
-  }).toString();
+  };
+  if (date) queryObj.date = date;
+
+  const q = new URLSearchParams(queryObj).toString();
 
   try {
-    const res = await fetchFromBackend(`/api/radar/early-ignition?${q}`, 6000);
+    const res = await fetchFromBackend(`/api/radar/early-ignition?${q}`, 20000);
     if (res?.success && Array.isArray(res.stocks)) {
       return res;
     }

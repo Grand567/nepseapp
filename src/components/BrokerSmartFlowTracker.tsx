@@ -101,12 +101,17 @@ export const NEPSE_SECTORS = [
 interface BrokerSmartFlowTrackerProps {
   onSelectStock?: (stock: any) => void;
   defaultTimeframe?: number;
+  selectedDate?: string;
+  date?: string;
 }
 
 export default function BrokerSmartFlowTracker({
   onSelectStock,
-  defaultTimeframe = 30
+  defaultTimeframe = 30,
+  selectedDate: propSelectedDate,
+  date: propDate,
 }: BrokerSmartFlowTrackerProps) {
+  const activeDate = String(propSelectedDate || propDate || '').trim();
   // Filter States
   const [days, setDays] = useState<number>(defaultTimeframe);
   const [mode, setMode] = useState<'ACCUMULATING' | 'DUMPING' | 'ALL'>('ACCUMULATING');
@@ -178,7 +183,8 @@ export default function BrokerSmartFlowTracker({
         sortBy,
         syndicateOnly,
         limit: limit === 'ALL' || debouncedSearch ? 'ALL' : Number(limit),
-        search: debouncedSearch
+        search: debouncedSearch,
+        date: activeDate
       });
 
       if (res?.success && Array.isArray(res.topStocks)) {
@@ -202,7 +208,7 @@ export default function BrokerSmartFlowTracker({
 
   useEffect(() => {
     loadData();
-  }, [days, mode, brokerId, sector, sortBy, syndicateOnly, limit, debouncedSearch]);
+  }, [days, mode, brokerId, sector, sortBy, syndicateOnly, limit, debouncedSearch, activeDate]);
 
   // Load Early Ignition Data from Backend API
   const loadEarlyIgnitionData = async (isManual = false) => {
@@ -213,7 +219,8 @@ export default function BrokerSmartFlowTracker({
         minRvol: ignitionMinRvol,
         maxOperatorMargin: ignitionMaxMargin,
         sector: ignitionSector,
-        limit: 'ALL'
+        limit: 'ALL',
+        date: activeDate
       });
       if (res?.success && Array.isArray(res.stocks)) {
         setIgnitionStocks(res.stocks);
@@ -234,7 +241,7 @@ export default function BrokerSmartFlowTracker({
     if (viewTab === 'EARLY_IGNITION') {
       loadEarlyIgnitionData();
     }
-  }, [viewTab, ignitionStageFilter, ignitionMinRvol, ignitionMaxMargin, ignitionSector]);
+  }, [viewTab, ignitionStageFilter, ignitionMinRvol, ignitionMaxMargin, ignitionSector, activeDate]);
 
   // Client-side text filter for Early Ignition Stocks
   const filteredIgnitionStocks = useMemo(() => {

@@ -981,14 +981,34 @@ export default function IPOList({ initialTab = 'apply', userId = null }) {
             ) : resultCompanies.length === 0 ? (
               <p style={{ fontSize: 12, color: 'var(--text-muted)', textAlign: 'center', margin: 0 }}>No result databases found. Tap refresh to reload.</p>
             ) : (
-              <select
-                value={selectedResultCompany}
-                onChange={e => setSelectedResultCompany(e.target.value)}
-                className="select-input" style={{ padding: '10px 12px', fontSize: 13.5 }}>
-                {resultCompanies.map(c => (
-                  <option key={c.id} value={String(c.id)}>{c.name}</option>
-                ))}
-              </select>
+              <>
+                <select
+                  value={selectedResultCompany}
+                  onChange={e => setSelectedResultCompany(e.target.value)}
+                  className="select-input" style={{ padding: '10px 12px', fontSize: 13.5 }}>
+                  {resultCompanies.map(c => (
+                    <option key={c.id} value={String(c.id)}>{c.name}</option>
+                  ))}
+                </select>
+                {(() => {
+                  const selectedCompanyObj = resultCompanies.find(c => String(c.id) === String(selectedResultCompany));
+                  return selectedCompanyObj ? (
+                    <div
+                      className="rounded-xl"
+                      style={{
+                        padding: '8px 12px',
+                        background: 'rgba(16, 185, 129, 0.08)',
+                        border: '1px solid rgba(16, 185, 129, 0.25)',
+                        fontSize: 12,
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      Selected Result Portal: <strong style={{ color: 'var(--text-primary)' }}>{selectedCompanyObj.name}</strong>
+                      {selectedCompanyObj.scrip ? ` (${selectedCompanyObj.scrip})` : ''} — Enter a 16-digit BOID or choose saved accounts below.
+                    </div>
+                  ) : null;
+                })()}
+              </>
             )}
           </div>
         )}

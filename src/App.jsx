@@ -2200,6 +2200,8 @@ function AppInner() {
                           lastSyncTime={lastSyncTime}
                           onSelectStock={openStockDetail}
                           onOpenCalendar={() => setShowCalendarModal(true)}
+                          isVisible={activeTab === 'dashboard'}
+                          hasOpenModal={Boolean(synchronizedSelectedStock)}
                         />
                       </PullToRefresh>
                     )}

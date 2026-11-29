@@ -1,0 +1,5706 @@
+{
+  "auditedAt": "2026-11-29T02:07:13.224Z",
+  "groundTruthDates": {
+    "t0": "2026-11-27",
+    "t1": "2026-11-26"
+  },
+  "totalServices": 128,
+  "cleanCount": 128,
+  "flaggedCount": 0,
+  "flagCounts": {},
+  "flagged": [],
+  "all": [
+    {
+      "id": "swing-trade-selector",
+      "name": "🎯 Short-Term Swing Selector & Edge Validator",
+      "cat": "flagship",
+      "textLen": 31958,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 3,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Top Picks (Live 7-Gate Shortlist)",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "Backtest Audit & Walk-Forward",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Paper-Trading Ledger (4–8 Weeks)",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "master-100-profit",
+      "name": "👑 Master Guide: 100% Profit Engine",
+      "cat": "flagship",
+      "textLen": 5721,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "⚡ 5-Step Alpha Command Desk",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "👑 Crowned Prime Pick",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "🎯 6-Point Matrix Audit",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "🔍 8-Gate Screener Leaderboard",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "📈 4-Tier Trailing Exit",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "🔔 Phone Alerts (Discord 100% Free / Telegram)",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "📱 Telegram Bot",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "🎯 Auto-Detect My ID",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "multibagger-hunter",
+      "name": "🎯 100% Hunter — 8-Gate Multibagger Screener",
+      "cat": "flagship",
+      "textLen": 9183,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "All",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "8 Gates",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "7+ Gates",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "6+ Gates",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "Hydro",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "Banks",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "Finance",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "Micro",
+          "changed": false
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "minervini-leaderboard",
+      "name": "🏆 Minervini Stage 2 Leader Board + OAMI",
+      "cat": "flagship",
+      "textLen": 3918,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "3+",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "4+",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "5+",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6+",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Minervini",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "OAMI",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "Turnover",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "All Sectors",
+          "changed": false
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "daily-prime-pick",
+      "name": "Daily Prime Breakout & Buy-Zone Pick",
+      "cat": "flagship",
+      "textLen": 1440,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 2,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "⚡ Run Entry/Exit Analyzer",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Analyze Setup",
+          "changed": false
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "short-term-profit-plan",
+      "name": "1–2W Short-Term Profit Plan",
+      "cat": "flagship",
+      "textLen": 9597,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 6,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "⭐ View #1 Pick (LSL)",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "👀 Watchlist (150)",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "⚡ Breakouts (63)",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "👑 Smart Money (236)",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "🌐 Equities (281)",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Plan",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "entry-exit-analyzer",
+      "name": "Entry/Exit Analyzer & Target Matrix",
+      "cat": "flagship",
+      "textLen": 6941,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Analyze Setup",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "LSL 96/100",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "STC 96/100",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "MLBL 96/100",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "TAMOR 96/100",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Setup & Risk",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "Chart & S/R",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "5D Evidence",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "stock-momentum",
+      "name": "Multi-Timeframe Momentum Analyzer",
+      "cat": "flagship",
+      "textLen": 1034,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "Analyze Momentum",
+          "changed": false
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "stealth-accumulation-tracker",
+      "name": "Accumulation & Distribution Radar",
+      "cat": "flagship",
+      "textLen": 21878,
+      "dateTest": {
+        "supported": true,
+        "t1RowsChanged": true,
+        "resetRestoredInitial": true,
+        "dateApiCallsCount": 4,
+        "t1HasEmptyNotice": false
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Live Radar",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "Slow Flow & Dump Tracker",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "🛡️ Portfolio Shield",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Daily Whale Archive",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Deep Diagnostic",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Theory & Guide",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1D (Daily)",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3D (Ignition)",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "graham-intrinsic",
+      "name": "Graham Intrinsic Value Calculator",
+      "cat": "flagship",
+      "textLen": 572,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 3,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Classical Graham Number (V*)",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Interest-Adjusted (Nepal FD Y)",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Calculate Intrinsic Value",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "gdp-vs-nepse",
+      "name": "GDP vs NEPSE (Buffett Indicator)",
+      "cat": "flagship",
+      "textLen": 1025,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 0,
+      "controlFindings": [],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "decision-probability",
+      "name": "Decision Probability Index (DPI 0–100)",
+      "cat": "flagship",
+      "textLen": 1920,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "seasonality",
+      "name": "NEPSE 10-Year Seasonality Analytics",
+      "cat": "flagship",
+      "textLen": 1910,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 2,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Bikram Sambat (BS)",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "Gregorian (AD)",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "strategy-lab",
+      "name": "Strategy Lab Backtesting Engine",
+      "cat": "flagship",
+      "textLen": 2272,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "RSI Oversold Mean Reversion",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "EMA 20 / 50 Bullish Trend Rider",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "52W High Volume Thrust Breakout",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Volatility Squeeze Expansion",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Graham Value & Yield Compounder",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M (30D)",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "3M (90D)",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "6M (180D)",
+          "changed": false
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "backtest-report",
+      "name": "Backtest Engine & Walk-Forward Report",
+      "cat": "flagship",
+      "textLen": 1320,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 3,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Run Simulation",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "Overview & Telemetry",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "Report File (backtest/report.md)",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "paper-trading-journal",
+      "name": "Paper Trading Mode & Trade Journal",
+      "cat": "flagship",
+      "textLen": 1443,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 5,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Signal Performance Attribution",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Active Holdings (0)",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Logged Picks (0)",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Pause Auto-Bot",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Step Engine Now",
+          "changed": false
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "stock-selection-screener",
+      "name": "Stock Selection Screener & Scoring",
+      "cat": "flagship",
+      "textLen": 50071,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 9,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "All Candidates (544)",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "WATCH Radar (117)",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "AVOID / Filtered (412)",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "All Distances",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "⭐ 5-Filter Swing Leaders (56)",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "🟢 At Operator Floor (±3%) (86)",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "🚨 Overextended / Offload Risk (16)",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "📉 Below Cost Floor / Deep Discount (291)",
+          "changed": true
+        },
+        {
+          "type": "select",
+          "label": "Commercial Banks",
+          "value": "Commercial Banks",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "broker-accumulation-view",
+      "name": "Broker Accumulation & CR5 Telemetry",
+      "cat": "flagship",
+      "textLen": 1754,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 0,
+      "controlFindings": [],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "watchlist-entry-alerts",
+      "name": "Watchlist Entry & Risk Alerts",
+      "cat": "flagship",
+      "textLen": 481,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 1,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Sound ON",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "ai-agent-dossier",
+      "name": "Autonomous AI Scrip Intelligence Agent",
+      "cat": "flagship",
+      "textLen": 2767,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 9,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "KBL",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "NABIL",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Run Agent Analysis",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "Ask Agent ↵",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "Breakout Trigger vs Pullback Dip Entry Zones",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "T+2 Settlement Risk & Circuit Price Ceilings",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "English",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "नेपाली",
+          "changed": true
+        },
+        {
+          "type": "select",
+          "label": "Gemini 3 Pro (Fast Reasoning)",
+          "value": "gemini-3-pro",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "signals-track-record",
+      "name": "Algorithmic Signal Track Record & Audit",
+      "cat": "flagship",
+      "textLen": 47165,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 9,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Signal Ledger (130)",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "Smart-Money Broker Leaderboard (52)",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "↻ Re-Audit",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "▲ Hide Metrics Summary",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "SNORL",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Best VWAP Discount",
+          "changed": true
+        },
+        {
+          "type": "select",
+          "label": "Syndicate Rotation",
+          "value": "SYNDICATE_ROTATION",
+          "changed": true
+        },
+        {
+          "type": "select",
+          "label": "All Wins (T1, T2, Ratchet)",
+          "value": "WINS",
+          "changed": true
+        },
+        {
+          "type": "select",
+          "label": "Commercial Banks",
+          "value": "Commercial Banks",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "alpha-playbook",
+      "name": "⚡ Alpha Playbook: 5-Step Edge Execution Plan",
+      "cat": "flagship",
+      "textLen": 4072,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 5,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "🛡️ 3-Tier Reliability Matrix",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "⏰ 4-Step Daily Routine",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "🗓️ Seasonal Market Cycles",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "⚡ Quick Decision Matrix",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "🧮 Half-Kelly & 1.0% Risk Position Sizer",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "broker-smart-flow",
+      "name": "⚡ Broker Smart Flow & Early Ignition Workstation",
+      "cat": "smart-money",
+      "textLen": 8011,
+      "dateTest": {
+        "supported": true,
+        "t1RowsChanged": true,
+        "resetRestoredInitial": true,
+        "dateApiCallsCount": 1,
+        "t1HasEmptyNotice": false
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Market Slow Flow & Dumping",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "⚡ Day 1–3 Early Ignition Scanner",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "🛡️ My Portfolio & Watchlist Shield",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "5D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "30D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Portfolio",
+          "changed": false
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "whale-daily-archive",
+      "name": "Daily Top 5 Whale Archive (दैनिक ह्वेल)",
+      "cat": "smart-money",
+      "textLen": 2623,
+      "dateTest": {
+        "supported": true,
+        "t1RowsChanged": true,
+        "resetRestoredInitial": true,
+        "dateApiCallsCount": 3,
+        "t1HasEmptyNotice": false
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Live Radar",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Slow Flow & Dump Tracker",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "🛡️ Portfolio Shield",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Daily Whale Archive",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Deep Diagnostic",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Theory & Guide",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1D (Daily)",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3D (Ignition)",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "unusual-trades",
+      "name": "Top Unusual Block Deals (≥ 1 Cr)",
+      "cat": "smart-money",
+      "textLen": 1396,
+      "dateTest": {
+        "supported": true,
+        "t1RowsChanged": true,
+        "resetRestoredInitial": true,
+        "dateApiCallsCount": 1,
+        "t1HasEmptyNotice": false
+      },
+      "controlsTested": 1,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "players-choices",
+      "name": "Smart Money / Big Players Choices",
+      "cat": "smart-money",
+      "textLen": 1574,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "broker-analysis",
+      "name": "Broker A/D Flow Analysis",
+      "cat": "smart-money",
+      "textLen": 2676,
+      "dateTest": {
+        "supported": true,
+        "t1RowsChanged": true,
+        "resetRestoredInitial": true,
+        "dateApiCallsCount": 9,
+        "t1HasEmptyNotice": false
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "NABIL",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "broker-dominance",
+      "name": "Broker Dominance & Cornering (BCR3)",
+      "cat": "smart-money",
+      "textLen": 72377,
+      "dateTest": {
+        "supported": true,
+        "t1RowsChanged": true,
+        "resetRestoredInitial": true,
+        "dateApiCallsCount": 5,
+        "t1HasEmptyNotice": false
+      },
+      "controlsTested": 9,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1. Market Overview",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "2. By Broker Desk",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3. By Stock Retention",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "BARUN",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "GVL",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "📊 By Stock: Top 10 Brokers Holding A Stock",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "🏢 By Broker: Top 10 Stocks Held By A Broker",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "#58 Naasa",
+          "changed": false
+        },
+        {
+          "type": "select",
+          "label": "Broker #60 — Nagarik Stock Dealer",
+          "value": "60",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "distribution-leaders",
+      "name": "🚨 Distribution Leaders & Smart Money Exit Radar",
+      "cat": "smart-money",
+      "textLen": 18846,
+      "dateTest": {
+        "supported": true,
+        "t1RowsChanged": true,
+        "resetRestoredInitial": true,
+        "dateApiCallsCount": 19,
+        "t1HasEmptyNotice": false
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Live Radar",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "Slow Flow & Dump Tracker",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "🛡️ Portfolio Shield",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Daily Whale Archive",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Deep Diagnostic",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Theory & Guide",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1D (Daily)",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3D (Ignition)",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "broker-top10",
+      "name": "Broker Top 10 Stocks (Brokers 58, 45, 34)",
+      "cat": "smart-money",
+      "textLen": 11851,
+      "dateTest": {
+        "supported": true,
+        "t1RowsChanged": true,
+        "resetRestoredInitial": true,
+        "dateApiCallsCount": 27,
+        "t1HasEmptyNotice": false
+      },
+      "controlsTested": 9,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1. Market Overview",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "2. By Broker Desk",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3. By Stock Retention",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "BARUN",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "GVL",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "📊 By Stock: Top 10 Brokers Holding A Stock",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "🏢 By Broker: Top 10 Stocks Held By A Broker",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "#58 Naasa",
+          "changed": false
+        },
+        {
+          "type": "select",
+          "label": "Broker #60 — Nagarik Stock Dealer",
+          "value": "60",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "broker-heatmap",
+      "name": "Broker Network Heatmap",
+      "cat": "smart-money",
+      "textLen": 19208,
+      "dateTest": {
+        "supported": true,
+        "t1RowsChanged": true,
+        "resetRestoredInitial": true,
+        "dateApiCallsCount": 0,
+        "t1HasEmptyNotice": false
+      },
+      "controlsTested": 9,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "Heatmap Matrix",
+          "changed": false
+        },
+        {
+          "type": "select",
+          "label": "Commercial Banks",
+          "value": "Commercial Banks",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "broker-favourites",
+      "name": "Broker Historical Favourites",
+      "cat": "smart-money",
+      "textLen": 8121,
+      "dateTest": {
+        "supported": true,
+        "t1RowsChanged": true,
+        "resetRestoredInitial": true,
+        "dateApiCallsCount": 1,
+        "t1HasEmptyNotice": false
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "32D Broker Flow & Dump Tracker",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "Classic Matrix View",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "broker-flow",
+      "name": "Institutional Broker Flow Telemetry",
+      "cat": "smart-money",
+      "textLen": 10974,
+      "dateTest": {
+        "supported": true,
+        "t1RowsChanged": true,
+        "resetRestoredInitial": true,
+        "dateApiCallsCount": 5,
+        "t1HasEmptyNotice": false
+      },
+      "controlsTested": 9,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1. Market Overview",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "2. By Broker Desk",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3. By Stock Retention",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "BARUN",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "GVL",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "📊 By Stock: Top 10 Brokers Holding A Stock",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "🏢 By Broker: Top 10 Stocks Held By A Broker",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "#58 Naasa",
+          "changed": false
+        },
+        {
+          "type": "select",
+          "label": "Broker #60 — Nagarik Stock Dealer",
+          "value": "60",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "candlestick-patterns",
+      "name": "28 Candlestick Patterns Scanner",
+      "cat": "trading",
+      "textLen": 1684,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 4,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "All (28)",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "Bullish Reversal (14)",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Bearish Reversal (10)",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Continuation / Doji (4)",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "technical-ratings",
+      "name": "Technical Speedometer (12 Indicators)",
+      "cat": "trading",
+      "textLen": 4217,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 0,
+      "controlFindings": [],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "breakout-stocks",
+      "name": "Breakout & Trap Radar",
+      "cat": "trading",
+      "textLen": 7728,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 2,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Trap Scanner",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "Deep Audit",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "next-breakouts",
+      "name": "Coiling Under Resistance (Pre-Breakout)",
+      "cat": "trading",
+      "textLen": 1339,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 7,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "breakout-tradable",
+      "name": "Real-Time Breakout Scanner",
+      "cat": "trading",
+      "textLen": 604,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 7,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "trendline-breakout",
+      "name": "Trendline Breakout with Volume",
+      "cat": "trading",
+      "textLen": 616,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 7,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "consolidating-stocks",
+      "name": "Consolidating & Coiling Base",
+      "cat": "trading",
+      "textLen": 1471,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "consolidating-picks",
+      "name": "Ultra-Tight Volatility Contraction Picks",
+      "cat": "trading",
+      "textLen": 1454,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "circuit-setup",
+      "name": "Circuit Setup Radar (±15% Daily Limit)",
+      "cat": "trading",
+      "textLen": 465,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 0,
+      "controlFindings": [],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "volume-shockers",
+      "name": "Volume Shockers & Z-Score Anomaly",
+      "cat": "trading",
+      "textLen": 1692,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "relative-strength",
+      "name": "Relative Strength (Alpha vs NEPSE)",
+      "cat": "trading",
+      "textLen": 1663,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "fresh-indicators",
+      "name": "Fresh RSI / MACD Inflection Signals",
+      "cat": "trading",
+      "textLen": 1124,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 7,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "support-resistance",
+      "name": "52W Support & Resistance Radar",
+      "cat": "trading",
+      "textLen": 1910,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "support-setups",
+      "name": "Basing Near Support (Swing Setups)",
+      "cat": "trading",
+      "textLen": 1435,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "magnetic-support",
+      "name": "Drabyashree Magnetic Support Anchors",
+      "cat": "trading",
+      "textLen": 1995,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "breakable-resistance",
+      "name": "Drabyashree Breakable Resistance Radar",
+      "cat": "trading",
+      "textLen": 1564,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 7,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "breakdown-stocks",
+      "name": "Drabyashree Breakdown & Selloff Radar",
+      "cat": "trading",
+      "textLen": 1904,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "volatile-stocks",
+      "name": "Drabyashree High Volatility & ATR Movers",
+      "cat": "trading",
+      "textLen": 1950,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "hot-trending-stock",
+      "name": "Drabyashree Hot Trending Velocity Screener",
+      "cat": "trading",
+      "textLen": 960,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 7,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "ai-momentum",
+      "name": "AI Momentum with Volume Confirmation",
+      "cat": "trading",
+      "textLen": 704,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 7,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "hot-stocks",
+      "name": "Hot Stocks Today (Turnover + Surge)",
+      "cat": "trading",
+      "textLen": 541,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 7,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "price-vs-volume",
+      "name": "Price Rise Confirmed by Volume (PVA)",
+      "cat": "trading",
+      "textLen": 1297,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 7,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "volume-spread",
+      "name": "Volume Spread Analysis (VSA Wyckoff)",
+      "cat": "trading",
+      "textLen": 1454,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "rsi-filter",
+      "name": "Full-Board Multi-Zone RSI Scanner",
+      "cat": "trading",
+      "textLen": 1590,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "macd-signal",
+      "name": "MACD Bullish Momentum Expansion",
+      "cat": "trading",
+      "textLen": 1461,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "ema-scanner",
+      "name": "EMA-20 Short-Term Trend Confirmation",
+      "cat": "trading",
+      "textLen": 1609,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "ema-sma-scanner",
+      "name": "Golden Cross Scanner (EMA-20 > SMA-50)",
+      "cat": "trading",
+      "textLen": 1629,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "bollinger-scanner",
+      "name": "Bollinger Bands Squeeze & Expansion",
+      "cat": "trading",
+      "textLen": 1504,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "volume-scanner",
+      "name": "Top 30 High-Volume Board",
+      "cat": "trading",
+      "textLen": 1398,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "pivot-points",
+      "name": "Classic Floor Pivot Points (R1/S1/P)",
+      "cat": "trading",
+      "textLen": 1908,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 1,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "fibonacci-levels",
+      "name": "Fibonacci Retracement & Extension Levels",
+      "cat": "trading",
+      "textLen": 1477,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 3,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Uptrend Pullback",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "Downtrend Bounce",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Enter Custom Swing Points",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "dow-signals",
+      "name": "Dow Theory Trend Confirmation (HH/HL)",
+      "cat": "trading",
+      "textLen": 752,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 7,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "parallel-channel",
+      "name": "Regression & Parallel Channel Scanner",
+      "cat": "trading",
+      "textLen": 1395,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "trend-continuation",
+      "name": "Trend Continuation (Flags & Pennants)",
+      "cat": "trading",
+      "textLen": 1419,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "strong-trend",
+      "name": "Strong Directional Trend Leaders",
+      "cat": "trading",
+      "textLen": 662,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 7,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "advanced-charts",
+      "name": "Interactive TradingView Charting Engine",
+      "cat": "trading",
+      "textLen": 656,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Launch NepseAlpha Web Terminal ↗",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "2Y",
+          "changed": false
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "dividend-history",
+      "name": "Corporate Dividend Track Record",
+      "cat": "valuation",
+      "textLen": 300,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 1,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "📊 Fetch History",
+          "changed": false
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "dividend-kings",
+      "name": "Dividend Kings & High Yield Compounders",
+      "cat": "valuation",
+      "textLen": 1764,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 1,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "dividend-leaders",
+      "name": "Top Earnings Capacity Dividend Leaders",
+      "cat": "valuation",
+      "textLen": 1747,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 1,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "fundamentals-pro",
+      "name": "Pro-Grade Fundamentals & Solvency Filter",
+      "cat": "valuation",
+      "textLen": 1822,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 1,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "fundamental-scanner",
+      "name": "Undervalued Fundamental Growth Scanner",
+      "cat": "valuation",
+      "textLen": 1738,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 1,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "pe-ranking",
+      "name": "P/E & PBV Sector Valuation Ranking",
+      "cat": "valuation",
+      "textLen": 1897,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 1,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "lynch-garp",
+      "name": "Peter Lynch Growth-At-A-Reasonable-Price",
+      "cat": "valuation",
+      "textLen": 1915,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 1,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "equity-risk-premium",
+      "name": "Equity Risk Premium vs Bank FD (> 7.5%)",
+      "cat": "valuation",
+      "textLen": 620,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 0,
+      "controlFindings": [],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "promoter-shares",
+      "name": "🔒 Promoter Share Lock-in Expiry Countdown",
+      "cat": "valuation",
+      "textLen": 26125,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 5,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "All Scrips (281)",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "🚨 Critical Shock ≤60D (5)",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "⚠️ Expiring ≤90D (6)",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "🔒 Fully Locked Promoters",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "📊 High Public Float (>40%)",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "mutual-funds-unlock",
+      "name": "Mutual Funds Portfolio & NAV Analysis",
+      "cat": "valuation",
+      "textLen": 1707,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 1,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "float-analytics",
+      "name": "Public Float & Free-Float Turnover Analysis",
+      "cat": "valuation",
+      "textLen": 1590,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "stocks-by-market-cap",
+      "name": "Total Market Capitalization Ladder",
+      "cat": "valuation",
+      "textLen": 1889,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 1,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "stock-capitalization",
+      "name": "Tier-Based Capitalization Screener",
+      "cat": "valuation",
+      "textLen": 1757,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 1,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "stockwise-analysis",
+      "name": "Stock-by-Stock Fundamental Matrix",
+      "cat": "valuation",
+      "textLen": 1555,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "investment-picks",
+      "name": "Long-Term Value & Defensive Picks",
+      "cat": "valuation",
+      "textLen": 1350,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 1,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "compare-stocks",
+      "name": "Compare Stocks Side-by-Side",
+      "cat": "valuation",
+      "textLen": 740,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 7,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "regulatory-hub",
+      "name": "Unified NRB & SEBON Regulatory Center",
+      "cat": "regulatory",
+      "textLen": 543,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 6,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Sync Telemetry",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "NRB Forex & Converter",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "Central Bank Indicators",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Gold & Silver Bullion",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Official Circulars & Notices",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Nepal Rastra Bank Directives",
+          "changed": false
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "nrb-safety-shield",
+      "name": "NRB Safety Shield (CAR ≥ 11.5%, NPL ≤ 3.5%)",
+      "cat": "regulatory",
+      "textLen": 527,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 0,
+      "controlFindings": [],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "nrb-forex",
+      "name": "Live NRB Forex Rates & Currency Converter",
+      "cat": "regulatory",
+      "textLen": 543,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 6,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Sync Telemetry",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "NRB Forex & Converter",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "Central Bank Indicators",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Gold & Silver Bullion",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Official Circulars & Notices",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Nepal Rastra Bank Directives",
+          "changed": false
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "bullion-rates",
+      "name": "Federation Bullion Benchmark (Gold & Silver)",
+      "cat": "regulatory",
+      "textLen": 629,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 5,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Sync Telemetry",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "NRB Forex & Converter",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Central Bank Indicators",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Gold & Silver Bullion",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Official Circulars & Notices",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "regulatory-circulars",
+      "name": "Central Bank & SEBON Directives & Circulars",
+      "cat": "regulatory",
+      "textLen": 713,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Sync Telemetry",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "NRB Forex & Converter",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Central Bank Indicators",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Gold & Silver Bullion",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Official Circulars & Notices",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Nepal Rastra Bank Directives",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "SEBON Circulars & Notices",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "View",
+          "changed": false
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "nrb-indicators",
+      "name": "Macroeconomic & Monetary Policy Indicators",
+      "cat": "regulatory",
+      "textLen": 2872,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 6,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Sync Telemetry",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "NRB Forex & Converter",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Central Bank Indicators",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Gold & Silver Bullion",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Official Circulars & Notices",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Nepal Rastra Bank Directives",
+          "changed": false
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "live-market",
+      "name": "Live Market Real-Time Trading Board",
+      "cat": "market",
+      "textLen": 1403,
+      "dateTest": {
+        "supported": true,
+        "t1RowsChanged": true,
+        "resetRestoredInitial": true,
+        "dateApiCallsCount": 1,
+        "t1HasEmptyNotice": false
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "market-summary",
+      "name": "Market Summary, Breadth & Indices",
+      "cat": "market",
+      "textLen": 387,
+      "dateTest": {
+        "supported": true,
+        "t1RowsChanged": true,
+        "resetRestoredInitial": true,
+        "dateApiCallsCount": 4,
+        "t1HasEmptyNotice": false
+      },
+      "controlsTested": 7,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "sector-heatmap",
+      "name": "Sector Performance & Rotation Heatmap",
+      "cat": "market",
+      "textLen": 1868,
+      "dateTest": {
+        "supported": true,
+        "t1RowsChanged": true,
+        "resetRestoredInitial": true,
+        "dateApiCallsCount": 0,
+        "t1HasEmptyNotice": false
+      },
+      "controlsTested": 7,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": false
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "market-depth",
+      "name": "Real-Time 5-Depth Market Order Book",
+      "cat": "market",
+      "textLen": 3071,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 9,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "5D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "2M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "select",
+          "label": "2026-11-26",
+          "value": "2026-11-26",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "floor-sheet",
+      "name": "Official Floor Sheet & Live Trade Tape",
+      "cat": "market",
+      "textLen": 15166,
+      "dateTest": {
+        "supported": true,
+        "t1RowsChanged": true,
+        "resetRestoredInitial": true,
+        "dateApiCallsCount": 1,
+        "t1HasEmptyNotice": false
+      },
+      "controlsTested": 0,
+      "controlFindings": [],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "top-gainers",
+      "name": "Top Percentage Gainers",
+      "cat": "market",
+      "textLen": 1212,
+      "dateTest": {
+        "supported": true,
+        "t1RowsChanged": true,
+        "resetRestoredInitial": true,
+        "dateApiCallsCount": 2,
+        "t1HasEmptyNotice": false
+      },
+      "controlsTested": 7,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "top-losers",
+      "name": "Top Percentage Losers",
+      "cat": "market",
+      "textLen": 1272,
+      "dateTest": {
+        "supported": true,
+        "t1RowsChanged": true,
+        "resetRestoredInitial": true,
+        "dateApiCallsCount": 2,
+        "t1HasEmptyNotice": false
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "volume-leaders",
+      "name": "Volume Turnover Leaders",
+      "cat": "market",
+      "textLen": 1273,
+      "dateTest": {
+        "supported": true,
+        "t1RowsChanged": true,
+        "resetRestoredInitial": true,
+        "dateApiCallsCount": 2,
+        "t1HasEmptyNotice": false
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "turnover-leaders",
+      "name": "Rupee Turnover Leaders",
+      "cat": "market",
+      "textLen": 1254,
+      "dateTest": {
+        "supported": true,
+        "t1RowsChanged": true,
+        "resetRestoredInitial": true,
+        "dateApiCallsCount": 2,
+        "t1HasEmptyNotice": false
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "top-transactions",
+      "name": "Transaction Count Leaders",
+      "cat": "market",
+      "textLen": 1259,
+      "dateTest": {
+        "supported": true,
+        "t1RowsChanged": true,
+        "resetRestoredInitial": true,
+        "dateApiCallsCount": 2,
+        "t1HasEmptyNotice": false
+      },
+      "controlsTested": 8,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1D",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "1W",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "15D",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "6M",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "52w-high",
+      "name": "52-Week High Breakout Watch",
+      "cat": "market",
+      "textLen": 1461,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 1,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "52w-low",
+      "name": "52-Week Low Oversold Rebound Watch",
+      "cat": "market",
+      "textLen": 1647,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 1,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "ipo-pipeline",
+      "name": "SEBON IPO, FPO & Right Share Pipeline",
+      "cat": "market",
+      "textLen": 2671,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 6,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "All",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "Hotels and Tourism",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Hydro Power",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Investment",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Manufacturing",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Others",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "ipo-current",
+      "name": "Current & Active IPOs / Debentures",
+      "cat": "market",
+      "textLen": 2299,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 1,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Next",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "ipo-result",
+      "name": "IPO Allotment Result Lookup",
+      "cat": "market",
+      "textLen": 563,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 3,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Bulk Apply",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Lottery Check",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Apply History",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "mero-share",
+      "name": "MeroShare Apply Portal Integration",
+      "cat": "market",
+      "textLen": 290,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 3,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Bulk Apply",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "Lottery Check",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Apply History",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "apply-history",
+      "name": "IPO Application History & Verification",
+      "cat": "market",
+      "textLen": 243,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 3,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Bulk Apply",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Lottery Check",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Apply History",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "brokers",
+      "name": "NEPSE Licensed Stockbrokers Directory (1–101)",
+      "cat": "market",
+      "textLen": 5538,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 0,
+      "controlFindings": [],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "news",
+      "name": "Real-Time Financial News & Scrip Announcements",
+      "cat": "market",
+      "textLen": 439,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 3,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Latest (नयाँ)",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "⚡ High Impact (महत्वपूर्ण)",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Most Covered (धेरै पोर्टल)",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "beginners-guide",
+      "name": "NEPSE Beginner\\",
+      "cat": "market",
+      "textLen": 1584,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 5,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "All",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "Fundamentals",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Trading & Operations",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Technical",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Regulatory",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "api-status",
+      "name": "Core API & Proxy Telemetry Health Status",
+      "cat": "market",
+      "textLen": 1064,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 1,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Run Live Full-App Audit",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "calculator",
+      "name": "SEBON Brokerage & Net P&L Calculator",
+      "cat": "calculators",
+      "textLen": 909,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 3,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Calculate Complete Net Return",
+          "changed": false
+        },
+        {
+          "type": "select",
+          "label": "Individual Long >365d — 3.75% CGT",
+          "value": "long",
+          "changed": true
+        },
+        {
+          "type": "select",
+          "label": "Legacy Statutory Slabs (0.40% – 0.27%)",
+          "value": "statutory",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "margin-loan",
+      "name": "Margin Loan (NRB 70% LTV Valuation)",
+      "cat": "calculators",
+      "textLen": 1081,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 2,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Calculate NRB Margin Loan & Risk",
+          "changed": false
+        },
+        {
+          "type": "select",
+          "label": "Institutional (Cap: Rs. 20 Cr)",
+          "value": "institutional",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "bonus-adjustment",
+      "name": "Bonus Share Book-Closure Price Adjustment",
+      "cat": "calculators",
+      "textLen": 527,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 1,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Calculate Bonus Adjustment",
+          "changed": false
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "right-adjustment",
+      "name": "Right Share Book-Closure Price Adjustment",
+      "cat": "calculators",
+      "textLen": 526,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 0,
+      "controlFindings": [],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "stock-split",
+      "name": "✂️ Stock Split & Par Value Adjustment",
+      "cat": "calculators",
+      "textLen": 572,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 1,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Calculate Stock Split Effect",
+          "changed": false
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "wacc-averaging",
+      "name": "⚖️ Multi-Lot Buy Averaging & Blended WACC",
+      "cat": "calculators",
+      "textLen": 644,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 3,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Calculate Blended WACC",
+          "changed": false
+        },
+        {
+          "type": "select",
+          "label": "IPO/FPO (0 Fee)",
+          "value": "primary",
+          "changed": true
+        },
+        {
+          "type": "select",
+          "label": "IPO/FPO (0 Fee)",
+          "value": "primary",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "dividend-calculator",
+      "name": "Cash & Stock Dividend Yield Calculator",
+      "cat": "calculators",
+      "textLen": 583,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 1,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Calculate Dividend & Yield",
+          "changed": false
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "sip-calculator",
+      "name": "SIP Wealth & Compounding Simulator",
+      "cat": "calculators",
+      "textLen": 310,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 1,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Calculate SIP Growth",
+          "changed": false
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "risk-reward",
+      "name": "Position Sizing & Risk/Reward Calculator",
+      "cat": "calculators",
+      "textLen": 772,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 5,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "1%",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "1.5%",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "2%",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "3%",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Calculate Sizing & Risk / Reward",
+          "changed": false
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "capital-simulator",
+      "name": "Dynamic Capital & Risk Simulator",
+      "cat": "calculators",
+      "textLen": 1953,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 7,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Sync Portfolio",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "Rs. 50K",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Rs. 1 Lakh",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Rs. 5 Lakhs",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Rs. 10 Lakhs",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Rs. 25 Lakhs",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Rs. 1 Crore",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "portfolio",
+      "name": "Portfolio Tracker & Real P&L",
+      "cat": "desk",
+      "textLen": 251,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 0,
+      "controlFindings": [],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "watchlist",
+      "name": "Watchlist & Telemetry Alerts",
+      "cat": "desk",
+      "textLen": 377,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 0,
+      "controlFindings": [],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "smart-trade-journal",
+      "name": "Drabyashree Smart Trade Journal & Setup Notes",
+      "cat": "desk",
+      "textLen": 165,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 1,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Save Note",
+          "changed": false
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "stock-alerts",
+      "name": "Real-Time Price Target & Stop Alerts",
+      "cat": "desk",
+      "textLen": 212,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 2,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "+ Alert",
+          "changed": false
+        },
+        {
+          "type": "select",
+          "label": "Falls below",
+          "value": "below",
+          "changed": false
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "credentials",
+      "name": "Credentials & Local Vault Storage",
+      "cat": "desk",
+      "textLen": 653,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 2,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Preferences",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "System Health",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    },
+    {
+      "id": "edit",
+      "name": "Preferences, Themes & Settings",
+      "cat": "desk",
+      "textLen": 1145,
+      "dateTest": {
+        "supported": false,
+        "t1RowsChanged": null,
+        "resetRestoredInitial": null
+      },
+      "controlsTested": 2,
+      "controlFindings": [
+        {
+          "type": "button",
+          "label": "Preferences",
+          "changed": false
+        },
+        {
+          "type": "button",
+          "label": "System Health",
+          "changed": true
+        }
+      ],
+      "flags": [],
+      "flagDetails": [],
+      "apiErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "pageErrorsCount": 0
+    }
+  ]
+}

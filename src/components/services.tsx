@@ -285,8 +285,11 @@ function computeStockTimeframeMetrics(stock: any, activeDate = '') {
 }
 
 // ── Universal screener: Powers sub-tabs with interactive TimeframeFilterBar where applicable ──
+const EMPTY_SCREENER_STOCKS: any[] = [];
+
 export function UniversalScreener({
   filterFn, sortFn, customCols = [], banner, insight, defaultLimit = null, cols, title, hideTimeframe = false, includeNonEquities = false,
+  stocks: rawPropStocks, selectedDate: propSelectedDate = '', date: propDate = '', onSelectStock,
 }: {
   filterFn?: (s: EnrichedStock, tf?: string) => any;
   sortFn?: (a: EnrichedStock, b: EnrichedStock, tf?: string) => number;
@@ -298,36 +301,70 @@ export function UniversalScreener({
   title?: string;
   hideTimeframe?: boolean;
   includeNonEquities?: boolean;
+  stocks?: any[];
+  selectedDate?: string;
+  date?: string;
+  onSelectStock?: (stock: any) => void;
 }) {
+  const propStocks = Array.isArray(rawPropStocks) ? rawPropStocks : EMPTY_SCREENER_STOCKS;
+  const activeDate = String(propSelectedDate || propDate || '').trim();
   const [data, setData] = useState<any[]>([]);
   const [source, setSource] = useState('');
   const [loading, setLoading] = useState(() => {
-    const cached = getCachedStocks();
-    return !(cached && cached.length > 20);
+    if (!activeDate && propStocks.length > 20) return false;
+    if (!activeDate) {
+      const cached = getCachedStocks();
+      return !(cached && cached.length > 20);
+    }
+    return true;
   });
   const [timeframe, setTimeframe] = useState('1D');
   const [refreshing, setRefreshing] = useState(false);
   const [rawTotal, setRawTotal] = useState(() => (Array.isArray(NEPSE_UNIVERSE) && NEPSE_UNIVERSE.length) || 247);
   const [fallbackNotice, setFallbackNotice] = useState('');
+  const loadSeqRef = useRef(0);
 
   const loadData = async (activeTf = timeframe, isCancelled?: () => boolean) => {
+    const seq = ++loadSeqRef.current;
+    const stale = () => Boolean(isCancelled?.()) || seq !== loadSeqRef.current;
     try {
-      const cached = getCachedStocks();
-      let rawStocks = cached && cached.length > 20 ? cached : null;
+      let rawStocks: any[] | null = null;
       let src = 'cached-instant';
-      if (!rawStocks) {
-        const res = await Promise.race([
-          loadNepseData(),
-          new Promise<any>((resolve) => setTimeout(() => resolve({ stocks: getCachedStocks() || [], source: 'cached-fallback' }), 1500))
-        ]);
-        rawStocks = res?.stocks;
-        src = res?.source;
+      if (activeDate) {
+        setFallbackNotice('');
+        const propMatchesDate = propStocks.length > 20 && propStocks.some(
+          (s: any) => String(s?.businessDate || s?.tradeDate || s?.date || '').slice(0, 10) === activeDate
+        );
+        if (propMatchesDate) {
+          rawStocks = propStocks;
+          src = 'historical-session-props';
+        } else {
+          const res = await Promise.race([
+            loadNepseData(activeDate),
+            new Promise<any>((resolve) => setTimeout(() => resolve({ stocks: [], source: 'timeout' }), 12000))
+          ]);
+          rawStocks = res?.stocks || [];
+          src = res?.source || 'historical-session';
+        }
+      } else {
+        const cached = !activeDate ? getCachedStocks() : null;
+        rawStocks = propStocks.length > 20 ? propStocks : (cached && cached.length > 20 ? cached : null);
+        src = propStocks.length > 20 ? 'live-hub-props' : 'cached-instant';
+        if (!rawStocks) {
+          const res = await Promise.race([
+            loadNepseData(activeDate),
+            new Promise<any>((resolve) => setTimeout(() => resolve({ stocks: (!activeDate ? getCachedStocks() : []) || [], source: 'cached-fallback' }), 1500))
+          ]);
+          rawStocks = res?.stocks;
+          src = res?.source;
+        }
       }
+      if (stale()) return;
       const stocks = includeNonEquities ? (rawStocks || []) : (rawStocks || []).filter((s) => isPureNepseEquity(s));
       if (rawStocks?.length) setRawTotal(stocks.length);
 
       // Pre-warm authentic price history for active securities non-blockingly with capped concurrency
-      if (!hideTimeframe && activeTf !== '1D' && stocks?.length) {
+      if (!hideTimeframe && !activeDate && activeTf !== '1D' && stocks?.length) {
         const topToWarm = stocks.slice(0, 10);
         mapWithConcurrency(
           topToWarm,
@@ -338,7 +375,7 @@ export function UniversalScreener({
 
       // Compute multi-timeframe horizon return and metrics for each stock
       const enrichedForTf = stocks.map((stock) => {
-        const metricsMap = computeStockTimeframeMetrics(stock);
+        const metricsMap = computeStockTimeframeMetrics(stock, activeDate);
         const tfMetrics = metricsMap[activeTf as keyof typeof metricsMap] || metricsMap['1D'];
 
         const o = Number(tfMetrics.open || stock.open || stock.openPrice || tfMetrics.low || stock.ltp || 0);
@@ -462,7 +499,7 @@ export function UniversalScreener({
         };
       });
 
-      if (isCancelled?.()) return;
+      if (stale()) return;
 
       let processed = [...enrichedForTf];
       if (filterFn) {
@@ -474,16 +511,19 @@ export function UniversalScreener({
       if (defaultLimit) processed = processed.slice(0, defaultLimit);
       setData(processed);
       setFallbackNotice('');
-      setSource(src);
+      setSource(activeDate ? `${src} (${activeDate})` : src);
     } catch (_) {}
-    setLoading(false);
+    if (!stale()) setLoading(false);
   };
 
   useEffect(() => {
     let active = true;
+    if (activeDate) {
+      setLoading(true);
+    }
     loadData(hideTimeframe ? '1D' : timeframe, () => !active);
     return () => { active = false; };
-  }, [timeframe, hideTimeframe]);
+  }, [timeframe, hideTimeframe, activeDate, propStocks]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -523,6 +563,7 @@ export function UniversalScreener({
         <TimeframeFilterBar
           timeframe={timeframe}
           onSelectTimeframe={setTimeframe}
+          asOf={activeDate || undefined}
           title={title}
           onRefresh={handleRefresh}
           isRefreshing={refreshing}
@@ -536,7 +577,7 @@ export function UniversalScreener({
       ) : (
         <>
           <SourceBar count={data.length} source={source} totalCount={rawTotal} />
-          <DataTable data={data} cols={dynamicCols} />
+          <DataTable data={data} cols={dynamicCols} onRowClick={onSelectStock} />
           {insight && <Insight>{insight}</Insight>}
         </>
       )}
@@ -912,88 +953,56 @@ export function StockMomentumAnalyzer({ stocks = [], initialSymbol = 'NABIL' }: 
 // ── Market summary ──
 export function MarketSummaryService({ selectedDate, date }: { selectedDate?: string; date?: string } = {}) {
   const activeDate = selectedDate || date || '';
-  const [data, setData] = useState<any>(() => {
-    const cachedIdx = getCachedIndices();
-    if (cachedIdx?.nepse) {
-      return {
-        nepseIndex: cachedIdx.nepse.value || 0,
-        change: cachedIdx.nepse.change || 0,
-        changePercent: cachedIdx.nepse.pChange || 0,
-        totalTurnover: cachedIdx.nepse.turnover || 0,
-        totalTradedShares: 0,
-        totalTransactions: 0,
-        marketStatus: 'CLOSED',
-        advances: null,
-        declines: null,
-        unchanged: null,
-      };
-    }
-    return null;
-  });
-  const [indices, setIndices] = useState<any[]>(() => {
-    const cachedIdx = getCachedIndices();
-    if (cachedIdx?.nepse) {
-      const list: any[] = [];
-      const pushIfValid = (name: string, src: any) => {
-        const val = Number(src?.value);
-        if (!src || !Number.isFinite(val) || val <= 0) return;
-        const ch = Number(src.change);
-        const pch = Number(src.pChange);
-        list.push({
-          name,
-          value: val,
-          change: Number.isFinite(ch) ? ch : 0,
-          changePercent: Number.isFinite(pch) ? pch : 0,
-        });
-      };
-      pushIfValid('NEPSE Index', cachedIdx.nepse);
-      pushIfValid('Sensitive Index', cachedIdx.sensitive);
-      pushIfValid('Float Index', cachedIdx.float);
-      for (const s of (cachedIdx.subIndices || [])) {
-        pushIfValid(s?.index || s?.name, s);
-      }
-      return list;
-    }
-    return [];
-  });
-  const [loading, setLoading] = useState<boolean>(() => {
-    const cachedIdx = getCachedIndices();
-    return !cachedIdx?.nepse;
-  });
+  const [data, setData] = useState<any>(null);
+  const [indices, setIndices] = useState<any[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
   const [timeframe, setTimeframe] = useState('1D');
   const [refreshing, setRefreshing] = useState(false);
   const [nepseHistory, setNepseHistory] = useState<any[]>([]);
+  const loadSeqRef = useRef(0);
 
-  const loadData = async () => {
+  const runLoad = async (isCancelled: () => boolean) => {
+    const seq = ++loadSeqRef.current;
     try {
       const [m, idx] = await Promise.all([
         fetchMarketSummary(activeDate),
         fetchIndices(activeDate),
       ]);
-      setData(m?.data);
-      setIndices(idx?.data || []);
+      if (isCancelled() || loadSeqRef.current !== seq) return;
+      setData(m?.data ?? null);
+      const validIndices = Array.isArray(idx?.data)
+        ? idx.data.filter((item: any) => {
+            const val = Number(item?.value);
+            if (!item || !Number.isFinite(val) || val <= 0) return false;
+            return true;
+          })
+        : [];
+      setIndices(validIndices);
       setLoading(false);
 
       // Background non-blocking load for multi-session historical timeframes
       fetchPriceHistory('NEPSE', 365)
         .then(hist => {
-          if (Array.isArray(hist) && hist.length > 0) {
+          if (!isCancelled() && loadSeqRef.current === seq && Array.isArray(hist) && hist.length > 0) {
             setNepseHistory(hist);
           }
         })
         .catch(() => {});
     } catch (_) {
-      setLoading(false);
+      if (!isCancelled() && loadSeqRef.current === seq) setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadData();
+    let cancelled = false;
+    setLoading(true);
+    runLoad(() => cancelled);
+    return () => { cancelled = true; };
   }, [activeDate]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
-    await loadData();
+    await runLoad(() => false);
     setRefreshing(false);
   };
 
@@ -1651,7 +1660,10 @@ export function NewsService() {
 
         <div className="text-[11px] text-slate-400 flex items-center gap-1.5">
           <span className="inline-block w-2 h-2 rounded-full bg-emerald-400"></span>
-          <span>Deduplication: <strong>Active</strong> ({filteredData.length} unique stories)</span>
+          <span>
+            Deduplication: <strong>Active</strong> ({filteredData.length} unique stories) · Sort:{' '}
+            <strong>{sortMode === 'impact' ? 'High Impact' : sortMode === 'trending' ? 'Most Covered' : 'Latest'}</strong>
+          </span>
         </div>
       </div>
 
@@ -2271,36 +2283,51 @@ export function PrimePickService({ stocks = [], onSelectStock }: { stocks?: any[
 }
 
 // ── Sector Heatmap & Rotation (Wired to /api/sector-heatmap) ──
-export function SectorHeatmapService({ selectedDate: propSelectedDate, date: propDate }: { selectedDate?: string; date?: string } = {}) {
+function aggregateSectorsFromStocks(stockList: any[]) {
+  const pure = (stockList || []).filter((s: any) => isPureNepseEquity(s));
+  const map: Record<string, any> = {};
+  pure.forEach((s: any) => {
+    const sec = s.sector || 'Others';
+    if (!map[sec]) {
+      map[sec] = { sector: sec, stockCount: 0, verifiedCount: 0, pendingCount: 0, totalChange: 0, volume: 0, turnover: 0, advancers: 0, decliners: 0, unchanged: 0 };
+    }
+    map[sec].stockCount++;
+    const p = Number(s.pChange || s.percentageChange || 0);
+    map[sec].verifiedCount++;
+    map[sec].totalChange += p;
+    map[sec].volume += Number(s.volume || 0);
+    map[sec].turnover += Number(s.turnover || 0);
+    if (p > 0) map[sec].advancers++;
+    else if (p < 0) map[sec].decliners++;
+    else map[sec].unchanged++;
+  });
+  return Object.values(map).map((s: any) => ({
+    ...s,
+    pChange: s.verifiedCount > 0 ? +(s.totalChange / s.verifiedCount).toFixed(2) : null
+  })).sort((a: any, b: any) => (b.pChange ?? -999) - (a.pChange ?? -999));
+}
+
+export function SectorHeatmapService({
+  selectedDate: propSelectedDate,
+  date: propDate,
+  stocks: propStocks = [],
+}: {
+  selectedDate?: string;
+  date?: string;
+  stocks?: any[];
+} = {}) {
   const activeDate = propSelectedDate || propDate || '';
   const [sectors, setSectors] = useState<any[]>(() => {
-    const cached = getCachedStocks();
-    if (cached && cached.length > 20) {
-      const stocks = cached.filter((s: any) => isPureNepseEquity(s));
-      const map: Record<string, any> = {};
-      stocks.forEach((s: any) => {
-        const sec = s.sector || 'Others';
-        if (!map[sec]) {
-          map[sec] = { sector: sec, stockCount: 0, verifiedCount: 0, pendingCount: 0, totalChange: 0, volume: 0, turnover: 0, advancers: 0, decliners: 0, unchanged: 0 };
-        }
-        map[sec].stockCount++;
-        const p = Number(s.pChange || s.percentageChange || 0);
-        map[sec].verifiedCount++;
-        map[sec].totalChange += p;
-        map[sec].volume += Number(s.volume || 0);
-        map[sec].turnover += Number(s.turnover || 0);
-        if (p > 0) map[sec].advancers++;
-        else if (p < 0) map[sec].decliners++;
-        else map[sec].unchanged++;
-      });
-      return Object.values(map).map((s: any) => ({
-        ...s,
-        pChange: s.verifiedCount > 0 ? +(s.totalChange / s.verifiedCount).toFixed(2) : null
-      })).sort((a: any, b: any) => (b.pChange ?? -999) - (a.pChange ?? -999));
+    if (Array.isArray(propStocks) && propStocks.length > 20) {
+      return aggregateSectorsFromStocks(propStocks);
     }
-    return [];
+    if (activeDate) return [];
+    const cached = getCachedStocks();
+    return (cached && cached.length > 20) ? aggregateSectorsFromStocks(cached) : [];
   });
   const [loading, setLoading] = useState<boolean>(() => {
+    if (Array.isArray(propStocks) && propStocks.length > 20) return false;
+    if (activeDate) return true;
     const cached = getCachedStocks();
     return !(cached && cached.length > 20);
   });
@@ -2312,12 +2339,15 @@ export function SectorHeatmapService({ selectedDate: propSelectedDate, date: pro
     const seq = ++heatmapSeqRef.current;
     if (!sectors.length) setLoading(true);
     try {
+      const hasMatchingProps = Array.isArray(propStocks) && propStocks.length > 20;
       const cached = activeDate ? null : getCachedStocks();
-      let rawStocks = cached && cached.length > 20 ? cached : null;
+      let rawStocks = (activeDate && hasMatchingProps)
+        ? propStocks
+        : (!activeDate && cached && cached.length > 20 ? cached : null);
       if (!rawStocks) {
         const res = await Promise.race([
           loadNepseData(activeDate),
-          new Promise<any>((resolve) => setTimeout(() => resolve({ stocks: getCachedStocks() || [], source: 'cached-fallback' }), 2000))
+          new Promise<any>((resolve) => setTimeout(() => resolve({ stocks: activeDate ? [] : (getCachedStocks() || []), source: 'cached-fallback' }), 2500))
         ]);
         rawStocks = res?.stocks;
       }
@@ -2400,7 +2430,7 @@ export function SectorHeatmapService({ selectedDate: propSelectedDate, date: pro
   useEffect(() => {
     loadData(timeframe);
     return () => { heatmapSeqRef.current++; };
-  }, [timeframe, activeDate]);
+  }, [timeframe, activeDate, propStocks]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -2970,7 +3000,17 @@ export function LiveFloorsheetService({
 export const FloorSheetService = LiveFloorsheetService;
 
 // ── Dedicated Broker Heatmap Service (Wired to /api/smart-money/broker-heatmap) ──
-export function BrokerHeatmapService({ selectedDate: propSelectedDate, date: propDate }: { selectedDate?: string; date?: string } = {}) {
+export function BrokerHeatmapService({
+  selectedDate: propSelectedDate,
+  date: propDate,
+  onDateChange,
+  hideSessionDatePicker = false,
+}: {
+  selectedDate?: string;
+  date?: string;
+  onDateChange?: (d: string) => void;
+  hideSessionDatePicker?: boolean;
+} = {}) {
   const [data, setData] = useState<any>(null);
   const [timeframe, setTimeframe] = useState('1D');
   const [loading, setLoading] = useState(true);
@@ -2989,6 +3029,7 @@ export function BrokerHeatmapService({ selectedDate: propSelectedDate, date: pro
   const [availableTradingDates, setAvailableTradingDates] = useState<string[]>([]);
 
   const [selectedDate, setSelectedDate] = useState<string>(propSelectedDate || propDate || '');
+  const heatmapLoadSeqRef = useRef(0);
 
   useEffect(() => {
     fetchAvailableTradingDates().then(dates => {
@@ -3000,9 +3041,13 @@ export function BrokerHeatmapService({ selectedDate: propSelectedDate, date: pro
     const nextDate = propSelectedDate || propDate || '';
     if (nextDate !== selectedDate) {
       setSelectedDate(nextDate);
-      loadData(timeframe, nextDate, selectedSector);
     }
   }, [propSelectedDate, propDate]);
+
+  const updateSelectedDate = (next: string) => {
+    setSelectedDate(next);
+    onDateChange?.(next);
+  };
 
   const daysMap: Record<string, number | string> = {
     '1D': 1,
@@ -3032,6 +3077,7 @@ export function BrokerHeatmapService({ selectedDate: propSelectedDate, date: pro
   ];
 
   const loadData = async (activeTf = timeframe, activeDate = selectedDate, activeSector = selectedSector) => {
+    const seq = ++heatmapLoadSeqRef.current;
     setLoading(true);
     const days = daysMap[activeTf] || 1;
     try {
@@ -3041,6 +3087,7 @@ export function BrokerHeatmapService({ selectedDate: propSelectedDate, date: pro
         sector: activeSector !== 'ALL' ? activeSector : undefined,
         refresh: refreshing
       });
+      if (seq !== heatmapLoadSeqRef.current) return;
       const d = res?.data || res;
       const isAlphabeticalBug = (
         (Array.isArray(d?.topScrips) && d.topScrips.length > 5 && d.topScrips.every((s: string) => typeof s === 'string' && (s.startsWith('A') || s.startsWith('B')))) ||
@@ -3048,33 +3095,42 @@ export function BrokerHeatmapService({ selectedDate: propSelectedDate, date: pro
         (!Array.isArray(d?.matrix) || d.matrix.length === 0)
       );
 
+      const isAllSector = !activeSector || activeSector === 'ALL';
       if (isAlphabeticalBug) {
-        // Stale or un-deployed A-B alphabetical or empty response detected.
-        // Fallback to latestBrokerMatrix which contains all 91 brokers and 247+ stocks across the entire market!
-        if (latestBrokerMatrix && Array.isArray((latestBrokerMatrix as any)?.matrix) && (latestBrokerMatrix as any).matrix.length > 0) {
+        if (!activeDate && isAllSector && latestBrokerMatrix && Array.isArray((latestBrokerMatrix as any)?.matrix) && (latestBrokerMatrix as any).matrix.length > 0) {
           setData(latestBrokerMatrix);
           setIsBundledFallback(activeTf !== '1D');
         } else if (Array.isArray(d?.matrix) && d.matrix.length > 0) {
           setData(d);
           setIsBundledFallback(false);
+        } else {
+          setData({ businessDate: activeDate || d?.businessDate || '', matrix: [], availableDates: d?.availableDates || availableTradingDates });
+          setIsBundledFallback(false);
         }
       } else if (Array.isArray(d?.matrix) && d.matrix.length > 0) {
         setData(d);
         setIsBundledFallback(false);
-      } else if (latestBrokerMatrix && Array.isArray((latestBrokerMatrix as any)?.matrix)) {
+      } else if (!activeDate && isAllSector && latestBrokerMatrix && Array.isArray((latestBrokerMatrix as any)?.matrix)) {
         setData(latestBrokerMatrix);
         setIsBundledFallback(activeTf !== '1D');
       } else if (d && (d.matrix || d.topBrokers)) {
         setData(d);
         setIsBundledFallback(false);
+      } else if (activeDate || !isAllSector) {
+        setData({ businessDate: activeDate, matrix: [], availableDates: availableTradingDates });
+        setIsBundledFallback(false);
       }
     } catch (_) {
-      if (latestBrokerMatrix && Array.isArray((latestBrokerMatrix as any)?.matrix)) {
+      if (seq !== heatmapLoadSeqRef.current) return;
+      if (!activeDate && (!activeSector || activeSector === 'ALL') && latestBrokerMatrix && Array.isArray((latestBrokerMatrix as any)?.matrix)) {
         setData(latestBrokerMatrix);
         setIsBundledFallback(activeTf !== '1D');
+      } else if (activeDate || (activeSector && activeSector !== 'ALL')) {
+        setData({ businessDate: activeDate, matrix: [], availableDates: availableTradingDates });
+        setIsBundledFallback(false);
       }
     }
-    setLoading(false);
+    if (seq === heatmapLoadSeqRef.current) setLoading(false);
   };
 
   useEffect(() => { loadData(timeframe, selectedDate, selectedSector); }, [timeframe, selectedDate, selectedSector]);
@@ -3218,14 +3274,14 @@ export function BrokerHeatmapService({ selectedDate: propSelectedDate, date: pro
             </select>
           </div>
 
-          {(() => {
+          {!hideSessionDatePicker && (() => {
             const allAvail = Array.from(new Set([...(data?.availableDates || []), ...availableTradingDates])).filter(Boolean).sort((a: any, b: any) => String(b).localeCompare(String(a)));
             return (
               <div className="flex items-center gap-1.5">
                 <span className="font-bold text-slate-400 uppercase tracking-wider text-[11px]">Session Date:</span>
                 <select
                   value={selectedDate}
-                  onChange={(e) => setSelectedDate(e.target.value)}
+                  onChange={(e) => updateSelectedDate(e.target.value)}
                   className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-slate-900 text-slate-200 border border-slate-700 focus:outline-none focus:border-emerald-500 cursor-pointer"
                 >
                   <option value="">Latest Session ({daysMap[timeframe] || 1}D Cumulative)</option>
@@ -3243,7 +3299,7 @@ export function BrokerHeatmapService({ selectedDate: propSelectedDate, date: pro
 
         {(selectedDate || selectedSector !== 'ALL') && (
           <button
-            onClick={() => { setSelectedDate(''); setSelectedSector('ALL'); }}
+            onClick={() => { updateSelectedDate(''); setSelectedSector('ALL'); }}
             className="px-2.5 py-1 text-xs font-semibold text-amber-400 hover:text-white bg-amber-500/10 border border-amber-500/30 rounded-lg transition"
           >
             Reset Filters
@@ -3899,7 +3955,7 @@ export function BrokerFavouritesService({
       const heatmapRes = await fetchBrokerHeatmap({ days: tfDays, date: activeDate }).catch(() => null);
       let heatmapData = heatmapRes?.data || heatmapRes;
       if (!Array.isArray(heatmapData?.matrix) || heatmapData.matrix.length === 0) {
-        if (latestBrokerMatrix && Array.isArray((latestBrokerMatrix as any)?.matrix)) {
+        if (!activeDate && latestBrokerMatrix && Array.isArray((latestBrokerMatrix as any)?.matrix)) {
           heatmapData = latestBrokerMatrix;
         }
       }
@@ -4034,7 +4090,7 @@ export function BrokerFavouritesService({
     setLoading(false);
   };
 
-  useEffect(() => { loadData(timeframe); }, [timeframe, activeDate]);
+  useEffect(() => { loadData(timeframe); }, [timeframe, activeDate, propStocks]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -4088,7 +4144,7 @@ export function BrokerFavouritesService({
       </div>
 
       {activeSubTab === 'smart-flow' ? (
-        <BrokerSmartFlowTracker onSelectStock={onSelectStock} />
+        <BrokerSmartFlowTracker onSelectStock={onSelectStock} selectedDate={activeDate} date={activeDate} />
       ) : loading ? (
         <Spinner text={`Calculating ${timeframe} Broker Accumulation Leaders…`} />
       ) : (
@@ -4214,12 +4270,16 @@ export function BrokerAnalysisService({
   onSelectStock,
   selectedDate: propSelectedDate,
   date: propDate,
+  onDateChange,
+  hideSessionDatePicker = false,
 }: {
   initialSymbol?: string;
   stocks?: any[];
   onSelectStock?: (stk: any) => void;
   selectedDate?: string;
   date?: string;
+  onDateChange?: (d: string) => void;
+  hideSessionDatePicker?: boolean;
 } = {}) {
   const [selectedSymbol, setSelectedSymbol] = useState(initialSymbol || 'NABIL');
   const [timeframe, setTimeframe] = useState('1M');
@@ -4227,6 +4287,7 @@ export function BrokerAnalysisService({
   const [refreshing, setRefreshing] = useState(false);
   const [brokerData, setBrokerData] = useState<any>(null);
   const [selectedDate, setSelectedDate] = useState<string>(propSelectedDate || propDate || '');
+  const analysisSeqRef = useRef(0);
 
   useEffect(() => {
     const nextDate = propSelectedDate || propDate || '';
@@ -4234,6 +4295,11 @@ export function BrokerAnalysisService({
       setSelectedDate(nextDate);
     }
   }, [propSelectedDate, propDate]);
+
+  const updateSelectedDate = (next: string) => {
+    setSelectedDate(next);
+    onDateChange?.(next);
+  };
 
   const daysMap: Record<string, number | string> = {
     '1D': 1,
@@ -4247,7 +4313,60 @@ export function BrokerAnalysisService({
     'ALL': 'all',
   };
 
+  const formatBrokerAnalysisPayload = (d: any) => {
+    const rawBuyers = d.buyers || d.topBuyers || d.topAccumulators || [];
+    const rawSellers = d.sellers || d.topSellers || d.topDistributors || [];
+    const buyers = rawBuyers.map((b: any) => {
+      const rawId = b.broker ?? b.brokerId ?? b.brokerNo ?? b.id;
+      const buyQty = Number(b.buyQty ?? b.buyVol ?? b.buyVolume ?? 0);
+      const sellQty = Number(b.sellQty ?? b.sellVol ?? b.sellVolume ?? 0);
+      const netQty = Number(b.netQty ?? b.netVol ?? b.remainingQty ?? (buyQty - sellQty));
+      return {
+        brokerId: parseInt(rawId, 10) || rawId,
+        brokerName: b.name || b.brokerName || getBrokerName(rawId),
+        buyQty,
+        buyAmount: Number(b.buyAmt ?? b.buyAmount ?? 0),
+        avgRate: Number(b.avgBuyRate ?? b.avgRate ?? b.avgBuyPrice ?? 0),
+        netQty,
+        holdQty: Number(b.holdQty ?? b.remainingQty ?? Math.max(0, netQty)),
+      };
+    });
+    const sellers = rawSellers.map((b: any) => {
+      const rawId = b.broker ?? b.brokerId ?? b.brokerNo ?? b.id;
+      const buyQty = Number(b.buyQty ?? b.buyVol ?? b.buyVolume ?? 0);
+      const sellQty = Number(b.sellQty ?? b.sellVol ?? b.sellVolume ?? 0);
+      return {
+        brokerId: parseInt(rawId, 10) || rawId,
+        brokerName: b.name || b.brokerName || getBrokerName(rawId),
+        sellQty,
+        sellAmount: Number(b.sellAmt ?? b.sellAmount ?? 0),
+        avgRate: Number(b.avgSellRate ?? b.avgRate ?? b.avgSellPrice ?? 0),
+        netQty: Number(b.netQty ?? b.netVol ?? (sellQty - buyQty)),
+      };
+    });
+    const resolveLead = (raw: any, fallbackList: any[]) => {
+      if (raw && typeof raw === 'object') return raw;
+      const id = raw != null && String(raw).trim() !== '' ? String(raw).trim() : null;
+      if (id) {
+        const match = fallbackList.find((x: any) => String(x.brokerId) === id);
+        return match || { brokerId: parseInt(id, 10) || id, brokerName: getBrokerName(id) };
+      }
+      return fallbackList[0] || null;
+    };
+    return {
+      ...d,
+      timeframe,
+      buyers,
+      sellers,
+      topAccumulator: resolveLead(d.topNetBuyers?.[0] || d.topAccumulators?.[0] || d.topAccumulator, buyers),
+      topDistributor: resolveLead(d.topNetSellers?.[0] || d.topDistributors?.[0] || d.topDistributor, sellers),
+      concentrationPct: Number(d.concentrationPct ?? d.bcr3BuyPct ?? 0) || 0,
+      smartMoneyPhase: d.smartMoneyPhase || deriveSmartMoneyPhase(d.adSignal || '', parseFloat(String(d.adStrength || 0)) || 0, Number(d.adRatio || 0), Number(d.stealthAccumulation || 50)),
+    };
+  };
+
   const loadData = async (activeDate = selectedDate) => {
+    const reqSeq = ++analysisSeqRef.current;
     if (!selectedSymbol) {
       setBrokerData(null);
       setLoading(false);
@@ -4259,78 +4378,33 @@ export function BrokerAnalysisService({
 
     try {
       const res = await fetchBrokerAnalysis(sym, days, { date: activeDate, refresh: refreshing });
+      if (reqSeq !== analysisSeqRef.current) return;
       const d = res?.data || res;
       if (d && (d.buyers || d.topBuyers || d.brokers)) {
-        const buyers = (d.buyers || d.topBuyers || []).map((b: any) => ({
-          brokerId: parseInt(b.broker || b.brokerId, 10) || b.broker || b.brokerId,
-          brokerName: b.name || b.brokerName,
-          buyQty: Number(b.buyQty || 0),
-          buyAmount: Number(b.buyAmt || b.buyAmount || 0),
-          avgRate: Number(b.avgBuyRate || b.avgRate || 0),
-          netQty: Number(b.netQty ?? (Number(b.buyQty || 0) - Number(b.sellQty || 0)))
-        }));
-        const sellers = (d.sellers || d.topSellers || []).map((b: any) => ({
-          brokerId: parseInt(b.broker || b.brokerId, 10) || b.broker || b.brokerId,
-          brokerName: b.name || b.brokerName,
-          sellQty: Number(b.sellQty || 0),
-          sellAmount: Number(b.sellAmt || b.sellAmount || 0),
-          avgRate: Number(b.avgSellRate || b.avgRate || 0),
-          netQty: Number(b.netQty ?? (Number(b.sellQty || 0) - Number(b.buyQty || 0)))
-        }));
-        const formatted = {
-          ...d,
-          timeframe,
-          buyers,
-          sellers,
-          topAccumulator: d.topAccumulator || d.topNetBuyers?.[0] || buyers[0] || null,
-          topDistributor: d.topDistributor || d.topNetSellers?.[0] || sellers[0] || null,
-          concentrationPct: Number(d.concentrationPct ?? d.bcr3BuyPct ?? 0) || 0,
-          smartMoneyPhase: d.smartMoneyPhase || deriveSmartMoneyPhase(d.adSignal || '', parseFloat(String(d.adStrength || 0)) || 0, Number(d.adRatio || 0), Number(d.stealthAccumulation || 50))
-        };
         setCachedRealBrokerAnalysis(sym, d, days, { date: activeDate });
-        setBrokerData(formatted);
+        setBrokerData(formatBrokerAnalysisPayload(d));
         setLoading(false);
         return;
       }
-    } catch (_) {}
+    } catch (_) {
+      if (reqSeq !== analysisSeqRef.current) return;
+    }
 
-    // Fallback: Check authentic local broker vault cache
+    // Fallback: Check authentic local broker vault cache scoped strictly by horizon & date
     try {
-      const cached = getCachedRealBrokerAnalysis(sym);
+      const cached = getCachedRealBrokerAnalysis(sym, days, { date: activeDate });
+      if (reqSeq !== analysisSeqRef.current) return;
       if (cached && (cached.buyers || cached.topBuyers || cached.brokers)) {
-        const buyers = (cached.buyers || cached.topBuyers || []).map((b: any) => ({
-          brokerId: parseInt(b.broker || b.brokerId, 10) || b.broker || b.brokerId,
-          brokerName: b.name || b.brokerName,
-          buyQty: Number(b.buyQty || 0),
-          buyAmount: Number(b.buyAmt || b.buyAmount || 0),
-          avgRate: Number(b.avgBuyRate || b.avgRate || 0),
-          netQty: Number(b.netQty ?? (Number(b.buyQty || 0) - Number(b.sellQty || 0)))
-        }));
-        const sellers = (cached.sellers || cached.topSellers || []).map((b: any) => ({
-          brokerId: parseInt(b.broker || b.brokerId, 10) || b.broker || b.brokerId,
-          brokerName: b.name || b.brokerName,
-          sellQty: Number(b.sellQty || 0),
-          sellAmount: Number(b.sellAmt || b.sellAmount || 0),
-          avgRate: Number(b.avgSellRate || b.avgRate || 0),
-          netQty: Number(b.netQty ?? (Number(b.sellQty || 0) - Number(b.buyQty || 0)))
-        }));
-        setBrokerData({
-          ...cached,
-          timeframe,
-          buyers,
-          sellers,
-          topAccumulator: cached.topAccumulator || cached.topNetBuyers?.[0] || buyers[0] || null,
-          topDistributor: cached.topDistributor || cached.topNetSellers?.[0] || sellers[0] || null,
-          concentrationPct: Number(cached.concentrationPct ?? cached.bcr3BuyPct ?? 0) || 0,
-          smartMoneyPhase: cached.smartMoneyPhase || deriveSmartMoneyPhase(cached.adSignal || '', parseFloat(String(cached.adStrength || 0)) || 0, Number(cached.adRatio || 0), Number(cached.stealthAccumulation || 50))
-        });
+        setBrokerData(formatBrokerAnalysisPayload(cached));
         setLoading(false);
         return;
       }
     } catch (_) {}
 
-    setBrokerData(null);
-    setLoading(false);
+    if (reqSeq === analysisSeqRef.current) {
+      setBrokerData(null);
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -4353,17 +4427,18 @@ export function BrokerAnalysisService({
         timeframe={timeframe}
         onSelectTimeframe={setTimeframe}
         title="Institutional Broker Flow & Market Maker Tracking"
+        asOf={selectedDate || brokerData?.businessDate || brokerData?.date || undefined}
         onRefresh={handleRefresh}
         isRefreshing={refreshing}
       />
 
-      {Array.isArray(brokerData?.availableDates) && brokerData.availableDates.length > 0 && (
+      {!hideSessionDatePicker && Array.isArray(brokerData?.availableDates) && brokerData.availableDates.length > 0 && (
         <div className="flex items-center justify-between gap-2 p-2 rounded-xl bg-slate-950/70 border border-slate-800 text-xs">
           <div className="flex items-center gap-2">
             <span className="font-bold text-slate-400 uppercase tracking-wider text-[11px]">Historical Session:</span>
             <select
               value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
+              onChange={(e) => updateSelectedDate(e.target.value)}
               className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-slate-900 text-slate-200 border border-slate-700 focus:outline-none focus:border-emerald-500 cursor-pointer"
             >
               <option value="">Latest Session ({daysMap[timeframe] || 30}D Cumulative)</option>
@@ -4377,7 +4452,7 @@ export function BrokerAnalysisService({
           </div>
           {selectedDate && (
             <button
-              onClick={() => setSelectedDate('')}
+              onClick={() => updateSelectedDate('')}
               className="px-2.5 py-1 text-xs font-semibold text-amber-400 hover:text-white bg-amber-500/10 border border-amber-500/30 rounded-lg transition"
             >
               Reset to Latest
@@ -5744,7 +5819,9 @@ export function MarketDepthService({ initialSymbol = 'NABIL', stocks = [] }: { i
   const handleBrokerDateChange = async (dt: string) => {
     setSelectedBrokerDate(dt);
     setBrokerAccumLoading(true);
-    const days = horizonDaysMap[brokerAccumPeriod] || brokerDays || 5;
+    const days = dt ? 1 : (horizonDaysMap[brokerAccumPeriod] || brokerDays || 5);
+    if (dt) setBrokerDays(1);
+    else setBrokerDays(horizonDaysMap[brokerAccumPeriod] || 5);
     try {
       const res = await fetchBrokerAnalysis(symbol, days, { date: dt, refresh: true });
       const data = res?.data || res;
@@ -5766,7 +5843,7 @@ export function MarketDepthService({ initialSymbol = 'NABIL', stocks = [] }: { i
 
   useEffect(() => {
     if (!symbol) return;
-    const days = horizonDaysMap[brokerAccumPeriod] || brokerDays || 5;
+    const days = selectedBrokerDate ? 1 : (horizonDaysMap[brokerAccumPeriod] || brokerDays || 5);
     setBrokerAccumLoading(true);
     const timeout = new Promise<any>((resolve) => setTimeout(() => resolve(null), 4000));
     Promise.race([
@@ -6166,7 +6243,7 @@ export function MarketDepthService({ initialSymbol = 'NABIL', stocks = [] }: { i
               Authentic multi-day broker vault accumulation, distribution & cost basis across NEPSE
             </p>
             <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-sky-500/10 border border-sky-500/25 text-[11.5px] font-bold text-sky-400">
-              <span>Sessions Analyzed: {brokerAccumData?.tradingDays || brokerDays || 1} Trading Days ({brokerAccumData?.fromDate || 'Latest'} → {brokerAccumData?.toDate || 'Latest'}) • Total Volume: {(brokerAccumData?.totalVolume || 0).toLocaleString()} Shares</span>
+              <span>Sessions Analyzed: {brokerAccumData?.tradingDays || brokerDays || 1} Trading Days ({brokerAccumData?.fromDate || 'Latest'} → {brokerAccumData?.toDate || 'Latest'}) • Total Volume: {(brokerAccumData?.totalVolume || 0).toLocaleString()} Shares{selectedBrokerDate ? ` • Snapshot: ${selectedBrokerDate}` : ''}</span>
             </div>
           </div>
 
@@ -6196,11 +6273,11 @@ export function MarketDepthService({ initialSymbol = 'NABIL', stocks = [] }: { i
                   onChange={(e) => handleBrokerDateChange(e.target.value)}
                   className="px-2 py-1 text-xs font-semibold rounded-lg bg-slate-950 text-slate-200 border border-slate-700 focus:outline-none focus:border-blue-500 cursor-pointer"
                 >
-                  <option value="">Latest Session ({brokerDays}D Cumulative)</option>
+                  <option value="">Latest Session ({brokerAccumData?.toDate ? `${brokerAccumData.toDate} · ` : ''}{brokerDays}D Cumulative)</option>
                   {selectedBrokerDate && !brokerAccumData.availableDates.includes(selectedBrokerDate) && (
                     <option value={selectedBrokerDate}>{selectedBrokerDate} (Selected)</option>
                   )}
-                  {Array.from(new Set(brokerAccumData.availableDates)).filter(Boolean).sort((a: any, b: any) => String(b).localeCompare(String(a))).slice(0, 500).map((dt: string) => (
+                  {Array.from(new Set(brokerAccumData.availableDates)).filter((dt: any) => Boolean(dt) && (dt !== brokerAccumData?.toDate || selectedBrokerDate === dt)).sort((a: any, b: any) => String(b).localeCompare(String(a))).slice(0, 500).map((dt: string) => (
                     <option key={dt} value={dt}>{dt}</option>
                   ))}
                 </select>

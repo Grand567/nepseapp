@@ -6,7 +6,6 @@ import {
   Clock, Coins, Flame, Info, Lock
 } from 'lucide-react';
 import { loadNepseData, fetchFloorSheet, getCachedRealPriceHistory, fetchPriceHistory, fetchRealBrokerAnalysis } from '../utils/liveData';
-import { generateDynamicStockCandles } from '../utils/accumulationDistributionEngine';
 import {
   calculateConfluenceSR,
   calculateBreakoutQuality,
@@ -21,21 +20,31 @@ import {
 
 interface BreakoutTrapRadarProps {
   initialSymbol?: string;
+  stocks?: any[];
+  selectedDate?: string;
+  date?: string;
   onSelectStock?: (stock: any) => void;
   onAskGuruAi?: (stock: any) => void;
 }
 
+const EMPTY_RADAR_STOCKS: any[] = [];
+
 export function BreakoutTrapRadar({
   initialSymbol,
+  stocks: rawPropStocks,
+  selectedDate: propSelectedDate = '',
+  date: propDate = '',
   onSelectStock,
   onAskGuruAi
 }: BreakoutTrapRadarProps) {
+  const propStocks = Array.isArray(rawPropStocks) ? rawPropStocks : EMPTY_RADAR_STOCKS;
+  const activeDate = String(propSelectedDate || propDate || '').trim();
   const [activeTab, setActiveTab] = useState<'scanner' | 'audit' | 'playbook'>('scanner');
   const [selectedFilter, setSelectedFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedStockSymbol, setSelectedStockSymbol] = useState(initialSymbol || 'NABIL');
   const [loading, setLoading] = useState(true);
-  const [stocks, setStocks] = useState<any[]>([]);
+  const [stocks, setStocks] = useState<any[]>(() => (!activeDate && propStocks.length > 0 ? propStocks : []));
   const [floorsheet, setFloorsheet] = useState<any[]>([]);
   const [sortBy, setSortBy] = useState<'quality' | 'trapProb' | 'pChange' | 'turnover' | 'rvol'>('quality');
   const [historyVersion, setHistoryVersion] = useState(0);
@@ -45,8 +54,9 @@ export function BreakoutTrapRadar({
     async function init() {
       setLoading(true);
       try {
+        const useLiveProps = !activeDate && propStocks.length > 0;
         const [liveRes, fsRes] = await Promise.allSettled([
-          loadNepseData(),
+          useLiveProps ? Promise.resolve({ stocks: propStocks }) : loadNepseData(activeDate),
           fetchFloorSheet(2000)  // P4: increased from 500 (covered <1% of trades) to 2000 rows (~4% coverage)
         ]);
         if (!isMounted) return;
@@ -77,7 +87,7 @@ export function BreakoutTrapRadar({
     return () => {
       isMounted = false;
     };
-  }, [initialSymbol]);
+  }, [initialSymbol, activeDate, propStocks]);
 
   // Dynamically fetch authentic price history for the inspected stock
   useEffect(() => {
@@ -93,9 +103,15 @@ export function BreakoutTrapRadar({
     return stocks.map((s) => {
       const price = Number(s.ltp || s.closePrice || 100);
       const sym = s.symbol;
-      const cachedHist = getCachedRealPriceHistory(sym);
-      const historyCandles: Candle[] = Array.isArray(s.history) && s.history.length >= 10
-        ? s.history.map((h: any) => ({
+      const rawPropHist = Array.isArray(s.history)
+        ? (activeDate ? s.history.filter((h: any) => String(h?.date || '').slice(0, 10) <= activeDate) : s.history)
+        : [];
+      const rawCachedHist = getCachedRealPriceHistory(sym);
+      const cachedHist = Array.isArray(rawCachedHist)
+        ? (activeDate ? rawCachedHist.filter((h: any) => String(h?.date || '').slice(0, 10) <= activeDate) : rawCachedHist)
+        : [];
+      const historyCandles: Candle[] = rawPropHist.length >= 10
+        ? rawPropHist.map((h: any) => ({
             date: h.date,
             open: Number(h.open || h.close),
             high: Number(h.high || h.close),
@@ -103,7 +119,7 @@ export function BreakoutTrapRadar({
             close: Number(h.close),
             volume: Number(h.volume || 0)
           }))
-        : Array.isArray(cachedHist) && cachedHist.length >= 10
+        : cachedHist.length >= 10
         ? cachedHist.map((h: any) => ({
             date: h.date,
             open: Number(h.open || h.close),
@@ -112,7 +128,7 @@ export function BreakoutTrapRadar({
             close: Number(h.close),
             volume: Number(h.volume || 0)
           }))
-        : generateDynamicStockCandles(s, 25);
+        : [];
 
       const srLevels = calculateConfluenceSR(price, historyCandles, s.high52w, s.low52w, s);
       const breakoutEval = calculateBreakoutQuality(s, historyCandles, srLevels, floorsheet);
@@ -127,7 +143,7 @@ export function BreakoutTrapRadar({
         exitSafety
       };
     });
-  }, [stocks, floorsheet, historyVersion]);
+  }, [stocks, floorsheet, historyVersion, activeDate]);
 
   // Filtered & Sorted stocks
   const filteredStocks = useMemo(() => {

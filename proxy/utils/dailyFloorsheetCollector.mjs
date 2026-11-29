@@ -481,7 +481,7 @@ export function exportBrokerHoldingsAllTimeSeed(databaseInstance = db) {
         const avgBuyRate = buyVol > 0 ? +(buyAmt / buyVol).toFixed(2) : 0;
         const avgSellRate = sellVol > 0 ? +(sellAmt / sellVol).toFixed(2) : 0;
         const retentionPct = buyVol > 0 ? +((holdQty / buyVol) * 100).toFixed(1) : 100;
-        const netAmt = Math.round(holdQty * avgBuyRate);
+        const netAmt = Math.round(buyAmt - sellAmt);
         totalSharesHeld += holdQty;
         return {
           rank: idx + 1,

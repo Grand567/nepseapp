@@ -431,6 +431,7 @@ export function AlgorithmicSignalTrackRecord({
   // Immediate hydration from localStorage on mount (no fabricated fallback signals when empty)
   useEffect(() => {
     if (!propSignals || propSignals.length === 0) {
+      let hydratedFromCache = false;
       try {
         const cachedStr = localStorage.getItem('drabyashree_signal_track_record');
         if (cachedStr) {
@@ -441,6 +442,7 @@ export function AlgorithmicSignalTrackRecord({
             if (Array.isArray(cachedData.strategyMetrics)) setFetchedStrategyMetrics(cachedData.strategyMetrics);
             if (Array.isArray(cachedData.brokerLeaderboard)) setFetchedBrokerLeaderboard(cachedData.brokerLeaderboard);
             setIsLoading(false);
+            hydratedFromCache = true;
           } else {
             setFetchedSignals([]);
           }
@@ -450,7 +452,7 @@ export function AlgorithmicSignalTrackRecord({
       } catch (_) {
         setFetchedSignals([]);
       }
-      setIsLoading(true);
+      if (!hydratedFromCache) setIsLoading(true);
       fetchTrackRecord();
     }
   }, [propSignals]);
@@ -683,7 +685,27 @@ export function AlgorithmicSignalTrackRecord({
       (s) => s.status === 'RATCHET_STOP_WIN' || s.status === 'WIN_RATCHET_STOP'
     ).length;
 
+    const hasActiveFilter = Boolean(
+      searchQuery.trim() ||
+      selectedStrategy !== 'ALL' ||
+      selectedStatus !== 'ALL' ||
+      selectedRegime !== 'ALL' ||
+      selectedSector !== 'ALL' ||
+      minAnomalyScore > 0
+    );
+
     if (closedTradable.length === 0) {
+      if (hasActiveFilter) {
+        return {
+          totalClosed: 0,
+          winRate: 0,
+          profitFactor: 0,
+          netExpectancy: 0,
+          avgAlpha: 0,
+          ratchetSavedCount: 0,
+          skippedCount,
+        };
+      }
       return {
         totalClosed: serverSummary?.closedSignals ?? 0,
         winRate: serverSummary?.verifiedWinRatePct ?? 0,
@@ -737,7 +759,7 @@ export function AlgorithmicSignalTrackRecord({
       ratchetSavedCount,
       skippedCount,
     };
-  }, [filteredSignals, signals, serverSummary]);
+  }, [filteredSignals, signals, serverSummary, searchQuery, selectedStrategy, selectedStatus, selectedRegime, selectedSector, minAnomalyScore]);
 
   const handleSort = (field: SortField) => {
     if (sortField === field) {

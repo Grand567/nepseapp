@@ -370,10 +370,12 @@ export function BrokerageCalculator({ stocks: rawStocks = [], initialSymbol = ''
   useEffect(() => {
     if (initialSymbol && stocks.length > 0) {
       handleStockSelect(initialSymbol);
-    } else {
-      runCalc(form);
     }
   }, [initialSymbol, stocks.length]);
+
+  useEffect(() => {
+    runCalc(form);
+  }, [form]);
 
   const calc = () => {
     runCalc(form);
@@ -405,12 +407,28 @@ export function BrokerageCalculator({ stocks: rawStocks = [], initialSymbol = ''
         <input type="number" placeholder="Buy Price NPR" value={form.buy} onChange={(e) => setForm((f) => ({ ...f, buy: e.target.value }))} className={inputCls} />
         <input type="number" placeholder="Sell Price NPR" value={form.sell} onChange={(e) => setForm((f) => ({ ...f, sell: e.target.value }))} className={inputCls} />
         <input type="number" placeholder="Quantity" value={form.qty} onChange={(e) => setForm((f) => ({ ...f, qty: e.target.value }))} className={inputCls} />
-        <select value={form.holdingType} onChange={(e) => setForm((f) => ({ ...f, holdingType: e.target.value }))} className={inputCls}>
+        <select
+          value={form.holdingType}
+          onChange={(e) => {
+            const next = { ...form, holdingType: e.target.value };
+            setForm(next);
+            runCalc(next);
+          }}
+          className={inputCls}
+        >
           <option value="short">Individual Short &le;365d — 5.0% CGT</option>
           <option value="long">Individual Long &gt;365d — 3.75% CGT</option>
           <option value="institutional">Institutional / Corporate — 10% CGT</option>
         </select>
-        <select value={form.slabType} onChange={(e) => setForm((f) => ({ ...f, slabType: e.target.value }))} className={`${inputCls} col-span-2 md:col-span-1`}>
+        <select
+          value={form.slabType}
+          onChange={(e) => {
+            const next = { ...form, slabType: e.target.value };
+            setForm(next);
+            runCalc(next);
+          }}
+          className={`${inputCls} col-span-2 md:col-span-1`}
+        >
           <option value="jestha_2081">Current Active Slabs (0.36% – 0.24%)</option>
           <option value="statutory">Legacy Statutory Slabs (0.40% – 0.27%)</option>
         </select>
@@ -488,7 +506,7 @@ export function DividendCalculator() {
 
   useEffect(() => {
     runCalc(form);
-  }, []);
+  }, [form]);
 
   const calc = () => {
     runCalc(form);
@@ -562,7 +580,7 @@ export function SIPCalculator() {
 
   useEffect(() => {
     runCalc(form);
-  }, []);
+  }, [form]);
 
   const calc = () => {
     runCalc(form);
@@ -657,6 +675,7 @@ export function RiskRewardCalculator({ stocks: rawStocks = [], initialSymbol = '
       ratio,
       rewardPct,
       riskPct,
+      inputRiskPct: rPct,
       maxCashRisk,
       halfKellyPct: +(halfKellyFraction * 100).toFixed(1),
       positionUnits,
@@ -686,10 +705,12 @@ export function RiskRewardCalculator({ stocks: rawStocks = [], initialSymbol = '
   useEffect(() => {
     if (initialSymbol && stocks.length > 0) {
       handleStockSelect(initialSymbol);
-    } else {
-      runCalc(form);
     }
   }, [initialSymbol, stocks.length]);
+
+  useEffect(() => {
+    runCalc(form);
+  }, [form]);
 
   const calc = () => {
     runCalc(form);
@@ -723,7 +744,19 @@ export function RiskRewardCalculator({ stocks: rawStocks = [], initialSymbol = '
         <input type="number" placeholder="Stop-Loss Price (Rs.)" value={form.stop} onChange={(e) => setForm((f) => ({ ...f, stop: e.target.value }))} className={inputCls} />
         <input type="number" placeholder="Total Capital (Default 1L)" value={form.capital} onChange={(e) => setForm((f) => ({ ...f, capital: e.target.value }))} className={inputCls} />
         <div>
-          <input type="number" step="0.5" placeholder="Risk % per Trade (Default 2%)" value={form.riskPct} onChange={(e) => setForm((f) => ({ ...f, riskPct: e.target.value }))} className={inputCls} />
+          <input
+            type="number"
+            step="0.5"
+            placeholder="Risk % per Trade (Default 2%)"
+            value={form.riskPct}
+            onChange={(e) => {
+              const next = { ...form, riskPct: e.target.value };
+              setForm(next);
+              const parsed = parseFloat(e.target.value);
+              if (Number.isFinite(parsed) && parsed > 0) runCalc(next);
+            }}
+            className={inputCls}
+          />
           <div className="mt-1 flex gap-1">
             {['1', '1.5', '2', '3'].map((pct) => (
               <button
@@ -763,7 +796,7 @@ export function RiskRewardCalculator({ stocks: rawStocks = [], initialSymbol = '
               1 : {result.ratio.toFixed(2)}
             </div>
             <div className="mt-1 text-xs text-slate-300">
-              Reward: <span className="text-emerald-400 font-bold">+{result.rewardPct.toFixed(1)}%</span> vs Risk: <span className="text-rose-400 font-bold">-{result.riskPct.toFixed(1)}%</span> • Half-Kelly Cap: <span className="text-sky-400 font-bold">{result.halfKellyPct}%</span>
+              Reward: <span className="text-emerald-400 font-bold">+{result.rewardPct.toFixed(1)}%</span> vs Risk: <span className="text-rose-400 font-bold">-{result.riskPct.toFixed(1)}%</span> • Risk Budget ({result.inputRiskPct ?? form.riskPct}%): <span className="text-amber-300 font-bold">Rs. {Math.round(result.maxCashRisk).toLocaleString()}</span> • Half-Kelly Cap: <span className="text-sky-400 font-bold">{result.halfKellyPct}%</span>
             </div>
           </div>
           <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
@@ -850,7 +883,7 @@ export function BonusAdjustmentCalculator() {
 
   useEffect(() => {
     runCalc(form);
-  }, []);
+  }, [form]);
 
   const calc = () => {
     runCalc(form);
@@ -929,7 +962,10 @@ export function RightAdjustmentCalculator() {
     const s = parseFloat(f.shares) || 100;
     const w = parseFloat(f.wacc) || pClose;
 
-    if (!pClose || !rRatio || pClose <= 0 || rRatio <= 0) return;
+    if (!pClose || !rRatio || pClose <= 0 || rRatio <= 0) {
+      setResult(null);
+      return;
+    }
 
     // Formula: P_adj = (P_close + right_ratio * issue_price) / (1 + right_ratio)
     const adjustedPrice = (pClose + (rRatio * pr)) / (1 + rRatio);
@@ -951,7 +987,7 @@ export function RightAdjustmentCalculator() {
 
   useEffect(() => {
     runCalc(form);
-  }, []);
+  }, [form]);
 
   const calc = () => {
     runCalc(form);
@@ -1096,7 +1132,7 @@ export function MarginLoanCalculator() {
 
   useEffect(() => {
     runCalc(form);
-  }, []);
+  }, [form]);
 
   const calc = () => {
     runCalc(form);
@@ -1148,7 +1184,11 @@ export function MarginLoanCalculator() {
           <label className="mb-1 block text-xs font-semibold text-slate-400">Borrower Entity</label>
           <select
             value={form.borrowerType}
-            onChange={(e) => setForm((f) => ({ ...f, borrowerType: e.target.value }))}
+            onChange={(e) => {
+              const next = { ...form, borrowerType: e.target.value };
+              setForm(next);
+              runCalc(next);
+            }}
             className={inputCls}
           >
             <option value="individual">Individual (Cap: Rs. 15 Cr)</option>
@@ -1193,12 +1233,14 @@ export function MarginLoanCalculator() {
       {result && (
         <div className="mt-5 space-y-4">
           <div className="rounded-xl border border-emerald-800/60 bg-emerald-950/40 p-5 text-center">
-            <div className="text-[12px] font-semibold uppercase tracking-wider text-slate-400">Eligible Approved Margin Loan</div>
+            <div className="text-[12px] font-semibold uppercase tracking-wider text-slate-400">
+              Eligible Margin Loan ({result.ceiling >= 200000000 ? 'Institutional • Cap Rs. 20 Cr' : 'Individual • Cap Rs. 15 Cr'})
+            </div>
             <div className="text-4xl font-black font-mono text-emerald-400">
               Rs. {result.approvedLoan.toLocaleString(undefined, { maximumFractionDigits: 0 })}
             </div>
             <div className="mt-1 text-xs text-slate-400">
-              Evaluated at <span className="text-emerald-300 font-bold">Rs. {result.valuationPrice.toFixed(2)}</span> (Lower of LTP Rs. {result.ltp} &amp; 180-Day Avg Rs. {result.effectiveAvg}) &times; {result.effectiveLtv}% LTV
+              Evaluated at <span className="text-emerald-300 font-bold">Rs. {result.valuationPrice.toFixed(2)}</span> (Lower of LTP Rs. {result.ltp} &amp; 180-Day Avg Rs. {result.effectiveAvg}) &times; {result.effectiveLtv}% LTV • NRB Single-Obligor Cap: <span className="text-sky-300 font-semibold">Rs. {(result.ceiling / 10000000).toFixed(0)} Cr ({result.ceiling >= 200000000 ? 'Institutional' : 'Individual'})</span>
             </div>
             {result.isCeilingExceeded && (
               <div className="mt-2 text-xs font-semibold text-amber-400 bg-amber-950/50 border border-amber-800/60 rounded-lg p-2">
@@ -1207,7 +1249,7 @@ export function MarginLoanCalculator() {
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2.5 md:grid-cols-5">
             <StatCard 
               label="Collateral Valuation" 
               value={`Rs. ${result.totalCollateralValuation.toLocaleString(undefined, { maximumFractionDigits: 0 })}`} 
@@ -1228,6 +1270,11 @@ export function MarginLoanCalculator() {
               label="Monthly Interest" 
               value={`Rs. ${Math.round(result.monthlyInterest).toLocaleString()}`} 
               color="#f59e0b" 
+            />
+            <StatCard
+              label="NRB Single-Obligor Cap"
+              value={`Rs. ${(result.ceiling / 10000000).toFixed(0)} Cr (${result.ceiling >= 200000000 ? 'Institutional' : 'Individual'})`}
+              color="#38bdf8"
             />
           </div>
 
@@ -1265,7 +1312,10 @@ export function StockSplitCalculator() {
     const r = parseFloat(f.splitRatio);
     const fv = parseFloat(f.faceValue) || 100;
 
-    if (!p || p <= 0 || !r || r <= 1) return;
+    if (!p || p <= 0 || !r || r <= 1) {
+      setResult(null);
+      return;
+    }
 
     const adjustedPrice = p / r;
     const newShares = Math.round(s * r);
@@ -1285,7 +1335,7 @@ export function StockSplitCalculator() {
 
   useEffect(() => {
     calc(form);
-  }, []);
+  }, [form]);
 
   return (
     <div className="w-full max-w-2xl mx-auto space-y-4">
