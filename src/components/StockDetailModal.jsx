@@ -1634,11 +1634,19 @@ export default function StockDetailModal({
   const [aiResult, setAiResult] = useState('');
   const [ledgerTelemetry, setLedgerTelemetry] = useState(null);
 
-  // Register mobile back gesture so Android back swipes close this modal smoothly
+  // Register mobile back gesture and desktop Escape key so both close this modal cleanly
   useBackHandler(() => {
     onClose();
     return true;
   }, true, 100);
+
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
 
   // Normalize incoming stock (if symbol string was passed, find it in allStocks)
   const resolvedStock = useMemo(() => {
@@ -3880,6 +3888,8 @@ export default function StockDetailModal({
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flexShrink: 0 }}>
           <button
+            type="button"
+            aria-label="Close stock detail modal"
             onClick={onClose}
             style={{
               background: 'rgba(255,255,255,0.06)',

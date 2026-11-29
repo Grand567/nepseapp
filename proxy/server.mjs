@@ -27,7 +27,7 @@ import meroshareRouter from './meroshare.js';
 import { getLiveIpoListings } from './ipoHelper.js';
 import { predictIndexDirection, scoreAllStocks, getScoredNewsSentiment, predictMultiHorizonProbabilities } from './quant/predictorEngine.mjs';
 import { getMacroFeatures, getPoliticalEventFlag, computeStockFeatures } from './quant/featureEngine.mjs';
-import { setNewsCache } from './quant/newsCache.mjs';
+import { setNewsCache, getNewsCache } from './quant/newsCache.mjs';
 import { setMacroCache, getMacroCache } from './quant/macroCache.mjs';
 import syncRouter from './syncRouter.mjs';
 import { requireAdminSecret, isValidAdminRequest } from './middleware/requireAdminSecret.mjs';
@@ -39,6 +39,7 @@ import stockTelemetryRouter from './routes/stockTelemetryRoutes.mjs';
 import signalTrackRecordRouter from './routes/signalTrackRecordRoutes.mjs';
 import { dataFreshnessTracker } from './utils/dataFreshnessTracker.mjs';
 import { shouldWriteLatestBrokerMatrixSnapshot, readExistingSnapshotBusinessDate, atomicWriteFile, atomicWriteFileSync } from './utils/snapshotGuard.mjs';
+import { loadLocalNepseIndexHistory } from './utils/nepseIndexFallback.mjs';
 import {
   seedFromDiskVault,
   rebuildHotCache,
@@ -623,6 +624,44 @@ export function setProxyWarmupState(warmingUp, stage = 'Ready') {
   warmupStage = stage;
 }
 
+const INDEX_SYMBOL_TO_ID = {
+  'NEPSE': 58,
+  'NEPSE INDEX': 58,
+  'SENSITIVE': 57,
+  'SENSITIVE INDEX': 57,
+  'FLOAT': 62,
+  'FLOAT INDEX': 62,
+  'SENSITIVE FLOAT': 63,
+  'BANKING': 51,
+  'DEVELOPMENT BANK': 52,
+  'FINANCE': 53,
+  'HOTEL': 54,
+  'HOTELS AND TOURISM': 54,
+  'HYDROPOWER': 55,
+  'NON LIFE INSURANCE': 56,
+  'MANUFACTURING': 59,
+  'OTHERS': 60,
+  'MICROFINANCE': 64,
+  'LIFE INSURANCE': 65,
+  'MUTUAL FUND': 66,
+  'INVESTMENT': 67,
+  'TRADING': 68
+};
+
+const COMPACT_INDEX_KEYS = new Set(
+  Object.keys(INDEX_SYMBOL_TO_ID).flatMap((k) => {
+    const compact = k.replace(/\s+/g, '');
+    return [k, compact, `${compact}INDEX`];
+  })
+);
+
+function isMarketIndexSymbol(rawSym) {
+  if (!rawSym || typeof rawSym !== 'string') return false;
+  const upper = rawSym.toUpperCase().trim();
+  const compact = upper.replace(/[^A-Z0-9]/g, '');
+  return Boolean(INDEX_SYMBOL_TO_ID[upper] || COMPACT_INDEX_KEYS.has(upper) || COMPACT_INDEX_KEYS.has(compact));
+}
+
 // Middleware to guard data endpoints that cannot answer until DB/cache warm-up finishes
 export function warmupDataGuard(req, res, next) {
   if (isWarmingUp) {
@@ -630,6 +669,18 @@ export function warmupDataGuard(req, res, next) {
     const p = req.path || '';
     if (p === '/5day-history' || p === '/4day-history') {
       if (typeof next === 'function') return next();
+    }
+    // Index symbols or SQLite-backed symbol/date queries on /api/floorsheet can answer immediately once db is open
+    if (req.baseUrl === '/api/floorsheet') {
+      try {
+        const seg = decodeURIComponent(p.replace(/^\/+/, ''));
+        if (seg && (isMarketIndexSymbol(seg) || db)) {
+          if (typeof next === 'function') return next();
+        }
+      } catch (_) {}
+      if (db && req.query?.date) {
+        if (typeof next === 'function') return next();
+      }
     }
     const elapsedSec = Math.floor((Date.now() - warmupStartTime) / 1000);
     const retryAfter = Math.max(1, ESTIMATED_WARMUP_SEC - elapsedSec);
@@ -2305,18 +2356,33 @@ app.get(['/api/market-indices', '/api/indices'], async (req, res) => {
    ENDPOINT 1 — Today's / Closing / Historical Prices
    Source: https://www.sharesansar.com/today-share-price
    ═══════════════════════════════════════════════════ */
-app.get(['/api/today-prices', '/api/live-market'], async (req, res) => {
-  const reqDate = String(req.query.date || '').trim();
-  const todayIso = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kathmandu' });
-  const isHistorical = reqDate && reqDate !== todayIso;
+async function getHistoricalStocksSnapshot(reqDate) {
+  const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(String(reqDate || '').trim()) ? String(reqDate).trim() : '';
+  if (!cleanDate) return [];
 
-  if (isHistorical) {
-    const histCacheKey = `today-prices-${reqDate}`;
-    const cachedHist = getCache(histCacheKey);
-    if (cachedHist) return res.json({ success: true, data: cachedHist, source: 'ledger_daily_summary', date: reqDate, count: cachedHist.length, cached: true });
+  const histCacheKey = `today-prices-${cleanDate}`;
+  const cachedHist = getCache(histCacheKey);
+  if (cachedHist && Array.isArray(cachedHist) && cachedHist.length > 0) {
+    return cachedHist;
+  }
 
-    try {
-      let dateRows = db.prepare(`
+  let dateRows = db.prepare(`
+    SELECT
+      symbol,
+      open_price AS open,
+      high_price AS high,
+      low_price AS low,
+      close_price AS ltp,
+      total_volume AS volume,
+      total_turnover AS turnover
+    FROM daily_stock_summary
+    WHERE trade_date = ?
+  `).all(cleanDate);
+
+  if (dateRows.length === 0) {
+    const fullTrades = await getFullSessionFloorsheet(cleanDate).catch(() => null);
+    if (Array.isArray(fullTrades) && fullTrades.length > 0) {
+      dateRows = db.prepare(`
         SELECT
           symbol,
           open_price AS open,
@@ -2327,67 +2393,65 @@ app.get(['/api/today-prices', '/api/live-market'], async (req, res) => {
           total_turnover AS turnover
         FROM daily_stock_summary
         WHERE trade_date = ?
-      `).all(reqDate);
+      `).all(cleanDate);
+    }
+  }
 
-      // If not in daily_stock_summary, check if we have full floorsheet on disk or contracts
-      if (dateRows.length === 0) {
-        const fullTrades = await getFullSessionFloorsheet(reqDate).catch(() => null);
-        if (Array.isArray(fullTrades) && fullTrades.length > 0) {
-          dateRows = db.prepare(`
-            SELECT
-              symbol,
-              open_price AS open,
-              high_price AS high,
-              low_price AS low,
-              close_price AS ltp,
-              total_volume AS volume,
-              total_turnover AS turnover
-            FROM daily_stock_summary
-            WHERE trade_date = ?
-          `).all(reqDate);
-        }
-      }
+  if (dateRows.length === 0) return [];
 
-      if (dateRows.length > 0) {
-        const prevDateRow = db.prepare(`
-          SELECT DISTINCT trade_date FROM daily_stock_summary
-          WHERE trade_date < ?
-          ORDER BY trade_date DESC LIMIT 1
-        `).get(reqDate);
+  const prevDateRow = db.prepare(`
+    SELECT DISTINCT trade_date FROM daily_stock_summary
+    WHERE trade_date < ?
+    ORDER BY trade_date DESC LIMIT 1
+  `).get(cleanDate);
 
-        let prevCloseMap = new Map();
-        if (prevDateRow?.trade_date) {
-          const prevRows = db.prepare(`SELECT symbol, close_price FROM daily_stock_summary WHERE trade_date = ?`).all(prevDateRow.trade_date);
-          for (const pr of prevRows) prevCloseMap.set(pr.symbol, pr.close_price);
-        }
+  const prevCloseMap = new Map();
+  if (prevDateRow?.trade_date) {
+    const prevRows = db.prepare(`SELECT symbol, close_price FROM daily_stock_summary WHERE trade_date = ?`).all(prevDateRow.trade_date);
+    for (const pr of prevRows) prevCloseMap.set(pr.symbol, pr.close_price);
+  }
 
-        const formatted = dateRows.map(r => {
-          const sym = r.symbol;
-          const prevClose = prevCloseMap.get(sym) || r.open || r.ltp;
-          const change = +(r.ltp - prevClose).toFixed(2);
-          const pChange = prevClose > 0 ? +((change / prevClose) * 100).toFixed(2) : 0;
-          return {
-            symbol: sym,
-            name: stockMap[sym]?.name || sym,
-            ltp: r.ltp,
-            change,
-            pChange,
-            open: r.open,
-            high: r.high,
-            low: r.low,
-            prevClose,
-            volume: r.volume,
-            turnover: r.turnover,
-            sector: stockMap[sym]?.sector || 'Unknown',
-            date: reqDate,
-            businessDate: reqDate,
-            source: 'ledger_daily_summary'
-          };
-        });
+  const formatted = dateRows.map(r => {
+    const sym = r.symbol;
+    const prevClose = prevCloseMap.get(sym) || r.open || r.ltp;
+    const change = +(r.ltp - prevClose).toFixed(2);
+    const pChange = prevClose > 0 ? +((change / prevClose) * 100).toFixed(2) : 0;
+    return {
+      symbol: sym,
+      name: stockMap[sym]?.name || sym,
+      ltp: r.ltp,
+      change,
+      pChange,
+      open: r.open,
+      high: r.high,
+      low: r.low,
+      prevClose,
+      volume: r.volume,
+      turnover: r.turnover,
+      sector: stockMap[sym]?.sector || 'Unknown',
+      date: cleanDate,
+      businessDate: cleanDate,
+      source: 'ledger_daily_summary'
+    };
+  });
 
-        const enriched = await enrichStocksWithBrokerSummary(formatted, 1, reqDate);
-        setCache(histCacheKey, enriched, 60 * 60 * 1000);
-        return res.json({ success: true, data: enriched, source: 'ledger_daily_summary', date: reqDate, count: enriched.length });
+  const enriched = await enrichStocksWithBrokerSummary(formatted, 1, cleanDate);
+  setCache(histCacheKey, enriched, 60 * 60 * 1000);
+  return enriched;
+}
+
+app.get(['/api/today-prices', '/api/live-market'], async (req, res) => {
+  const reqDate = String(req.query.date || '').trim();
+  const todayIso = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kathmandu' });
+  const isHistorical = reqDate && reqDate !== todayIso;
+
+  if (isHistorical) {
+    const histCacheKey = `today-prices-${reqDate}`;
+    const wasCached = Boolean(getCache(histCacheKey));
+    try {
+      const enriched = await getHistoricalStocksSnapshot(reqDate);
+      if (enriched.length > 0) {
+        return res.json({ success: true, data: enriched, source: 'ledger_daily_summary', date: reqDate, count: enriched.length, ...(wasCached ? { cached: true } : {}) });
       }
     } catch (histErr) {
       console.warn('[proxy] Historical today-prices error:', histErr.message);
@@ -2995,8 +3059,18 @@ app.get('/api/meroshare/ipos', async (req, res) => {
 
 /* ENDPOINT 9.05b — POST version: Get active IPO issues by logging in */
 app.post('/api/meroshare/ipos', async (req, res) => {
-  const { clientId, username, password, token } = req.body;
-  
+  const { clientId, username, password, token } = req.body || {};
+
+  // Short-circuit to public/cached IPO listings BEFORE calling CDSC MeroShare when no credentials/token provided
+  if (!token && (!clientId || !username || !password)) {
+    try {
+      const liveData = await getLiveIpoListings();
+      return res.json({ success: true, data: Array.isArray(liveData) ? liveData : [], source: 'live-listings' });
+    } catch (_) {
+      return res.json({ success: true, data: [], source: 'live-listings' });
+    }
+  }
+
   try {
     const client = await createMeroShareSession();
     await primeSession(client);
@@ -4169,7 +4243,7 @@ app.get('/api/mero/market-summary', async (req, res) => {
 app.get('/api/mero/stock-details/:symbol', async (req, res) => {
   try {
     const { symbol } = req.params;
-    const response = await axios.get(`https://merolagani.com/CompanyDetail.aspx?symbol=${symbol}`, { timeout: 10000 });
+    const response = await axios.get(`https://merolagani.com/CompanyDetail.aspx?symbol=${symbol}`, { timeout: 3500 });
     const $ = cheerio.load(response.data);
     
     const details = {
@@ -4626,31 +4700,7 @@ export async function getPriceHistoryInternal(rawSymbol, length = 365) {
 
   const runTask = (async () => {
 
-  const INDEX_MAP = {
-    'NEPSE': 58,
-    'NEPSE INDEX': 58,
-    'SENSITIVE': 57,
-    'SENSITIVE INDEX': 57,
-    'FLOAT': 62,
-    'FLOAT INDEX': 62,
-    'SENSITIVE FLOAT': 63,
-    'BANKING': 51,
-    'DEVELOPMENT BANK': 52,
-    'FINANCE': 53,
-    'HOTEL': 54,
-    'HOTELS AND TOURISM': 54,
-    'HYDROPOWER': 55,
-    'NON LIFE INSURANCE': 56,
-    'MANUFACTURING': 59,
-    'OTHERS': 60,
-    'MICROFINANCE': 64,
-    'LIFE INSURANCE': 65,
-    'MUTUAL FUND': 66,
-    'INVESTMENT': 67,
-    'TRADING': 68
-  };
-
-  const indexId = INDEX_MAP[rawSymbol];
+  const indexId = INDEX_SYMBOL_TO_ID[rawSymbol];
   if (indexId) {
     try {
       const response = await nepseClient.requestGETAPI(`/api/nots/index/history/${indexId}?page=0&size=${length}`);
@@ -4680,11 +4730,24 @@ export async function getPriceHistoryInternal(rawSymbol, length = 365) {
     } catch (idxErr) {
       console.warn(`[price-history] NEPSE index history failed for ${rawSymbol}:`, idxErr.message);
     }
+
+    if (indexId === 58) {
+      const localIdxHist = loadLocalNepseIndexHistory({
+        length,
+        lastKnownMarketPath: path.join(__serverDir, 'data', 'last_known_market.json'),
+        lastGoodNepse: LAST_GOOD_INDICES?.nepse,
+      });
+      if (localIdxHist.length > 0) {
+        setCache(cacheKey, localIdxHist, 15 * 60 * 1000);
+        return localIdxHist;
+      }
+    }
+    return [];
   }
 
-  // Fast SQLite Ledger Path: If authentic records are stored locally, serve immediately without blocking network sockets
+  // Fast SQLite Ledger Path: If authentic records are stored locally, serve full requested window immediately
   try {
-    const dbHist = getSymbolHistoryFromDb(rawSymbol, Math.min(length, 30));
+    const dbHist = getSymbolHistoryFromDb(rawSymbol, length);
     if (Array.isArray(dbHist) && dbHist.length >= 3) {
       const formatted = dbHist.map(d => ({
         date: d.date,
@@ -5389,10 +5452,12 @@ export async function getMarketTradingDates() {
       }
     }
   } catch (_) {}
-  try {
-    const ext = await fetchSymbolTradingDates('NABIL');
-    if (Array.isArray(ext)) ext.slice(0, 500).forEach(d => d && d < todayIso && datesSet.add(d));
-  } catch (_) {}
+  if (datesSet.size < 30) {
+    try {
+      const ext = await fetchSymbolTradingDates('NABIL');
+      if (Array.isArray(ext)) ext.slice(0, 500).forEach(d => d && d < todayIso && datesSet.add(d));
+    } catch (_) {}
+  }
 
   try {
     const calendarDates = generateTradingDaysSequence(60).map(d => formatNptDateIso(d));
@@ -5568,7 +5633,16 @@ async function refreshAndReadLiveSymbolContracts(symbol, todayIso, {
    GET /api/floorsheet/:symbol? (optional symbol for market-wide or stock-specific)
    ═══════════════════════════════════════════════════ */
 app.get(['/api/floorsheet', '/api/floorsheet/:symbol'], async (req, res) => {
-  const symbol = sanitizeSymbol(req.params.symbol || '');
+  const rawSymParam = String(req.params.symbol || '').trim();
+  if (rawSymParam && isMarketIndexSymbol(rawSymParam)) {
+    return res.json({
+      success: false,
+      isIndex: true,
+      data: { rows: [], trades: [], totalPages: 0, totalElements: 0, totalAmount: 0, totalQty: 0, availableDates: [] },
+      message: `${rawSymParam.toUpperCase()} is a market index and has no individual equity floorsheet.`
+    });
+  }
+  const symbol = sanitizeSymbol(rawSymParam);
   const page = Math.max(0, parseInt(req.query.page || '1', 10) - 1);
   const size = Math.min(Math.max(parseInt(req.query.size || '50', 10), 1), 50000);
   const businessDate = String(req.query.date || '').trim();
@@ -6397,11 +6471,31 @@ function enrichWithMicrostructure(symbol, days, vaultData, date = '') {
     };
   }
 
+  const m30Source = diag30 || diag;
+  const microstructure30dSummary = m30Source
+    ? {
+        phase: m30Source.phase ?? null,
+        phaseLabel: m30Source.phaseLabel ?? null,
+        adSignal: m30Source.adSignal ?? null,
+        adRatio: m30Source.adRatio ?? null,
+        smartMoneyNetFlowPct: m30Source.smartMoneyNetFlowPct ?? null,
+        bcr3BuyPct: m30Source.bcr3BuyPct ?? null,
+        bcr5BuyPct: m30Source.bcr5BuyPct ?? null,
+        bcr5NetPct: m30Source.bcr5NetPct ?? null,
+        scr3NetPct: m30Source.scr3NetPct ?? null,
+        bigBrokerVWAP: m30Source.bigBrokerVWAP ?? null,
+        marketVWAP: m30Source.marketVWAP ?? null,
+        buyZoneMin: m30Source.buyZoneMin ?? null,
+        buyZoneMax: m30Source.buyZoneMax ?? null,
+        tradingDays: m30Source.tradingDays ?? null,
+      }
+    : null;
+
   return {
     ...enriched,
     date: date || vaultData.date || vaultData.businessDate || '',
     businessDate: date || vaultData.businessDate || vaultData.date || '',
-    microstructure30d: diag30 || diag,
+    microstructure30d: microstructure30dSummary,
     phase: date ? (diag.phase || enriched.phase) : (enriched.phase || diag.phase),
     phaseLabel: date ? (diag.phaseLabel || enriched.phaseLabel) : (enriched.phaseLabel || diag.phaseLabel),
     marketVWAP: date ? (diag.marketVWAP || sessionVwap || enriched.marketVWAP) : (enriched.marketVWAP || diag.marketVWAP || sessionVwap),
@@ -11936,10 +12030,21 @@ app.get(['/api/news/read', '/api/news/article'], async (req, res) => {
     setCache(cacheKey, data, 60 * 60 * 1000); // 1 hour cache
     return res.json({ success: true, data });
   } catch (err) {
-    console.warn('[news/read] Error fetching article content from', url, err.message);
-    return res.status(500).json({
+    console.warn('[news/read] Unavailable upstream for article', url, err.message);
+    const cachedMatch = getNewsCache(100).find((item) => item && item.url === url) || null;
+    return res.status(200).json({
       success: false,
-      message: `Failed to fetch article content: ${err.message}`,
+      offline: true,
+      unavailable: true,
+      message: `Full article body is unavailable right now (${err.message}).`,
+      cachedMeta: cachedMatch
+        ? {
+            title: cachedMatch.headline || cachedMatch.title || null,
+            source: cachedMatch.source || null,
+            date: cachedMatch.published_at || cachedMatch.date || null,
+            url: cachedMatch.url
+          }
+        : null,
       data: null
     });
   }
@@ -12410,6 +12515,9 @@ const lastKnownStockIntraday = new Map();
 app.get('/api/nepse/intraday-graph/:symbol', async (req, res) => {
   const symbol = (req.params.symbol || '').toUpperCase().trim();
   if (!symbol) return res.json({ success: false, data: [] });
+  if (INDEX_SYMBOL_TO_ID[symbol]) {
+    return res.json({ success: false, data: [], message: `Security equity intraday unavailable for index ${symbol}` });
+  }
 
   const refresh = req.query.refresh === 'true';
   const liveMarketOpen = isMarketOpen();
@@ -13918,18 +14026,27 @@ Respond in JSON: {"direction":"UP|DOWN|SIDEWAYS","confidence":<0-100>,"timeframe
 // 1. NEPSE Index Direction Prediction
 app.get('/api/predict/nepse', async (req, res) => {
   try {
+    const reqDate = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || '').trim()) ? String(req.query.date).trim() : '';
+    const todayIso = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kathmandu' });
+    const isHistorical = Boolean(reqDate && reqDate !== todayIso);
+
     // Use direct internal helpers instead of loopback HTTP (loopback fails on Render)
     let stockList = [];
-    let cachedSummary = getCache('market-summary') || getCache('today-prices');
+    let cachedSummary = isHistorical ? null : (getCache('market-summary') || getCache('today-prices'));
     if (cachedSummary) {
       stockList = Array.isArray(cachedSummary)
         ? cachedSummary
         : (cachedSummary?.data || cachedSummary?.stocks || []);
     }
-    if (stockList.length === 0) {
-      // Direct internal call — no loopback needed
+    if (isHistorical) {
+      stockList = await getHistoricalStocksSnapshot(reqDate).catch(() => []);
+    } else if (stockList.length === 0) {
       const meroSummary = await fetchInternalMeroMarketSummary().catch(() => ({ stocks: [] }));
       stockList = meroSummary?.stocks || [];
+      if (stockList.length === 0) {
+        const latestDbDate = getStoredDates(1)?.[0];
+        if (latestDbDate) stockList = await getHistoricalStocksSnapshot(latestDbDate).catch(() => []);
+      }
     }
 
     let enrichedSummary = cachedSummary;
@@ -13940,11 +14057,15 @@ app.get('/api/predict/nepse', async (req, res) => {
       enrichedSummary = { advances, declines, totalTurnover, stocks: stockList };
     }
 
-    // Fetch real NEPSE index close history directly (220 days for 50/200 EMA and ATR)
+    // Fetch NEPSE index close history directly (220 days for 50/200 EMA and ATR)
     let memoryCloses = null;
     let memoryHistory = null;
     try {
-      const nepseHistory = await getPriceHistoryInternal('NEPSE', 220);
+      let nepseHistory = await getPriceHistoryInternal('NEPSE', 260);
+      if (isHistorical && Array.isArray(nepseHistory)) {
+        const upToDate = nepseHistory.filter(d => String(d.date || '').slice(0, 10) <= reqDate);
+        if (upToDate.length >= 15) nepseHistory = upToDate;
+      }
       if (Array.isArray(nepseHistory) && nepseHistory.length >= 15) {
         memoryHistory = nepseHistory;
         memoryCloses = nepseHistory.map(d => Number(d.close || d.closePrice || 0)).filter(c => c > 0);
@@ -13954,16 +14075,17 @@ app.get('/api/predict/nepse', async (req, res) => {
     // Fetch market indices directly (no loopback)
     let memoryIndices = null;
     try {
-      const indicesRaw = getCache('market-indices');
+      const indicesRaw = isHistorical ? null : getCache('market-indices');
       if (indicesRaw) {
         memoryIndices = indicesRaw.subIndices || [];
       } else {
-        const indicesData = await getMarketIndicesInternal().catch(() => ({}));
+        const indicesData = await getMarketIndicesInternal(reqDate).catch(() => ({}));
         memoryIndices = indicesData?.subIndices || [];
       }
     } catch (_) {}
 
     const result = await predictIndexDirection({
+      date: reqDate || undefined,
       memorySummary: enrichedSummary,
       memoryCloses,
       memoryHistory,
@@ -13978,17 +14100,30 @@ app.get('/api/predict/nepse', async (req, res) => {
 // 2. Stock Composite Scores & Screener
 app.get('/api/predict/stocks', async (req, res) => {
   try {
-    // Use direct internal helpers instead of loopback HTTP (loopback fails on Render)
-    let cached = getCache('market-summary') || getCache('today-prices');
-    let stockList = Array.isArray(cached) ? cached : (cached?.data || cached?.stocks || []);
-    if (stockList.length === 0) {
-      const meroSummary = await fetchInternalMeroMarketSummary().catch(() => ({ stocks: [] }));
-      stockList = meroSummary?.stocks || [];
+    const preset = String(req.query.preset || 'PRESET_A_BASELINE').trim();
+    const reqDate = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || '').trim()) ? String(req.query.date).trim() : '';
+    const todayIso = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kathmandu' });
+    const isHistorical = Boolean(reqDate && reqDate !== todayIso);
+
+    let stockList = [];
+    if (isHistorical) {
+      stockList = await getHistoricalStocksSnapshot(reqDate).catch(() => []);
+    } else {
+      const cached = getCache('market-summary') || getCache('today-prices');
+      stockList = Array.isArray(cached) ? cached : (cached?.data || cached?.stocks || []);
+      if (stockList.length === 0) {
+        const meroSummary = await fetchInternalMeroMarketSummary().catch(() => ({ stocks: [] }));
+        stockList = meroSummary?.stocks || [];
+      }
+      if (stockList.length === 0) {
+        const latestDbDate = getStoredDates(1)?.[0];
+        if (latestDbDate) stockList = await getHistoricalStocksSnapshot(latestDbDate).catch(() => []);
+      }
+      stockList = await enrichStocksWithBrokerSummary(stockList);
     }
-    // Guarantee stockList is enriched with authentic broker floorsheet summary before scoring
-    stockList = await enrichStocksWithBrokerSummary(stockList);
-    const scored = await scoreAllStocks(stockList);
-    
+
+    const scored = await scoreAllStocks(stockList, { preset, targetDate: reqDate });
+
     // Optional filtering query params: filter=momentum | volume | catalyst
     const filter = req.query.filter;
     let filtered = scored;
@@ -13998,6 +14133,8 @@ app.get('/api/predict/stocks', async (req, res) => {
 
     res.json({
       success: true,
+      preset,
+      date: reqDate || null,
       count: filtered.length,
       asOf: new Date().toISOString(),
       data: filtered

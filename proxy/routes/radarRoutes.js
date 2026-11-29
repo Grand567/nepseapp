@@ -1006,8 +1006,10 @@ router.get("/diagnostics/:symbol", async (req, res) => {
   const reqDate = req.query.date ? String(req.query.date).trim() : null;
   const fromDate = req.query.fromDate ? String(req.query.fromDate).trim() : null;
   const toDate = req.query.toDate ? String(req.query.toDate).trim() : null;
+  const includeAllTimeframes = req.query.includeAllTimeframes === 'true';
 
-  await ensureHotCacheReady();
+  // Trigger background hot-cache warmup on next tick so this HTTP response flushes unblocked
+  setImmediate(() => ensureHotCacheReady().catch(() => {}));
 
   const storedDates = getStoredDates(40);
   const backfill = getBackfillStatus(30);
@@ -1090,23 +1092,25 @@ router.get("/diagnostics/:symbol", async (req, res) => {
     });
   }
 
-  // Pre-load all standard timeframes (or calculate on-demand if missing)
+  // Compute extra timeframes only when explicitly requested via ?includeAllTimeframes=true
   const allTimeframes = {};
-  for (const d of [1, 5, 15, 30]) {
-    let tData = HOT_CACHE.stockDiagnostics.get(`${symbol}_${d}`);
-    if (!tData) {
-      try {
-        const hist = getSymbolHistoryFromDb(symbol, d);
-        if (hist && hist.length > 0) {
-          const dDiag = calculateMultiDayDiagnostics(hist, d);
-          if (dDiag) {
-            tData = { symbol, ...dDiag };
-            setCachedDiagnostic(`${symbol}_${d}`, tData);
+  if (includeAllTimeframes) {
+    for (const d of [1, 5, 15, 30]) {
+      let tData = HOT_CACHE.stockDiagnostics.get(`${symbol}_${d}`);
+      if (!tData) {
+        try {
+          const hist = getSymbolHistoryFromDb(symbol, d);
+          if (hist && hist.length > 0) {
+            const dDiag = calculateMultiDayDiagnostics(hist, d);
+            if (dDiag) {
+              tData = { symbol, ...dDiag };
+              setCachedDiagnostic(`${symbol}_${d}`, tData);
+            }
           }
-        }
-      } catch (_) {}
+        } catch (_) {}
+      }
+      allTimeframes[d] = tData || (d === validDays ? data : null);
     }
-    allTimeframes[d] = tData || (d === validDays ? data : null);
   }
 
   res.set("Cache-Control", "public, max-age=60");

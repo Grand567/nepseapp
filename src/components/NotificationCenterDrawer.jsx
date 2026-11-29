@@ -102,11 +102,16 @@ export function NotificationCenterDrawer({
   useEffect(() => {
     if (isOpen) {
       loadNotifications();
+      const handleKeyDown = (e) => {
+        if (e.key === 'Escape') onClose?.();
+      };
+      window.addEventListener('keydown', handleKeyDown);
+      return () => window.removeEventListener('keydown', handleKeyDown);
     } else {
       setAdminKeyInput('');
       setShowAdminKeyInput(false);
     }
-  }, [isOpen]);
+  }, [isOpen, onClose]);
 
   // Listen for real-time notification arrivals & clean up diagnostic timer on unmount
   useEffect(() => {

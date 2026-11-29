@@ -730,12 +730,60 @@ export async function computeIndexFeatures(options = {}) {
   };
 }
 
+async function loadRecentSymbolBars(sym, lookback = 60, targetDate = '') {
+  const safeTarget = /^\d{4}-\d{2}-\d{2}$/.test(String(targetDate || '').trim()) ? String(targetDate).trim() : '';
+  const limit = Math.max(parseInt(lookback, 10) || 60, 1);
+
+  if (pool) {
+    try {
+      const sql = safeTarget
+        ? `SELECT d.close_price, d.total_volume AS volume, d.traded_date AS trade_date
+           FROM daily_price_history d
+           JOIN securities s ON s.security_id = d.security_id
+           WHERE s.symbol = $1 AND d.traded_date <= $2
+           ORDER BY d.traded_date DESC
+           LIMIT $3`
+        : `SELECT d.close_price, d.total_volume AS volume, d.traded_date AS trade_date
+           FROM daily_price_history d
+           JOIN securities s ON s.security_id = d.security_id
+           WHERE s.symbol = $1
+           ORDER BY d.traded_date DESC
+           LIMIT $2`;
+      const params = safeTarget ? [sym, safeTarget, limit] : [sym, limit];
+      const { rows } = await pool.query(sql, params);
+      if (rows && rows.length > 0) return rows.reverse();
+    } catch (_) {}
+  }
+
+  if (db) {
+    try {
+      const sql = safeTarget
+        ? `SELECT close_price, total_volume AS volume, trade_date
+           FROM daily_stock_summary
+           WHERE symbol = ? AND trade_date <= ?
+           ORDER BY trade_date DESC
+           LIMIT ?`
+        : `SELECT close_price, total_volume AS volume, trade_date
+           FROM daily_stock_summary
+           WHERE symbol = ?
+           ORDER BY trade_date DESC
+           LIMIT ?`;
+      const params = safeTarget ? [sym, safeTarget, limit] : [sym, limit];
+      const rows = db.prepare(sql).all(...params);
+      if (rows && rows.length > 0) return rows.reverse();
+    } catch (_) {}
+  }
+
+  return [];
+}
+
 /**
  * Per-stock feature computation for the momentum screener.
  */
-export async function computeStockFeatures(symbol, days = 30, stockData = null) {
+export async function computeStockFeatures(symbol, days = 30, stockData = null, options = {}) {
   if (!symbol) return null;
   const sym = String(symbol).toUpperCase().trim();
+  const targetDate = String(options?.targetDate || '').trim();
 
   // If stockData object passed directly from live trading cache
   if (stockData && stockData.ltp) {
@@ -743,37 +791,10 @@ export async function computeStockFeatures(symbol, days = 30, stockData = null) 
     const pChange = Number(stockData.pChange || stockData.percentageChange || 0);
     const volume = Number(stockData.volume || stockData.totalTradedQuantity || 0);
 
-    // Retrieve authentic historical closes from DB (Postgres or SQLite ledgerStore)
-    let histCloses = [];
-    let histVolumes = [];
-    if (pool) {
-      try {
-        const { rows: histRows } = await pool.query(
-          `SELECT d.close_price, d.total_volume FROM daily_price_history d
-           JOIN securities s ON s.security_id = d.security_id
-           WHERE s.symbol = $1 ORDER BY d.traded_date DESC LIMIT 60`,
-          [sym]
-        );
-        if (histRows && histRows.length > 0) {
-          const rev = histRows.reverse();
-          histCloses = rev.map(r => Number(r.close_price));
-          histVolumes = rev.map(r => Number(r.total_volume || 0));
-        }
-      } catch (_) {}
-    }
-
-    if (histCloses.length === 0 && db) {
-      try {
-        const rows = db.prepare(
-          `SELECT close_price, total_volume FROM daily_stock_summary WHERE symbol = ? ORDER BY trade_date DESC LIMIT 60`
-        ).all(sym);
-        if (rows && rows.length > 0) {
-          const rev = rows.reverse();
-          histCloses = rev.map(r => Number(r.close_price));
-          histVolumes = rev.map(r => Number(r.total_volume || 0));
-        }
-      } catch (_) {}
-    }
+    // Retrieve authentic historical closes from DB (clamped to targetDate when replaying history)
+    const histRows = await loadRecentSymbolBars(sym, Math.max(days, 60), targetDate);
+    const histCloses = histRows.map(r => Number(r.close_price));
+    const histVolumes = histRows.map(r => Number(r.volume || 0));
 
     let volumeSurgeRatio = Number(stockData.volumeSurgeRatio || 0);
     if (!volumeSurgeRatio && histVolumes.length >= 5) {
@@ -835,40 +856,8 @@ export async function computeStockFeatures(symbol, days = 30, stockData = null) 
     };
   }
 
-  // Standalone query: try PostgreSQL first, then SQLite ledgerStore
-  let ordered = [];
-  if (pool) {
-    try {
-      const { rows } = await pool.query(
-        `SELECT d.close_price, d.total_volume AS volume, d.traded_date AS trade_date
-         FROM daily_price_history d
-         JOIN securities s ON s.security_id = d.security_id
-         WHERE s.symbol = $1
-         ORDER BY d.traded_date DESC
-         LIMIT $2`,
-        [sym, Math.max(days, 60)]
-      );
-      if (rows && rows.length >= 5) {
-        ordered = rows.reverse();
-      }
-    } catch (_) {}
-  }
-
-  if (ordered.length === 0 && db) {
-    try {
-      const rows = db.prepare(
-        `SELECT close_price, total_volume AS volume, trade_date
-         FROM daily_stock_summary
-         WHERE symbol = ?
-         ORDER BY trade_date DESC
-         LIMIT ?`
-      ).all(sym, Math.max(days, 60));
-      if (rows && rows.length >= 5) {
-        ordered = rows.reverse();
-      }
-    } catch (_) {}
-  }
-
+  // Standalone query: reuse shared Postgres + SQLite loader with targetDate cutoff
+  const ordered = await loadRecentSymbolBars(sym, Math.max(days, 60), targetDate);
   if (ordered.length < 5) return null;
 
   try {

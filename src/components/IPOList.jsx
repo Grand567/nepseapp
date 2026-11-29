@@ -229,17 +229,20 @@ export default function IPOList({ initialTab = 'apply', userId = null }) {
           }
         }
 
-        // POST credentials so passwords with special chars aren't mangled by URL-encoding
-        const data = await safeFetch(`${proxyBase}/api/meroshare/ipos`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            clientId: Number(clientId), username: local[0].username, password: local[0].password
-          })
-        });
+        let list = [];
+        if (local[0]?.username && local[0]?.password) {
+          // POST credentials so passwords with special chars aren't mangled by URL-encoding
+          const data = await safeFetch(`${proxyBase}/api/meroshare/ipos`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              clientId: Number(clientId), username: local[0].username, password: local[0].password
+            })
+          });
 
-        // Normalize proxy response
-        let list = Array.isArray(data?.data) ? data.data : (Array.isArray(data) ? data : []);
+          // Normalize proxy response
+          list = Array.isArray(data?.data) ? data.data : (Array.isArray(data) ? data : []);
+        }
 
         // ✅ FIXED: If CDSC returns empty (no open issues or server has no accounts),
         // fallback to live-listings from NepaliPaisa/ShareSansar scraping

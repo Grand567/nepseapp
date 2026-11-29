@@ -67,6 +67,22 @@ import { WhatNextPanel } from './analyzer/WhatNextPanel';
 import { DataQualityPanel } from './analyzer/DataQualityPanel';
 import { SmartMoneyBrokerFlowCard } from './analyzer/SmartMoneyBrokerFlowCard';
 
+/**
+ * Races an optional enrichment promise against a strict timeout so slow offline
+ * scrapers or multi-MB telemetry payloads never stall the primary OHLCV UI spinner.
+ */
+function raceWithTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise,
+    new Promise<T>((resolve) => {
+      timer = setTimeout(() => resolve(fallback), ms);
+    }),
+  ]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
+
 interface EntryExitAnalyzerProps {
   stocks?: any[];
   indices?: any;
@@ -210,12 +226,18 @@ export function EntryExitAnalyzer({
         let stock = (stocksRef.current || []).find((s: any) => s.symbol === sym);
 
         setLoadingStep('Fetching 500-session OHLCV price history & corporate filings…');
+        const historyPromise = fetchPriceHistory(sym, 500).catch(() => null);
+        const divPromise = fetchDividendHistory(sym).catch(() => null);
+        const livePromise = !stock || !stock.ltp ? fetchTodayPrice(sym).catch(() => null) : Promise.resolve(null);
+        const brokerPromise = fetchRealBrokerAnalysis(sym, 30).catch(() => null);
+        const fundPromise = fetchStockFundamentals(sym).catch(() => null);
+
         const [history, divRes, liveRes, brokerRes, fundRes] = await Promise.all([
-          fetchPriceHistory(sym, 500).catch(() => null),
-          fetchDividendHistory(sym).catch(() => null),
-          !stock || !stock.ltp ? fetchTodayPrice(sym).catch(() => null) : Promise.resolve(null),
-          fetchRealBrokerAnalysis(sym, 30).catch(() => null),
-          fetchStockFundamentals(sym).catch(() => null),
+          historyPromise,
+          raceWithTimeout(divPromise, 3000, null),
+          livePromise,
+          raceWithTimeout(brokerPromise, 3000, null),
+          raceWithTimeout(fundPromise, 3000, null),
         ]);
         if (reqSeq !== loadSeqRef.current) return;
 
@@ -304,6 +326,39 @@ export function EntryExitAnalyzer({
             hour12: true,
           }) + ' NPT'
         );
+
+        // Background hydration if any slow enrichment missed the initial 3s cutoff
+        if (!divRes || !brokerRes || !fundRes) {
+          Promise.all([
+            divRes ? Promise.resolve(divRes) : divPromise,
+            brokerRes ? Promise.resolve(brokerRes) : brokerPromise,
+            fundRes ? Promise.resolve(fundRes) : fundPromise,
+          ]).then(([lateDiv, lateBroker, lateFund]) => {
+            if (reqSeq !== loadSeqRef.current) return;
+            const hasLateDiv = Boolean(!divRes && lateDiv?.dividends && Array.isArray(lateDiv.dividends) && lateDiv.dividends.length > 0);
+            const hasLateBroker = Boolean(!brokerRes && lateBroker);
+            const hasLateFund = Boolean(!fundRes && lateFund);
+            if (!hasLateDiv && !hasLateBroker && !hasLateFund) return;
+
+            const hydratedStock = hasLateFund ? { ...(stock || {}), ...lateFund } : stock;
+            if (hasLateFund) {
+              setFundamentals(lateFund);
+              setStockInfo(hydratedStock);
+            }
+            const effectiveDivs = lateDiv?.dividends || divRes?.dividends || [];
+            if (hasLateDiv) setDividendData(effectiveDivs);
+
+            const hydratedPlan = generateEntryExitPlan(hydratedStock, candleList, effectiveDivs, {
+              indices: indicesRef.current,
+              maxHoldDays: 20,
+              brokerAnalysis: lateBroker || brokerRes,
+            });
+            if (hydratedPlan?.supported) {
+              if (lateBroker || brokerRes) hydratedPlan.brokerAnalysis = lateBroker || brokerRes;
+              setPlan(hydratedPlan);
+            }
+          }).catch(() => {});
+        }
 
         // If this plan is an authentic BUY / ACCUMULATE setup, sync with prime pick cache & broadcast
         if (isActionableBuySignal(result)) {
@@ -435,6 +490,34 @@ export function EntryExitAnalyzer({
       analyze(sym);
     },
     [analyze, onSymbolChange]
+  );
+
+  const handleFetchMoreHistory = useCallback(
+    async (requestedDays: number) => {
+      const targetSym = String(plan?.symbol || symbol || '').trim().toUpperCase();
+      if (!targetSym) return;
+      const reqSeq = loadSeqRef.current;
+      try {
+        const days = Math.min(Math.max(parseInt(String(requestedDays || 365), 10) || 365, 90), 500);
+        const hist = await fetchPriceHistory(targetSym, days).catch(() => null);
+        if (loadSeqRef.current !== reqSeq) return;
+        const candles = Array.isArray(hist) ? hist : (hist?.data || []);
+        if (Array.isArray(candles) && candles.length > rawCandles.length) {
+          setRawCandles(candles);
+          if (stockInfo) {
+            const updatedPlan = generateEntryExitPlan(stockInfo, candles, dividendData || [], {
+              indices: indicesRef.current,
+              maxHoldDays: 20,
+              brokerAnalysis: plan?.brokerAnalysis,
+            });
+            if (loadSeqRef.current === reqSeq && updatedPlan?.supported) {
+              setPlan(updatedPlan);
+            }
+          }
+        }
+      } catch (_) {}
+    },
+    [plan, symbol, rawCandles.length, stockInfo, dividendData]
   );
 
   // Pre-screen top qualified candidates from the 350+ NEPSE universe for instant switching
@@ -889,6 +972,7 @@ export function EntryExitAnalyzer({
                 }}
                 symbol={plan.symbol || symbol}
                 ltp={livePrice}
+                onFetchMore={handleFetchMoreHistory}
               />
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 14 }}>

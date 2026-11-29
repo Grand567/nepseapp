@@ -19,6 +19,7 @@ import { getNewsCache, hasNewsCache } from './newsCache.mjs';
 import { isExcludedInstrument } from '../db/signalTrackerStore.js';
 import { getCircuitLimits, NEPSE_RULES } from '../utils/nepseRules.mjs';
 import { formatNptDateIso } from '../../src/utils/nepseCalendar.js';
+import { STRATEGY_PRESETS } from '../../src/utils/signals/scoringConfig.js';
 
 export const ROUND_TRIP_FRICTION_HURDLE = 0.0085; // 0.85% statutory round-trip hurdle
 
@@ -674,12 +675,22 @@ export async function getPredictionTrackRecord(limit = 15, memoryHistory = null)
 }
 
 /**
- * Computes composite scores for all available stocks in the universe.
+ * Computes composite scores for all available stocks in the universe,
+ * applying the requested STRATEGY_PRESETS calibration weights and optional targetDate.
  */
-export async function scoreAllStocks(stocksList = []) {
+export async function scoreAllStocks(stocksList = [], options = {}) {
   if (!Array.isArray(stocksList) || stocksList.length === 0) {
     return [];
   }
+
+  const presetId = String(options?.preset || 'PRESET_A_BASELINE').trim();
+  const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(String(options?.targetDate || '').trim())
+    ? String(options.targetDate).trim()
+    : '';
+  const activePreset = STRATEGY_PRESETS.find((p) => p.id === presetId) || STRATEGY_PRESETS[0];
+  const techMult = Number((activePreset.weights.technical / 0.25).toFixed(2));
+  const flowMult = Number((activePreset.weights.brokerFloorsheet / 0.35).toFixed(2));
+  const fundMult = Number((activePreset.weights.fundamental / 0.20).toFixed(2));
 
   const scored = [];
   for (const s of stocksList) {
@@ -687,38 +698,42 @@ export async function scoreAllStocks(stocksList = []) {
     if (!symbol) continue;
     if (isExcludedInstrument(symbol, s.sector)) continue;
 
-    const feat = await computeStockFeatures(symbol, 30, s);
+    const feat = await computeStockFeatures(symbol, 60, s, { targetDate });
     if (!feat) continue;
 
-    // Composite scoring logic (0-100 scale)
+    // Composite scoring logic (0-100 scale) weighted by Strategy Preset
     let score = 50;
 
-    // 1. Momentum 5D (±18 pts)
+    // 1. Momentum 5D (±18 pts * techMult)
     const mom = feat.momentum_5d || 0;
-    score += Math.max(-18, Math.min(18, mom * 2.2));
+    score += Math.max(-18, Math.min(18, mom * 2.2)) * techMult;
 
-    // 2. Volume surge ratio (±16 pts)
+    // 2. Volume surge ratio (±16 pts * techMult)
     const vsr = feat.volume_surge_ratio || 1;
-    if (vsr >= 2.0) score += 16;
-    else if (vsr >= 1.4) score += 10;
-    else if (vsr < 0.6) score -= 8;
+    let vsrDelta = 0;
+    if (vsr >= 2.0) vsrDelta = 16;
+    else if (vsr >= 1.4) vsrDelta = 10;
+    else if (vsr < 0.6) vsrDelta = -8;
+    score += vsrDelta * techMult;
 
-    // 3. RSI 14 (±12 pts)
+    // 3. RSI 14 (±12 pts * techMult)
     const rsi = feat.rsi_14 || 50;
-    if (rsi >= 52 && rsi <= 68) score += 12; // momentum sweet spot
-    else if (rsi > 78) score -= 8; // overextended
-    else if (rsi < 30) score += 6; // oversold bounce
+    let rsiDelta = 0;
+    if (rsi >= 52 && rsi <= 68) rsiDelta = 12; // momentum sweet spot
+    else if (rsi > 78) rsiDelta = -8; // overextended
+    else if (rsi < 30) rsiDelta = 6; // oversold bounce
+    score += rsiDelta * techMult;
 
-    // 4. MACD Signal (±10 pts)
-    if (feat.macd_signal === 'bullish') score += 10;
-    else if (feat.macd_signal === 'bearish') score -= 10;
+    // 4. MACD Signal (±10 pts * techMult)
+    if (feat.macd_signal === 'bullish') score += 10 * techMult;
+    else if (feat.macd_signal === 'bearish') score -= 10 * techMult;
 
-    // 5. OBV Trend (±8 pts)
-    if (feat.obv_trend === 'rising') score += 8;
-    else if (feat.obv_trend === 'falling') score -= 8;
+    // 5. OBV Trend (±8 pts * techMult)
+    if (feat.obv_trend === 'rising') score += 8 * techMult;
+    else if (feat.obv_trend === 'falling') score -= 8 * techMult;
 
-    // 6. Corporate Action / Catalyst (+6 pts)
-    if (feat.corporate_action_flag) score += 6;
+    // 6. Corporate Action / Catalyst (+6 pts * fundMult)
+    if (feat.corporate_action_flag) score += 6 * fundMult;
 
     // 6b. Sector-Relative Valuation (Section 3.2 of NEPSE Predictor App Documentation)
     const sec = String(s.sector || '').toLowerCase();
@@ -733,17 +748,19 @@ export async function scoreAllStocks(stocksList = []) {
     const eps = Number(s.eps || 0);
 
     if (pe > 0) {
+      let fundDelta = 0;
       if (pe >= 40 && eps < 15) {
         // Penalize speculative FOMO crowding
-        score -= 10;
+        fundDelta = -10;
       } else if (pe < medianPE * 0.85 && eps > 12) {
         // Value discount relative to sector
-        score += 8;
+        fundDelta = 8;
       } else if (pe <= medianPE * 1.15) {
-        score += 4;
+        fundDelta = 4;
       } else if (pe > medianPE * 1.8) {
-        score -= 6;
+        fundDelta = -6;
       }
+      score += fundDelta * fundMult;
     }
 
     // 7. Structural Hard Trend Ceiling (50 EMA)
@@ -756,7 +773,7 @@ export async function scoreAllStocks(stocksList = []) {
       score = Math.min(48, score);
     }
 
-    // 8. Smart Money & Broker Floorsheet Flow Factor (±15 pts)
+    // 8. Smart Money & Broker Floorsheet Flow Factor (±15 pts * flowMult)
     const bcr3Buy = Number(s.bcr3BuyPct || s.brokerAnalysis?.bcr3BuyPct || 0);
     const bcr3Sell = Number(s.bcr3SellPct || s.brokerAnalysis?.bcr3SellPct || 0);
     const bcr5Buy = Number(s.bcr5BuyPct || s.brokerAnalysis?.bcr5BuyPct || 0);
@@ -768,19 +785,16 @@ export async function scoreAllStocks(stocksList = []) {
       (mom > 0 || (s.pChange || 0) > 0);
 
     if (adSignal === 'Accumulation' || bcr3Buy >= 40.0) {
+      let flowBonus = 5;
       if (bcr3Buy >= 45.0 && nbar >= 1.2) {
-        score += 15; // Institutional cornering & aggressive stealth accumulation
+        flowBonus = 15; // Institutional cornering & aggressive stealth accumulation
       } else if (bcr3Buy >= 38.0 || smartFlowPct > 10.0) {
-        score += 10; // Strong institutional buyer dominance
-      } else {
-        score += 5;
+        flowBonus = 10; // Strong institutional buyer dominance
       }
+      score += flowBonus * flowMult;
     } else if (adSignal === 'Distribution' || (bcr3Sell >= 45.0 && bcr3Sell - bcr3Buy >= 10.0)) {
-      if (bcr3Sell >= 50.0 && nbar <= 0.8) {
-        score -= 15; // Heavy institutional dump / operator offloading
-      } else {
-        score -= 10;
-      }
+      const flowPenalty = (bcr3Sell >= 50.0 && nbar <= 0.8) ? 15 : 10;
+      score -= flowPenalty * flowMult;
       // VETO GUARD: If price is up but smart money is dumping -> Distribution Trap!
       if (isDistributionTrap) {
         score = Math.min(score, 42); // Hard cap below neutral for distribution traps
@@ -867,8 +881,13 @@ export async function scoreAllStocks(stocksList = []) {
       float_risk_flag: floatRiskFlag,
       corporate_action_flag: feat.corporate_action_flag,
       composite_score: compositeScore,
+      signal: isDistributionTrap || hardCeilingApplied
+        ? (compositeScore >= (activePreset.thresholds?.watchScore || 50) ? 'WATCH' : 'AVOID')
+        : (compositeScore >= (activePreset.thresholds?.buyScore || 70) ? 'BUY' : compositeScore >= (activePreset.thresholds?.watchScore || 50) ? 'WATCH' : 'AVOID'),
+      activePreset: activePreset.id,
+      presetName: activePreset.shortName,
       reasoning,
-      score_date: formatNptDateIso(new Date()),
+      score_date: targetDate || formatNptDateIso(new Date()),
     });
   }
 

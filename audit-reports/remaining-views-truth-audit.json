@@ -1,0 +1,100 @@
+{
+  "auditedAt": "2026-11-29T12:31:30.027Z",
+  "groundTruthDate": "2026-11-27",
+  "layer1Summary": {
+    "total": 6,
+    "passed": 6,
+    "failed": 0
+  },
+  "layer2Summary": {
+    "filesScanned": 7,
+    "flaggedFindingsCount": 0
+  },
+  "layer1TruthChecks": [
+    {
+      "area": "Dashboard",
+      "name": "Market Indices & Sub-Indices Payload",
+      "endpoint": "/api/market-indices",
+      "passed": true,
+      "httpStatus": 200,
+      "timeMs": 544,
+      "actualSummary": {
+        "nepVal": 2628.17,
+        "subCount": 13,
+        "asOfDate": "2026-11-29"
+      },
+      "discrepancies": []
+    },
+    {
+      "area": "Dashboard",
+      "name": "Market Top Gainers & Top Losers vs SQLite",
+      "endpoint": "/api/market/top-gainers + top-losers",
+      "passed": true,
+      "httpStatus": 200,
+      "timeMs": 64,
+      "actualSummary": {
+        "gainersCount": 10,
+        "losersCount": 10,
+        "topGainer": "MANDU",
+        "topLoser": "NICA"
+      },
+      "discrepancies": []
+    },
+    {
+      "area": "Dashboard",
+      "name": "Radar Signal Track Record & Dual-Tier Prime Pick",
+      "endpoint": "/api/radar/signal-track-record + dual-tier",
+      "passed": true,
+      "httpStatus": 200,
+      "timeMs": 9528,
+      "actualSummary": {
+        "trackCount": 131,
+        "tierACount": 0,
+        "primeSymbol": null
+      },
+      "discrepancies": []
+    },
+    {
+      "area": "Dashboard",
+      "name": "Hero & Stock Detail Endpoints (NABIL Depth, Floorsheet & SQLite Close)",
+      "endpoint": "/api/today-prices + market-depth + floorsheet",
+      "passed": true,
+      "httpStatus": 200,
+      "timeMs": 23782,
+      "actualSummary": {
+        "todayCount": 353,
+        "apiNabilLtp": 557,
+        "sqliteNabilT0": 557,
+        "depthOk": true,
+        "floorsheetStatus": 200
+      },
+      "discrepancies": []
+    },
+    {
+      "area": "Notifications",
+      "name": "Notification Center Live Feed Endpoint",
+      "endpoint": "/api/notifications",
+      "passed": true,
+      "httpStatus": 200,
+      "timeMs": 105,
+      "actualSummary": {
+        "count": 0
+      },
+      "discrepancies": []
+    },
+    {
+      "area": "AiAnalyst",
+      "name": "Guru AI Request Validation & AI Predict Contract",
+      "endpoint": "/api/guru/analyze + /api/ai/predict",
+      "passed": true,
+      "httpStatus": 400,
+      "timeMs": 6480,
+      "actualSummary": {
+        "guruEmptyStatus": 400,
+        "predictEmptyStatus": 400
+      },
+      "discrepancies": []
+    }
+  ],
+  "layer2WiringFindings": []
+}

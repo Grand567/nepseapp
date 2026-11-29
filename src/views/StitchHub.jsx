@@ -20,6 +20,7 @@ export function StitchHub({ onExit, stocks: rawStocks = [], indices = null, mark
   const [lang, setLang] = useState('ne'); // 'ne' or 'en'
   const [selectedSymbol, setSelectedSymbol] = useState('NABIL');
   const [orderModal, setOrderModal] = useState({ isOpen: false, symbol: '', price: 0 });
+  const [bellNotice, setBellNotice] = useState('');
 
   const isNe = lang === 'ne';
 
@@ -175,9 +176,10 @@ export function StitchHub({ onExit, stocks: rawStocks = [], indices = null, mark
                 const msg = chg != null
                   ? `NEPSE Index: ${Number(indices.nepse.value).toFixed(2)} (${Number(chg) >= 0 ? '+' : ''}${Number(chg).toFixed(2)} pts)`
                   : 'Live NEPSE alerts are available in the main header Notification Center.';
-                alert(msg);
+                setBellNotice(prev => (prev ? '' : msg));
               }}
               className="relative flex h-8 w-8 items-center justify-center rounded-xl text-slate-400 hover:bg-white/[0.06] hover:text-white transition-all tap-active"
+              title="Index Alert Summary"
             >
               <Bell size={16} />
               <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-rose-500 animate-pulse" />
@@ -196,6 +198,20 @@ export function StitchHub({ onExit, stocks: rawStocks = [], indices = null, mark
             )}
           </div>
         </header>
+
+        {bellNotice && (
+          <div className="mx-4 mt-2 px-3 py-2 rounded-xl bg-sky-500/10 border border-sky-500/30 text-xs text-sky-200 flex items-center justify-between gap-2">
+            <span>{bellNotice}</span>
+            <button
+              type="button"
+              onClick={() => setBellNotice('')}
+              className="text-sky-300 hover:text-white font-bold px-1"
+              aria-label="Dismiss alert notice"
+            >
+              ×
+            </button>
+          </div>
+        )}
 
         {/* Main Content Body */}
         <main className="flex-1 px-4 pt-3.5 pb-28">

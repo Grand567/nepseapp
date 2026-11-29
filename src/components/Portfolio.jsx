@@ -151,6 +151,9 @@ export default function Portfolio({ marketStocks: rawMarketStocks, stocks: altSt
   const [selectedImportProfileIndex, setSelectedImportProfileIndex] = useState(0);
   const [activeView, setActiveView] = useState('consolidated'); // 'consolidated', 'meroshare', 'manual'
   const [valuationMode, setValuationMode] = useState('prevClose'); // 'prevClose' (MeroShare Official default), 'ltp', 'live'
+  const [valuationDate, setValuationDate] = useState('');
+  const [availableValuationDates, setAvailableValuationDates] = useState([]);
+  const [historicalPriceMap, setHistoricalPriceMap] = useState({});
   const [allocationView, setAllocationView] = useState('stock'); // 'stock', 'sector'
   const [searchQuery, setSearchQuery] = useState('');
   const [searchInput, setSearchInput] = useState('');
@@ -207,6 +210,45 @@ export default function Portfolio({ marketStocks: rawMarketStocks, stocks: altSt
   };
 
   // Fetch currently tracked holdings from backend on mount
+  useEffect(() => {
+    let active = true;
+    const proxyBase = getProxyBase();
+    fetch(`${proxyBase}/api/trading-dates`)
+      .then((r) => r.json())
+      .then((json) => {
+        const list = Array.isArray(json?.dates) ? json.dates : (Array.isArray(json?.data) ? json.data : []);
+        if (active && list.length > 0) setAvailableValuationDates(list);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!valuationDate) {
+      setHistoricalPriceMap({});
+      return;
+    }
+    let active = true;
+    setHistoricalPriceMap({});
+    const proxyBase = getProxyBase();
+    fetch(`${proxyBase}/api/today-prices?date=${encodeURIComponent(valuationDate)}`)
+      .then((r) => r.json())
+      .then((json) => {
+        if (!active) return;
+        const rows = Array.isArray(json?.data) ? json.data : [];
+        const map = {};
+        for (const row of rows) {
+          const sym = String(row?.symbol || '').toUpperCase().trim();
+          if (sym) map[sym] = row;
+        }
+        setHistoricalPriceMap(map);
+      })
+      .catch(() => {
+        if (active) setHistoricalPriceMap({});
+      });
+    return () => { active = false; };
+  }, [valuationDate]);
+
   useEffect(() => {
     const fetchTracked = async () => {
       try {
@@ -1680,6 +1722,16 @@ Based on this data, provide a robust analysis using this exact markdown structur
 
   const resolveScripValuation = (h, mode = valuationMode) => {
     const safeSym = (h.symbol || '').trim().toUpperCase();
+    const histStock = valuationDate ? historicalPriceMap[safeSym] : null;
+    if (valuationDate && histStock) {
+      const histLtp = Number(histStock.ltp || histStock.close || 0);
+      const histPrev = Number(histStock.prevClose || histStock.open || histLtp || 0);
+      const px = mode === 'prevClose' ? (histPrev || histLtp) : (histLtp || histPrev);
+      if (px > 0) {
+        return { price: px, value: Number((h.units * px).toFixed(2)) };
+      }
+    }
+
     const marketStock = marketStocks.find(s => (s.symbol || '').trim().toUpperCase() === safeSym);
     const base = guessScripBasePrice(safeSym, h.wacc);
 
@@ -2523,7 +2575,53 @@ Based on this data, provide a robust analysis using this exact markdown structur
             </div>
             <div style={{ fontSize: 12, color: valuationMode === 'prevClose' ? 'var(--bull)' : valuationMode === 'ltp' ? '#38bdf8' : 'var(--primary-light)', fontWeight: 800, marginTop: 4, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
               <span style={{ display: 'inline-block', width: 7, height: 7, borderRadius: '50%', background: valuationMode === 'prevClose' ? 'var(--bull)' : valuationMode === 'ltp' ? '#38bdf8' : 'var(--primary-light)' }} />
-              Active Feed: {valuationMode === 'prevClose' ? 'MeroShare Official (Previous Close)' : valuationMode === 'ltp' ? 'MeroShare Official (LTP)' : 'Live NEPSE Market'}
+              Active Feed: {valuationDate ? `Historical Session (${valuationDate}) · ` : ''}{valuationMode === 'prevClose' ? 'MeroShare Official (Previous Close)' : valuationMode === 'ltp' ? 'MeroShare Official (LTP)' : 'Live NEPSE Market'}
+              {availableValuationDates.length > 0 && (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginLeft: 4 }}>
+                  <select
+                    aria-label="Portfolio Valuation Date"
+                    title="Select historical session date for portfolio valuation"
+                    value={valuationDate}
+                    onChange={(e) => {
+                      triggerHaptic(15);
+                      setValuationDate(e.target.value);
+                    }}
+                    style={{
+                      background: valuationDate ? 'rgba(56, 189, 248, 0.14)' : 'rgba(255,255,255,0.05)',
+                      border: valuationDate ? '1px solid rgba(56, 189, 248, 0.45)' : '1px solid var(--border)',
+                      color: valuationDate ? '#38bdf8' : 'var(--text-secondary)',
+                      borderRadius: 6,
+                      padding: '2px 6px',
+                      fontSize: 10.5,
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <option value="" style={{ background: '#0f172a', color: '#e2e8f0' }}>Latest Session</option>
+                    {availableValuationDates.slice(0, 30).map((dt) => (
+                      <option key={dt} value={dt} style={{ background: '#0f172a', color: '#e2e8f0' }}>{dt}</option>
+                    ))}
+                  </select>
+                  {valuationDate && (
+                    <button
+                      type="button"
+                      onClick={() => setValuationDate('')}
+                      title="Reset portfolio valuation to Latest Session"
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        color: '#fb7185',
+                        fontSize: 11,
+                        fontWeight: 900,
+                        cursor: 'pointer',
+                        padding: '0 3px'
+                      }}
+                    >
+                      ×
+                    </button>
+                  )}
+                </span>
+              )}
               {totalValue > 10000 && (
                 <button
                   type="button"
@@ -3558,7 +3656,7 @@ Based on this data, provide a robust analysis using this exact markdown structur
                         type="button"
                         onClick={() => {
                           setPreferredEngine(engine.id);
-                          localStorage.setItem('nepse_hub_preferred_ai_engine', engine.id);
+                          try { localStorage.setItem('nepse_hub_preferred_ai_engine', engine.id); } catch (_) {}
                         }}
                         style={{
                           flex: 1, padding: '5px 4px', fontSize: 12, fontWeight: 'bold',
@@ -3597,7 +3695,7 @@ Based on this data, provide a robust analysis using this exact markdown structur
                         onChange={(e) => {
                           const val = e.target.value;
                           setGlmKey(val);
-                          localStorage.setItem('nepse_hub_glm_api_key', val.trim());
+                          try { localStorage.setItem('nepse_hub_glm_api_key', val.trim()); } catch (_) {}
                         }}
                         style={{ width: '100%', padding: '6px 10px', background: 'rgba(0,0,0,0.2)', border: '1px solid var(--border)', borderRadius: 6, color: '#fff', fontSize: 12 }}
                       />
@@ -3611,7 +3709,7 @@ Based on this data, provide a robust analysis using this exact markdown structur
                         onChange={(e) => {
                           const val = e.target.value;
                           setGeminiKey(val);
-                          localStorage.setItem('nepse_hub_gemini_api_key', val.trim());
+                          try { localStorage.setItem('nepse_hub_gemini_api_key', val.trim()); } catch (_) {}
                         }}
                         style={{ width: '100%', padding: '6px 10px', background: 'rgba(0,0,0,0.2)', border: '1px solid var(--border)', borderRadius: 6, color: '#fff', fontSize: 12 }}
                       />
@@ -3625,7 +3723,7 @@ Based on this data, provide a robust analysis using this exact markdown structur
                         onChange={(e) => {
                           const val = e.target.value;
                           setGroqKey(val);
-                          localStorage.setItem('nepse_hub_groq_api_key', val.trim());
+                          try { localStorage.setItem('nepse_hub_groq_api_key', val.trim()); } catch (_) {}
                         }}
                         style={{ width: '100%', padding: '6px 10px', background: 'rgba(0,0,0,0.2)', border: '1px solid var(--border)', borderRadius: 6, color: '#fff', fontSize: 12 }}
                       />

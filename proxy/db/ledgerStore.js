@@ -1798,8 +1798,8 @@ export async function rebuildHotCache() {
   const earlyIgnitionList = [];
 
   for (let i = 0; i < symbols.length; i++) {
-    if (i > 0 && i % 30 === 0) {
-      // Yield to Node event loop so incoming HTTP health checks & pings respond instantly
+    if (i > 0 && i % 10 === 0) {
+      // Yield frequently to Node event loop so incoming HTTP health checks & APIs respond fast
       await new Promise((r) => setImmediate(r));
     }
     const symbol = symbols[i];

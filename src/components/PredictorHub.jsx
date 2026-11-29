@@ -40,7 +40,7 @@ import {
   Lock
 } from 'lucide-react';
 import { STRATEGY_PRESETS } from '../utils/signals/scoringConfig';
-import { getProxyBase, getCachedRealPriceHistory, getCachedRealBrokerAnalysis, fetchMarketWideBrokerSummaryMap, fetchPriceHistory, fetchRealBrokerAnalysis, fetchMarketDepth, fetchVerifiedDailyPrimePick } from '../utils/liveData';
+import { getProxyBase, getCachedRealPriceHistory, getCachedRealBrokerAnalysis, fetchMarketWideBrokerSummaryMap, fetchPriceHistory, fetchRealBrokerAnalysis, fetchMarketDepth, fetchVerifiedDailyPrimePick, fetchAvailableTradingDates, fetchLiveMarketData } from '../utils/liveData';
 import { calculateEMA } from '../utils/indicators';
 import { formatNptDateIso } from '../utils/nepseCalendar';
 import { fetchNewsArticle, fetchDividendHistory } from '../utils/servicesApi';
@@ -135,6 +135,9 @@ export default function PredictorHub({
   const [macroData, setMacroData] = useState(DEFAULT_MACRO_DATA);
   const [loading, setLoading] = useState(false);
   const [stockFilter, setStockFilter] = useState('all'); // 'all', 'momentum', 'volume', 'low_float', 'catalyst'
+  const [selectedSessionDate, setSelectedSessionDate] = useState('');
+  const [availableTradingDates, setAvailableTradingDates] = useState([]);
+  const [dateStocks, setDateStocks] = useState([]);
   const [activeStrategyPreset, setActiveStrategyPreset] = useState(() => {
     try {
       const saved = typeof window !== 'undefined' ? localStorage.getItem('nepse_active_strategy_preset') : null;
@@ -232,15 +235,48 @@ export default function PredictorHub({
   }, [selectedNewsArticle]);
 
   const stocksRef = useRef(stocks);
+  const dateStocksRef = useRef(dateStocks);
   const indicesRef = useRef(indices);
   const sentimentNewsRef = useRef(sentimentNews);
   const fetchSeqRef = useRef(0);
   useEffect(() => { stocksRef.current = stocks; }, [stocks]);
+  useEffect(() => { dateStocksRef.current = dateStocks; }, [dateStocks]);
   useEffect(() => { indicesRef.current = indices; }, [indices]);
   useEffect(() => { sentimentNewsRef.current = sentimentNews; }, [sentimentNews]);
 
-  const fallbackStockScoring = React.useCallback(() => {
-    const currentStocks = stocksRef.current;
+  useEffect(() => {
+    let active = true;
+    fetchAvailableTradingDates()
+      .then((dates) => {
+        if (active && Array.isArray(dates) && dates.length > 0) {
+          setAvailableTradingDates(dates);
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!selectedSessionDate) {
+      setDateStocks([]);
+      return;
+    }
+    let active = true;
+    fetchLiveMarketData(selectedSessionDate)
+      .then((res) => {
+        const list = Array.isArray(res) ? res : (res?.stocks || res?.data || []);
+        if (active && Array.isArray(list) && list.length > 0) {
+          setDateStocks(list);
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [selectedSessionDate]);
+
+  const fallbackStockScoring = React.useCallback((overrideStocks = null) => {
+    const currentStocks = Array.isArray(overrideStocks) && overrideStocks.length > 0
+      ? overrideStocks
+      : (selectedSessionDate ? (dateStocksRef.current || []) : stocksRef.current);
     if (!Array.isArray(currentStocks) || currentStocks.length === 0) return;
     const activePreset = STRATEGY_PRESETS.find(p => p.id === activeStrategyPreset) || STRATEGY_PRESETS[0];
     const techMult = Number((activePreset.weights.technical / 0.25).toFixed(2));
@@ -487,7 +523,7 @@ export default function PredictorHub({
     });
 
     setScoredStocks(computed.sort((a, b) => b.composite_score - a.composite_score));
-  }, [activeStrategyPreset]);
+  }, [activeStrategyPreset, selectedSessionDate]);
 
 
   // Fetch prediction data from backend or generate instant deterministic fallback
@@ -495,304 +531,351 @@ export default function PredictorHub({
     const reqId = ++fetchSeqRef.current;
     setLoading(true);
     const proxyBase = getProxyBase();
-    const currentStocks = stocksRef.current || [];
+    const getSessionStocks = () => selectedSessionDate
+      ? (Array.isArray(dateStocksRef.current) ? dateStocksRef.current : [])
+      : (stocksRef.current || []);
     const currentIndices = indicesRef.current || {};
+    const dateParam = selectedSessionDate ? `date=${encodeURIComponent(selectedSessionDate)}` : '';
+    const nepseUrl = `${proxyBase}/api/predict/nepse${dateParam ? `?${dateParam}` : ''}`;
+    const stocksUrl = `${proxyBase}/api/predict/stocks?preset=${encodeURIComponent(activeStrategyPreset)}${dateParam ? `&${dateParam}` : ''}`;
 
     // Trigger parallel market-wide broker summary map hydration
-    fetchMarketWideBrokerSummaryMap(1).catch(() => null);
+    fetchMarketWideBrokerSummaryMap(1, { date: selectedSessionDate || undefined }).catch(() => null);
 
     try {
-      // 1. Fetch Index Prediction
-      const predRes = await fetch(`${proxyBase}/api/predict/nepse`).catch(() => null);
-      if (fetchSeqRef.current !== reqId) return;
-      if (predRes && predRes.ok) {
-        const json = await predRes.json();
-        if (fetchSeqRef.current !== reqId) return;
-        if (json.prediction) {
-          setIndexPrediction(json.prediction);
-          if (json.trackRecord) setTrackRecord(json.trackRecord);
-        }
-      } else {
-        // High-fidelity client-side deterministic fallback
-        const rawNepseIdx = Number(currentIndices?.nepse?.current || currentIndices?.nepse?.value || currentIndices?.nepse?.index || 0);
-        if (!Number.isFinite(rawNepseIdx) || rawNepseIdx <= 0) {
-          setIndexPrediction(null);
-        } else {
-          let advances = 0, declines = 0, adRatio = 1;
-          if (currentStocks.length > 0) {
-            advances = currentStocks.filter(s => Number(s.pChange || 0) > 0).length;
-            declines = currentStocks.filter(s => Number(s.pChange || 0) < 0).length;
-            adRatio = advances / Math.max(1, declines);
-          }
-          
-          const nepseIdx = rawNepseIdx;
-          const nepseChange = Number(currentIndices?.nepse?.pChange || currentIndices?.nepse?.pointChange || 0);
-          const fiscal = computeFiscalCycle(new Date());
-
-          // 4-Pillar Weighted Score (35% Technical, 25% Breadth, 25% Macro, 15% Sentiment)
-          const totalAd = advances + declines;
-          const breadthRatio = totalAd > 0 ? (advances - declines) / totalAd : 0;
-          const techFactor = Math.max(-1, Math.min(1, nepseChange / 2.5));
-          const newsItems = sentimentNewsRef.current || [];
-          const sentimentFactor = newsItems.length > 0
-            ? Number((newsItems.reduce((acc, n) => acc + Number(n.sentiment_score || 0), 0) / newsItems.length).toFixed(2))
-            : 0;
-          const macroFactor = Number(Math.max(-1, Math.min(1, fiscal.scoreBonus)).toFixed(2));
-          const rawScore = Number(((techFactor * 0.35) + (breadthRatio * 0.25) + (macroFactor * 0.25) + (sentimentFactor * 0.15)).toFixed(2));
-
-          // Dynamic ATR derived from index magnitude and current daily velocity
-          const dynVolPct = Math.max(0.009, Math.abs(nepseChange / 100) * 0.8 + 0.007);
-          const atr = Number((nepseIdx * dynVolPct).toFixed(1));
-
-          // ── STRICT NEPSE INDEX CIRCUIT CLAMPING (5.0% / 8.0%) ──────────────────────────────────
-          const prevIndexClose = Number(
-            currentIndices?.nepse?.prevClose ||
-            (currentIndices?.nepse?.pointChange ? nepseIdx - Number(currentIndices.nepse.pointChange) : null) ||
-            (currentIndices?.nepse?.pChange ? +(nepseIdx / (1 + Number(currentIndices.nepse.pChange) / 100)).toFixed(2) : null) ||
-            nepseIdx
-          );
-          const { floor: circuitFloor, ceiling: circuitCeiling } = getCircuitLimits(prevIndexClose, 8.0);
-
-          // Dynamic moving averages for NEPSE Index (calculated from genuine history or null)
-          let ema_20 = null;
-          let ema_50 = null;
-          let ema_200 = null;
-          const nepseHist = getCachedRealPriceHistory('NEPSE');
-          if (Array.isArray(nepseHist) && nepseHist.length >= 20) {
-            const isSorted = nepseHist.length <= 1 || (nepseHist[0].date <= nepseHist[nepseHist.length - 1].date);
-            const sorted = isSorted ? nepseHist : nepseHist.slice().sort((a, b) => String(a.date).localeCompare(String(b.date)));
-            const closes = sorted.map(c => Number(c.close ?? c.ltp ?? 0)).filter(c => c > 0);
-            if (closes.length >= 20) {
-              const arr = calculateEMA(closes, 20);
-              if (arr.length > 0 && arr[arr.length - 1] != null) ema_20 = Number(arr[arr.length - 1].toFixed(1));
-            }
-            if (closes.length >= 50) {
-              const arr = calculateEMA(closes, 50);
-              if (arr.length > 0 && arr[arr.length - 1] != null) ema_50 = Number(arr[arr.length - 1].toFixed(1));
-            }
-            if (closes.length >= 200) {
-              const arr = calculateEMA(closes, 200);
-              if (arr.length > 0 && arr[arr.length - 1] != null) ema_200 = Number(arr[arr.length - 1].toFixed(1));
-            }
-          }
-          const is_above_50_ema = (ema_50 != null && ema_50 > 0) ? (nepseIdx >= ema_50) : null;
-          const is_above_200_ema = (ema_200 != null && ema_200 > 0) ? (nepseIdx >= ema_200) : null;
-          const golden_cross = (ema_50 != null && ema_200 != null) ? (ema_50 >= ema_200) : null;
-          const hard_ceiling_applied = is_above_50_ema === false;
-
-          const rawDir = rawScore > 0.08 ? 'up' : rawScore < -0.08 ? 'down' : 'consolidate';
-          const dir = (hard_ceiling_applied && rawDir === 'up') ? 'consolidate' : rawDir;
-
-          const rawT1 = dir === 'down' ? +(nepseIdx - atr * 1.4).toFixed(1) : +(nepseIdx + atr * 1.4).toFixed(1);
-          const rawT2 = dir === 'down' ? +(nepseIdx - atr * 2.8).toFixed(1) : +(nepseIdx + atr * 2.8).toFixed(1);
-          const rawStop = dir === 'down' ? +(nepseIdx + atr * 1.1).toFixed(1) : +(nepseIdx - atr * 1.1).toFixed(1);
-
-          const target1 = clampToDailyCircuitBand(rawT1, prevIndexClose, 8.0);
-          const target2 = clampToDailyCircuitBand(rawT2, prevIndexClose, 8.0);
-          const stopFloor = clampToDailyCircuitBand(rawStop, prevIndexClose, 8.0);
-          const rrr = +(Math.abs(target1 - nepseIdx) / Math.max(0.01, Math.abs(nepseIdx - stopFloor))).toFixed(2);
-
-          const baselineVolPct = nepseIdx > 0 ? (atr / nepseIdx) * 100 : 1.2;
-          const expectedMeanPct = +(rawScore * baselineVolPct * 1.5).toFixed(2);
-          const zScore90 = 1.645;
-          const margin90 = +(zScore90 * baselineVolPct * 1.0).toFixed(2);
-          
-          // Strict circuit-bounded return distribution (Index 8.0% halt threshold)
-          const returnInterval = clampReturnIntervalToCircuit(
-            expectedMeanPct - margin90,
-            expectedMeanPct + margin90,
-            8.0
-          );
-
-          const expectedReturnRange = {
-            mean: expectedMeanPct,
-            lower90: returnInterval.lower,
-            upper90: returnInterval.upper,
-            intervalWidth: +(returnInterval.upper - returnInterval.lower).toFixed(2),
-            confidenceLevel: 90,
-            uncertaintyMultiplier: 1.0,
-            isEventWidened: returnInterval.isCapped,
-            circuitLimitPct: 8.0
-          };
-
-          const floatDiv = {
-            divergenceDetected: false,
-            signal: 'neutral',
-            scoreModifier: 0.0,
-            headlinePChange: Number(currentIndices?.nepse?.pChange || 0),
-            floatPChange: Number(currentIndices?.float?.pChange || 0),
-            sensitiveFloatPChange: Number(currentIndices?.sensitive_float?.pChange || 0),
-            explanation: 'Headline NEPSE and free-float index are moving in normal correlation.'
-          };
-
-          setIndexPrediction({
-            prediction_date: formatNptDateIso(new Date()),
-            direction: dir,
-            confidence: Math.round(55 + Math.abs(rawScore) * 40),
-            raw_score: rawScore,
-            market_regime: dir === 'up' ? 'Bullish Expansion' : dir === 'down' ? 'Bearish Retracement' : 'Consolidation Range',
-            expected_return_range: expectedReturnRange,
-            float_divergence: floatDiv,
-            circuit_limits: { floor: circuitFloor, ceiling: circuitCeiling, circuitPct: 8.0 },
-            targets: {
-              target1,
-              target2,
-              stopFloor,
-              rrr,
-              atr
-            },
-            trend_structure: {
-              is_above_50_ema,
-              is_above_200_ema,
-              golden_cross,
-              ema_20,
-              ema_50,
-              ema_200,
-              hard_ceiling_applied
-            },
-            fiscal_cycle: fiscal,
-            contributing_factors: {
-              technical: Number(techFactor.toFixed(2)),
-              breadth: Number(breadthRatio.toFixed(2)),
-              sentiment: sentimentFactor,
-              macro: macroFactor,
-              weights: { technical: 0.35, breadth: 0.25, macro: 0.25, sentiment: 0.15 }
-            },
-            features: {
-              rsi_14: null,
-              macd_signal: dir === 'up' ? 'bullish' : 'bearish',
-              advance_decline_ratio: +adRatio.toFixed(2),
-              sector_breadth_pct: +(advances / Math.max(1, currentStocks.length || 1)).toFixed(2),
-              weighted_breadth_pct: +(advances / Math.max(1, currentStocks.length || 1)).toFixed(2),
-              turnover_ratio_vs_20d_avg: null,
-              m2_growth_pct: null,
-              interest_rate_pct: null
-            },
-            model_version: 'quant-v2.2-institutional',
-            explanation: dir === 'up'
-              ? `NEPSE (${nepseIdx.toFixed(1)} pts) displays bullish bias driven by favorable sector breadth (${advances} advances vs ${declines} declines). Tactical upside target set at ${target1} pts (extension ${target2} pts, bounded by daily index circuit ${circuitCeiling} pts) with trailing stop floor at ${Math.min(target1, stopFloor)} pts (RRR ${rrr}:1).`
-              : dir === 'down'
-              ? `NEPSE (${nepseIdx.toFixed(1)} pts) signals bearish retracement pressure (${declines} declines vs ${advances} advances). Downside target: ${target1} pts (extension ${target2} pts), invalidation ceiling: ${stopFloor} pts.`
-              : `NEPSE (${nepseIdx.toFixed(1)} pts) indicates consolidation near benchmark levels. Support floor: ${Math.min(stopFloor, target1)} pts, Resistance ceiling: ${Math.max(stopFloor, target1)} pts.`
-          });
-        }
-
-        // Load authentic verified prediction history if recorded; otherwise return explicit insufficient_history
-        let savedHistory = [];
+      // Run each predictor feed independently so slow scoring never delays Index Prediction
+      const loadIndex = async () => {
         try {
-          const raw = localStorage.getItem('nepse_verified_prediction_history');
-          if (raw) savedHistory = JSON.parse(raw);
-        } catch (_) {}
+          const predRes = await fetch(nepseUrl).catch(() => null);
+          if (fetchSeqRef.current !== reqId) return;
 
-        if (Array.isArray(savedHistory) && savedHistory.length > 0) {
-          const evaluated = savedHistory.filter(h => h.actual_direction != null);
-          const wins = evaluated.filter(h => h.is_correct === true).length;
-          setTrackRecord({
-            totalPredictions: savedHistory.length,
-            evaluatedCount: evaluated.length,
-            winRatePct: evaluated.length > 0 ? +((wins / evaluated.length) * 100).toFixed(1) : null,
-            history: savedHistory.slice(0, 10)
-          });
-        } else {
-          setTrackRecord({
-            totalPredictions: 0,
-            evaluatedCount: 0,
-            winRatePct: null,
-            history: [],
-            status: 'insufficient_history'
-          });
-        }
-      }
+          let gotServerPrediction = false;
+          if (predRes && predRes.ok) {
+            const json = await predRes.json();
+            if (fetchSeqRef.current !== reqId) return;
+            if (json?.prediction) {
+              gotServerPrediction = true;
+              setIndexPrediction(json.prediction);
+              if (json.trackRecord) setTrackRecord(json.trackRecord);
+            }
+          }
 
-      // 2. Fetch Scored Stocks
-      const stockRes = await fetch(`${proxyBase}/api/predict/stocks?preset=${encodeURIComponent(activeStrategyPreset)}`).catch(() => null);
-      if (fetchSeqRef.current !== reqId) return;
-      if (stockRes && stockRes.ok) {
-        const json = await stockRes.json();
-        if (fetchSeqRef.current !== reqId) return;
-        if (Array.isArray(json.data) && json.data.length > 0) {
-          const activePreset = STRATEGY_PRESETS.find(p => p.id === activeStrategyPreset) || STRATEGY_PRESETS[0];
-          const liveMap = new Map(currentStocks.map(st => [String(st.symbol || '').toUpperCase().trim(), st]));
-          const enriched = json.data.map(item => {
-            const sym = String(item.symbol || '').toUpperCase().trim();
-            const uInfo = UNIVERSE_MAP.get(sym);
-            const liveStk = liveMap.get(sym);
-            const resolvedLtp = Number(liveStk?.ltp || liveStk?.closePrice || item.ltp || 0);
-            const resolvedPChange = liveStk?.pChange != null ? Number(liveStk.pChange) : (item.pChange != null ? Number(item.pChange) : null);
-            const sharesOutM = Number(uInfo?.sharesOut || item.sharesOut || 0);
-            const isLowFloat = sharesOutM > 0 && sharesOutM <= 5;
-            const hasCatalyst = Boolean(
-              item.corporate_action_flag ||
-              Number(item.dividendYield || 0) > 0 ||
-              Number(item.bonusShare || 0) > 0 ||
-              Number(item.rightShare || 0) > 0
+          if (!gotServerPrediction) {
+            // High-fidelity client-side deterministic fallback
+            const nepseHistFallback = getCachedRealPriceHistory('NEPSE');
+            const histCloseFallback = Array.isArray(nepseHistFallback) && nepseHistFallback.length > 0
+              ? Number(nepseHistFallback[nepseHistFallback.length - 1]?.close || 0)
+              : 0;
+            const rawNepseIdx = Number(
+              currentIndices?.nepse?.current ||
+              currentIndices?.nepse?.value ||
+              currentIndices?.nepse?.index ||
+              histCloseFallback ||
+              0
             );
-            const catalystLabel =
-              Number(item.bonusShare || 0) > 0 ? `${item.bonusShare}% Bonus Share Declared` :
-              Number(item.dividendYield || 0) > 0 ? `${item.dividendYield}% Dividend Yield` :
-              Number(item.rightShare || 0) > 0 ? `${item.rightShare}% Right Share Issue` :
-              'Corporate Action / AGM Disclosure';
-            const highRef = Number(item.high20 || liveStk?.high20 || liveStk?.high52 || liveStk?.fiftyTwoWeekHigh || 0);
-            const pivotDist = item.pivot_distance_pct ?? (highRef > 0 && resolvedLtp > 0 ? +(((highRef - resolvedLtp) / highRef) * 100).toFixed(2) : null);
-            return {
-              ...item,
-              companyName: item.companyName || uInfo?.name || item.symbol,
-              sector: item.sector || uInfo?.sector || 'Others',
-              ltp: resolvedLtp,
-              pChange: resolvedPChange,
-              high20: highRef > 0 ? highRef : null,
-              pivot_distance_pct: pivotDist,
-              volume: Number(liveStk?.volume || item.volume || 0),
-              turnover: Number(liveStk?.turnover || item.turnover || 0),
-              sharesOut: sharesOutM > 0 ? sharesOutM : null,
-              float_risk_flag: isLowFloat ? 'low_float' : (item.float_risk_flag || 'normal'),
-              corporate_action_flag: hasCatalyst ? 'corporate_catalyst' : (item.corporate_action_flag || null),
-              catalystLabel: hasCatalyst ? catalystLabel : null,
-              signal: Number(item.composite_score) >= (activePreset.thresholds?.buyScore || 70) ? 'BUY' : Number(item.composite_score) >= (activePreset.thresholds?.watchScore || 50) ? 'WATCH' : 'AVOID'
-            };
-          });
-          setScoredStocks(enriched);
-        } else {
-          fallbackStockScoring();
-        }
-      } else {
-        fallbackStockScoring();
-      }
+            if (!Number.isFinite(rawNepseIdx) || rawNepseIdx <= 0) {
+              setIndexPrediction(null);
+            } else {
+              const indexStocks = getSessionStocks();
+              let advances = 0, declines = 0, adRatio = 1;
+              if (indexStocks.length > 0) {
+                advances = indexStocks.filter(s => Number(s.pChange || 0) > 0).length;
+                declines = indexStocks.filter(s => Number(s.pChange || 0) < 0).length;
+                adRatio = advances / Math.max(1, declines);
+              }
+              
+              const nepseIdx = rawNepseIdx;
+              const nepseChange = Number(currentIndices?.nepse?.pChange || currentIndices?.nepse?.pointChange || 0);
+              const fiscal = computeFiscalCycle(new Date());
 
-      // 3. Fetch Sentiment
-      const sentRes = await fetch(`${proxyBase}/api/predict/sentiment`).catch(() => null);
-      if (fetchSeqRef.current !== reqId) return;
-      if (sentRes && sentRes.ok) {
-        const json = await sentRes.json();
-        if (Array.isArray(json.data) && json.data.length > 0) {
-          setSentimentNews(json.data);
-        } else {
-          setSentimentNews(DEFAULT_SENTIMENT_NEWS);
-        }
-      } else {
-        setSentimentNews(DEFAULT_SENTIMENT_NEWS);
-      }
+              // 4-Pillar Weighted Score (35% Technical, 25% Breadth, 25% Macro, 15% Sentiment)
+              const totalAd = advances + declines;
+              const breadthRatio = totalAd > 0 ? (advances - declines) / totalAd : 0;
+              const techFactor = Math.max(-1, Math.min(1, nepseChange / 2.5));
+              const newsItems = sentimentNewsRef.current || [];
+              const sentimentFactor = newsItems.length > 0
+                ? Number((newsItems.reduce((acc, n) => acc + Number(n.sentiment_score || 0), 0) / newsItems.length).toFixed(2))
+                : 0;
+              const macroFactor = Number(Math.max(-1, Math.min(1, fiscal.scoreBonus)).toFixed(2));
+              const rawScore = Number(((techFactor * 0.35) + (breadthRatio * 0.25) + (macroFactor * 0.25) + (sentimentFactor * 0.15)).toFixed(2));
 
-      // 4. Fetch Macro
-      const macroRes = await fetch(`${proxyBase}/api/predict/macro`).catch(() => null);
-      if (fetchSeqRef.current !== reqId) return;
-      if (macroRes && macroRes.ok) {
-        const json = await macroRes.json();
-        if (json.data && Object.keys(json.data).length > 0) {
-          setMacroData(json.data);
-        } else {
-          setMacroData(DEFAULT_MACRO_DATA);
+              // Dynamic ATR derived from index magnitude and current daily velocity
+              const dynVolPct = Math.max(0.009, Math.abs(nepseChange / 100) * 0.8 + 0.007);
+              const atr = Number((nepseIdx * dynVolPct).toFixed(1));
+
+              // ── STRICT NEPSE INDEX CIRCUIT CLAMPING (5.0% / 8.0%) ──────────────────────────────────
+              const prevIndexClose = Number(
+                currentIndices?.nepse?.prevClose ||
+                (currentIndices?.nepse?.pointChange ? nepseIdx - Number(currentIndices.nepse.pointChange) : null) ||
+                (currentIndices?.nepse?.pChange ? +(nepseIdx / (1 + Number(currentIndices.nepse.pChange) / 100)).toFixed(2) : null) ||
+                nepseIdx
+              );
+              const { floor: circuitFloor, ceiling: circuitCeiling } = getCircuitLimits(prevIndexClose, 8.0);
+
+              // Dynamic moving averages for NEPSE Index (calculated from genuine history or null)
+              let ema_20 = null;
+              let ema_50 = null;
+              let ema_200 = null;
+              const nepseHist = getCachedRealPriceHistory('NEPSE');
+              if (Array.isArray(nepseHist) && nepseHist.length >= 20) {
+                const isSorted = nepseHist.length <= 1 || (nepseHist[0].date <= nepseHist[nepseHist.length - 1].date);
+                const sorted = isSorted ? nepseHist : nepseHist.slice().sort((a, b) => String(a.date).localeCompare(String(b.date)));
+                const closes = sorted.map(c => Number(c.close ?? c.ltp ?? 0)).filter(c => c > 0);
+                if (closes.length >= 20) {
+                  const arr = calculateEMA(closes, 20);
+                  if (arr.length > 0 && arr[arr.length - 1] != null) ema_20 = Number(arr[arr.length - 1].toFixed(1));
+                }
+                if (closes.length >= 50) {
+                  const arr = calculateEMA(closes, 50);
+                  if (arr.length > 0 && arr[arr.length - 1] != null) ema_50 = Number(arr[arr.length - 1].toFixed(1));
+                }
+                if (closes.length >= 200) {
+                  const arr = calculateEMA(closes, 200);
+                  if (arr.length > 0 && arr[arr.length - 1] != null) ema_200 = Number(arr[arr.length - 1].toFixed(1));
+                }
+              }
+              const is_above_50_ema = (ema_50 != null && ema_50 > 0) ? (nepseIdx >= ema_50) : null;
+              const is_above_200_ema = (ema_200 != null && ema_200 > 0) ? (nepseIdx >= ema_200) : null;
+              const golden_cross = (ema_50 != null && ema_200 != null) ? (ema_50 >= ema_200) : null;
+              const hard_ceiling_applied = is_above_50_ema === false;
+
+              const rawDir = rawScore > 0.08 ? 'up' : rawScore < -0.08 ? 'down' : 'consolidate';
+              const dir = (hard_ceiling_applied && rawDir === 'up') ? 'consolidate' : rawDir;
+
+              const rawT1 = dir === 'down' ? +(nepseIdx - atr * 1.4).toFixed(1) : +(nepseIdx + atr * 1.4).toFixed(1);
+              const rawT2 = dir === 'down' ? +(nepseIdx - atr * 2.8).toFixed(1) : +(nepseIdx + atr * 2.8).toFixed(1);
+              const rawStop = dir === 'down' ? +(nepseIdx + atr * 1.1).toFixed(1) : +(nepseIdx - atr * 1.1).toFixed(1);
+
+              const target1 = clampToDailyCircuitBand(rawT1, prevIndexClose, 8.0);
+              const target2 = clampToDailyCircuitBand(rawT2, prevIndexClose, 8.0);
+              const stopFloor = clampToDailyCircuitBand(rawStop, prevIndexClose, 8.0);
+              const rrr = +(Math.abs(target1 - nepseIdx) / Math.max(0.01, Math.abs(nepseIdx - stopFloor))).toFixed(2);
+
+              const baselineVolPct = nepseIdx > 0 ? (atr / nepseIdx) * 100 : 1.2;
+              const expectedMeanPct = +(rawScore * baselineVolPct * 1.5).toFixed(2);
+              const zScore90 = 1.645;
+              const margin90 = +(zScore90 * baselineVolPct * 1.0).toFixed(2);
+              
+              // Strict circuit-bounded return distribution (Index 8.0% halt threshold)
+              const returnInterval = clampReturnIntervalToCircuit(
+                expectedMeanPct - margin90,
+                expectedMeanPct + margin90,
+                8.0
+              );
+
+              const expectedReturnRange = {
+                mean: expectedMeanPct,
+                lower90: returnInterval.lower,
+                upper90: returnInterval.upper,
+                intervalWidth: +(returnInterval.upper - returnInterval.lower).toFixed(2),
+                confidenceLevel: 90,
+                uncertaintyMultiplier: 1.0,
+                isEventWidened: returnInterval.isCapped,
+                circuitLimitPct: 8.0
+              };
+
+              const floatDiv = {
+                divergenceDetected: false,
+                signal: 'neutral',
+                scoreModifier: 0.0,
+                headlinePChange: Number(currentIndices?.nepse?.pChange || 0),
+                floatPChange: Number(currentIndices?.float?.pChange || 0),
+                sensitiveFloatPChange: Number(currentIndices?.sensitive_float?.pChange || 0),
+                explanation: 'Headline NEPSE and free-float index are moving in normal correlation.'
+              };
+
+              setIndexPrediction({
+                prediction_date: formatNptDateIso(new Date()),
+                direction: dir,
+                confidence: Math.round(55 + Math.abs(rawScore) * 40),
+                raw_score: rawScore,
+                market_regime: dir === 'up' ? 'Bullish Expansion' : dir === 'down' ? 'Bearish Retracement' : 'Consolidation Range',
+                expected_return_range: expectedReturnRange,
+                float_divergence: floatDiv,
+                circuit_limits: { floor: circuitFloor, ceiling: circuitCeiling, circuitPct: 8.0 },
+                targets: {
+                  target1,
+                  target2,
+                  stopFloor,
+                  rrr,
+                  atr
+                },
+                trend_structure: {
+                  is_above_50_ema,
+                  is_above_200_ema,
+                  golden_cross,
+                  ema_20,
+                  ema_50,
+                  ema_200,
+                  hard_ceiling_applied
+                },
+                fiscal_cycle: fiscal,
+                contributing_factors: {
+                  technical: Number(techFactor.toFixed(2)),
+                  breadth: Number(breadthRatio.toFixed(2)),
+                  sentiment: sentimentFactor,
+                  macro: macroFactor,
+                  weights: { technical: 0.35, breadth: 0.25, macro: 0.25, sentiment: 0.15 }
+                },
+                features: {
+                  rsi_14: null,
+                  macd_signal: dir === 'up' ? 'bullish' : 'bearish',
+                  advance_decline_ratio: +adRatio.toFixed(2),
+                  sector_breadth_pct: +(advances / Math.max(1, indexStocks.length || 1)).toFixed(2),
+                  weighted_breadth_pct: +(advances / Math.max(1, indexStocks.length || 1)).toFixed(2),
+                  turnover_ratio_vs_20d_avg: null,
+                  m2_growth_pct: null,
+                  interest_rate_pct: null
+                },
+                model_version: 'quant-v2.2-institutional',
+                explanation: dir === 'up'
+                  ? `NEPSE (${nepseIdx.toFixed(1)} pts) displays bullish bias driven by favorable sector breadth (${advances} advances vs ${declines} declines). Tactical upside target set at ${target1} pts (extension ${target2} pts, bounded by daily index circuit ${circuitCeiling} pts) with trailing stop floor at ${Math.min(target1, stopFloor)} pts (RRR ${rrr}:1).`
+                  : dir === 'down'
+                  ? `NEPSE (${nepseIdx.toFixed(1)} pts) signals bearish retracement pressure (${declines} declines vs ${advances} advances). Downside target: ${target1} pts (extension ${target2} pts), invalidation ceiling: ${stopFloor} pts.`
+                  : `NEPSE (${nepseIdx.toFixed(1)} pts) indicates consolidation near benchmark levels. Support floor: ${Math.min(stopFloor, target1)} pts, Resistance ceiling: ${Math.max(stopFloor, target1)} pts.`
+              });
+            }
+
+            // Load authentic verified prediction history if recorded; otherwise return explicit insufficient_history
+            let savedHistory = [];
+            try {
+              const raw = localStorage.getItem('nepse_verified_prediction_history');
+              if (raw) savedHistory = JSON.parse(raw);
+            } catch (_) {}
+
+            if (Array.isArray(savedHistory) && savedHistory.length > 0) {
+              const evaluated = savedHistory.filter(h => h.actual_direction != null);
+              const wins = evaluated.filter(h => h.is_correct === true).length;
+              setTrackRecord({
+                totalPredictions: savedHistory.length,
+                evaluatedCount: evaluated.length,
+                winRatePct: evaluated.length > 0 ? +((wins / evaluated.length) * 100).toFixed(1) : null,
+                history: savedHistory.slice(0, 10)
+              });
+            } else {
+              setTrackRecord({
+                totalPredictions: 0,
+                evaluatedCount: 0,
+                winRatePct: null,
+                history: [],
+                status: 'insufficient_history'
+              });
+            }
+          }
+        } catch (e) {
+          console.warn('[PredictorHub] Index predict fetch error:', e);
         }
-      } else {
-        setMacroData(DEFAULT_MACRO_DATA);
-      }
+      };
+
+      const loadStocks = async () => {
+        try {
+          const stockRes = await fetch(stocksUrl).catch(() => null);
+          if (fetchSeqRef.current !== reqId) return;
+          if (stockRes && stockRes.ok) {
+            const json = await stockRes.json();
+            if (fetchSeqRef.current !== reqId) return;
+            if (Array.isArray(json.data) && json.data.length > 0) {
+              const activePreset = STRATEGY_PRESETS.find(p => p.id === activeStrategyPreset) || STRATEGY_PRESETS[0];
+              const liveMap = new Map(getSessionStocks().map(st => [String(st.symbol || '').toUpperCase().trim(), st]));
+              const enriched = json.data.map(item => {
+                const sym = String(item.symbol || '').toUpperCase().trim();
+                const uInfo = UNIVERSE_MAP.get(sym);
+                const liveStk = liveMap.get(sym);
+                const resolvedLtp = Number(liveStk?.ltp || liveStk?.closePrice || item.ltp || 0);
+                const resolvedPChange = liveStk?.pChange != null ? Number(liveStk.pChange) : (item.pChange != null ? Number(item.pChange) : null);
+                const sharesOutM = Number(uInfo?.sharesOut || item.sharesOut || 0);
+                const isLowFloat = sharesOutM > 0 && sharesOutM <= 5;
+                const hasCatalyst = Boolean(
+                  item.corporate_action_flag ||
+                  Number(item.dividendYield || 0) > 0 ||
+                  Number(item.bonusShare || 0) > 0 ||
+                  Number(item.rightShare || 0) > 0
+                );
+                const catalystLabel =
+                  Number(item.bonusShare || 0) > 0 ? `${item.bonusShare}% Bonus Share Declared` :
+                  Number(item.dividendYield || 0) > 0 ? `${item.dividendYield}% Dividend Yield` :
+                  Number(item.rightShare || 0) > 0 ? `${item.rightShare}% Right Share Issue` :
+                  'Corporate Action / AGM Disclosure';
+                const highRef = Number(item.high20 || liveStk?.high20 || liveStk?.high52 || liveStk?.fiftyTwoWeekHigh || 0);
+                const pivotDist = item.pivot_distance_pct ?? (highRef > 0 && resolvedLtp > 0 ? +(((highRef - resolvedLtp) / highRef) * 100).toFixed(2) : null);
+                return {
+                  ...item,
+                  companyName: item.companyName || uInfo?.name || item.symbol,
+                  sector: item.sector || uInfo?.sector || 'Others',
+                  ltp: resolvedLtp,
+                  pChange: resolvedPChange,
+                  high20: highRef > 0 ? highRef : null,
+                  pivot_distance_pct: pivotDist,
+                  volume: Number(liveStk?.volume || item.volume || 0),
+                  turnover: Number(liveStk?.turnover || item.turnover || 0),
+                  sharesOut: sharesOutM > 0 ? sharesOutM : null,
+                  float_risk_flag: isLowFloat ? 'low_float' : (item.float_risk_flag || 'normal'),
+                  corporate_action_flag: hasCatalyst ? 'corporate_catalyst' : (item.corporate_action_flag || null),
+                  catalystLabel: hasCatalyst ? catalystLabel : null,
+                  signal: Number(item.composite_score) >= (activePreset.thresholds?.buyScore || 70) ? 'BUY' : Number(item.composite_score) >= (activePreset.thresholds?.watchScore || 50) ? 'WATCH' : 'AVOID'
+                };
+              });
+              setScoredStocks(enriched);
+            } else {
+              fallbackStockScoring();
+            }
+          } else {
+            fallbackStockScoring();
+          }
+        } catch (e) {
+          console.warn('[PredictorHub] Stocks predict fetch error:', e);
+          if (fetchSeqRef.current === reqId) fallbackStockScoring();
+        }
+      };
+
+      const loadSentiment = async () => {
+        try {
+          const sentRes = await fetch(`${proxyBase}/api/predict/sentiment`).catch(() => null);
+          if (fetchSeqRef.current !== reqId) return;
+          if (sentRes && sentRes.ok) {
+            const json = await sentRes.json();
+            if (fetchSeqRef.current !== reqId) return;
+            if (Array.isArray(json.data) && json.data.length > 0) {
+              setSentimentNews(json.data);
+            } else {
+              setSentimentNews(DEFAULT_SENTIMENT_NEWS);
+            }
+          } else {
+            setSentimentNews(DEFAULT_SENTIMENT_NEWS);
+          }
+        } catch (_) {
+          if (fetchSeqRef.current === reqId) setSentimentNews(DEFAULT_SENTIMENT_NEWS);
+        }
+      };
+
+      const loadMacro = async () => {
+        try {
+          const macroRes = await fetch(`${proxyBase}/api/predict/macro`).catch(() => null);
+          if (fetchSeqRef.current !== reqId) return;
+          if (macroRes && macroRes.ok) {
+            const json = await macroRes.json();
+            if (fetchSeqRef.current !== reqId) return;
+            if (json.data && Object.keys(json.data).length > 0) {
+              setMacroData(json.data);
+            } else {
+              setMacroData(DEFAULT_MACRO_DATA);
+            }
+          } else {
+            setMacroData(DEFAULT_MACRO_DATA);
+          }
+        } catch (_) {
+          if (fetchSeqRef.current === reqId) setMacroData(DEFAULT_MACRO_DATA);
+        }
+      };
+
+      await Promise.all([loadIndex(), loadStocks(), loadSentiment(), loadMacro()]);
     } catch (e) {
       console.warn('[PredictorHub] Fetch error:', e);
       fallbackStockScoring();
     } finally {
       if (fetchSeqRef.current === reqId) setLoading(false);
     }
-  }, [activeStrategyPreset, fallbackStockScoring]);
+  }, [activeStrategyPreset, selectedSessionDate, fallbackStockScoring]);
 
   // Immediate hydration so scoredStocks is NEVER empty on initial render
   useEffect(() => {
@@ -1162,6 +1245,56 @@ export default function PredictorHub({
           </div>
 
           <div className="predictor-header-actions">
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              <select
+                aria-label="Predictor Session Date"
+                value={selectedSessionDate}
+                onChange={(e) => {
+                  triggerHaptic(15);
+                  setSelectedSessionDate(e.target.value);
+                }}
+                title={selectedSessionDate ? `Filtered to session ${selectedSessionDate}` : 'Viewing Latest Session'}
+                style={{
+                  background: selectedSessionDate ? 'rgba(56, 189, 248, 0.16)' : 'rgba(255, 255, 255, 0.06)',
+                  border: selectedSessionDate ? '1px solid rgba(56, 189, 248, 0.45)' : '1px solid rgba(255, 255, 255, 0.14)',
+                  borderRadius: 8,
+                  padding: '5px 8px',
+                  color: selectedSessionDate ? '#38bdf8' : '#e2e8f0',
+                  fontSize: 11,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  outline: 'none',
+                  maxWidth: 132,
+                }}
+              >
+                <option value="" style={{ background: '#0f172a', color: '#e2e8f0' }}>Latest Session</option>
+                {availableTradingDates.slice(0, 30).map((dt) => (
+                  <option key={dt} value={dt} style={{ background: '#0f172a', color: '#e2e8f0' }}>
+                    {dt}
+                  </option>
+                ))}
+              </select>
+              {selectedSessionDate && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedSessionDate('')}
+                  title="Reset to Latest Session"
+                  style={{
+                    background: 'rgba(244, 63, 94, 0.15)',
+                    border: '1px solid rgba(244, 63, 94, 0.35)',
+                    color: '#fb7185',
+                    borderRadius: 6,
+                    padding: '4px 6px',
+                    fontSize: 11,
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                  }}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+
             <button
               className="predictor-action-btn predictor-btn-guide"
               onClick={() => {
@@ -1391,6 +1524,9 @@ export default function PredictorHub({
             </div>
 
             {/* Primary Direction Card */}
+            {loading && !indexPrediction && (
+              <LoadingShimmerBar active className="loading-shimmer-bar mb-2" />
+            )}
             {indexPrediction && (
               <div style={{
                 borderRadius: 20,

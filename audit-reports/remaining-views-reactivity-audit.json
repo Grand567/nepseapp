@@ -1,0 +1,160 @@
+{
+  "auditedAt": "2026-11-29T12:17:21.459Z",
+  "groundTruthDate": "2026-11-27",
+  "totalChecks": 8,
+  "passedCount": 8,
+  "flaggedCount": 0,
+  "flagged": [],
+  "all": [
+    {
+      "area": "Dashboard",
+      "section": "Hero Index & Chart",
+      "control": "Switch 7 Hero Timeframes (1D..ALL), Line/Candle Mode & Return from Sub-Index",
+      "passed": true,
+      "changedDom": true,
+      "apiCallsTriggered": [
+        "GET 200 /api/nepse/intraday-graph",
+        "GET 200 /api/nepse/intraday-graph"
+      ],
+      "apiErrors": [],
+      "abortedRequestsCount": 8,
+      "formatBugs": [],
+      "stuckSpinners": 0,
+      "zeroDimCharts": 0,
+      "details": "tf=[1D:same, 1W:changed, 1M:changed, 3M:changed, 6M:changed, 1Y:changed, ALL:changed], modeToggle=true, subIndexSwitch=true"
+    },
+    {
+      "area": "Dashboard",
+      "section": "Market Breadth & Modals",
+      "control": "Breadth Filter Chips & ChangeSummaryModal 5 Sub-Tabs + Close",
+      "passed": true,
+      "changedDom": true,
+      "apiCallsTriggered": [
+        "GET 200 /api/prime-pick/daily-verified",
+        "GET 200 /api/nepse/intraday-graph",
+        "GET 200 /api/nepse/intraday-graph"
+      ],
+      "apiErrors": [],
+      "abortedRequestsCount": 4,
+      "formatBugs": [],
+      "stuckSpinners": 0,
+      "zeroDimCharts": 0,
+      "details": "chips=[Advances:changed, Declines:changed, Flat:changed], modalTabs=[Advanced:ok, Declined:ok, Unchanged:ok, +ve Circuit:ok, -ve Circuit:ok]"
+    },
+    {
+      "area": "Dashboard",
+      "section": "Market Movers & Stock Detail",
+      "control": "Cycle All 8 Movers Tabs & Open StockDetailModal on First Row",
+      "passed": true,
+      "changedDom": true,
+      "apiCallsTriggered": [
+        "GET 200 /api/nepse/intraday-graph",
+        "GET 200 /api/nepse/intraday-graph"
+      ],
+      "apiErrors": [],
+      "abortedRequestsCount": 2,
+      "formatBugs": [],
+      "stuckSpinners": 0,
+      "zeroDimCharts": 0,
+      "details": "moversChanged=8/8 [Top Gainers:changed, Top Losers:changed, Turnover Leaders:changed, Slow Accumulation:changed, Distribution Trap:changed, Breakouts:changed, Next Breakouts:changed, Volume Surge:changed], stockDetailModal=true, modalClosed=true"
+    },
+    {
+      "area": "AiAnalyst",
+      "section": "Guru AI 5 Sub-Tabs & Modals",
+      "control": "Cycle All 5 Tabs, Open Guide & AI Keys Modals, Sandbox KPIs & ProGate Check",
+      "passed": true,
+      "changedDom": true,
+      "apiCallsTriggered": [
+        "GET 200 /api/nepse/intraday-graph",
+        "GET 200 /api/nepse/intraday-graph",
+        "GET 200 /api/nepse/intraday-graph/SENSITIVE%20INDEX",
+        "GET 200 /api/diagnostics/MANDU?days=30",
+        "GET 200 /api/nepse/intraday-graph/SENSITIVE",
+        "GET 200 /api/nepse/intraday-graph/SENSITIVE%20INDEX",
+        "GET 200 /api/nepse/intraday-graph/SENSITIVE%20INDEX",
+        "GET 200 /api/company/MANDU/quarterly-reports",
+        "GET 200 /api/floorsheet/SENSITIVE%20INDEX?page=1&size=100",
+        "GET 200 /api/stocks/MANDU/ledger-telemetry",
+        "GET 200 /api/radar/dual-tier?maxPrice=650&limit=6",
+        "GET 200 /api/floorsheet/SENSITIVE?page=1&size=100",
+        "GET 200 /api/floorsheet/SENSITIVE%20INDEX?page=1&size=100",
+        "GET 200 /api/floorsheet/MANDU?page=1&size=50&date=2026-11-27",
+        "GET 200 /api/floorsheet/SENSITIVE%20INDEX?page=1&size=100"
+      ],
+      "apiErrors": [],
+      "abortedRequestsCount": 46,
+      "formatBugs": [],
+      "stuckSpinners": 0,
+      "zeroDimCharts": 0,
+      "details": "tabs=[NEPSE Agent:ok, Stock Analysis:ok(ProGate), Virtual Sandbox:ok, Market Outlook:ok(ProGate), AI Dialogue:ok(ProGate)], sandboxCard=true, keyModal=true"
+    },
+    {
+      "area": "Calculator",
+      "section": "All 7 Calculators & Live Input Recalculation",
+      "control": "Cycle 7 Tabs, Edit Inputs & Verify Buy/Sell CGT (5% / 3.75% / 10%)",
+      "passed": true,
+      "changedDom": true,
+      "apiCallsTriggered": [
+        "GET 200 /api/agent/stock/KBL"
+      ],
+      "apiErrors": [],
+      "abortedRequestsCount": 2,
+      "formatBugs": [],
+      "stuckSpinners": 0,
+      "zeroDimCharts": 0,
+      "details": "cgtModes(5%/3.75%/10%)=true, tabs=[Buy WACC:tabOk:recalcOk | Sell Profit:tabOk:recalcOk | Break-Even:tabOk:recalcOk | Bonus / Right:tabOk:recalcOk | SIP Growth:tabOk:recalcOk | Margin Loan (NRB):tabOk:recalcOk | Position Sizing & Risk:tabOk:recalcOk]"
+    },
+    {
+      "area": "Resources",
+      "section": "All 3 Feature Suites & Searchable Broker Directory",
+      "control": "Cycle Trader Zone, Market Analytics, Broker Portals & TMS #58 Search",
+      "passed": true,
+      "changedDom": true,
+      "apiCallsTriggered": [
+        "GET 200 /api/price-history/BFC?length=500",
+        "GET 200 /api/diagnostics/BFC?days=30"
+      ],
+      "apiErrors": [],
+      "abortedRequestsCount": 0,
+      "formatBugs": [],
+      "stuckSpinners": 0,
+      "zeroDimCharts": 0,
+      "details": "suites=[Trader's Zone:ok, Market Analytics:ok, Broker Portals:ok], naasaFilter=true, clearBtn=true"
+    },
+    {
+      "area": "GlobalUI",
+      "section": "Header Calendar Modal, NotificationCenterDrawer & Font Scale",
+      "control": "Open Calendar, Switch 4 Notification Tabs, Test Font Enlarger",
+      "passed": true,
+      "changedDom": true,
+      "apiCallsTriggered": [
+        "GET 200 /api/dividend-history/BFC",
+        "GET 200 /api/holidays?upcoming=15"
+      ],
+      "apiErrors": [],
+      "abortedRequestsCount": 6,
+      "formatBugs": [],
+      "stuckSpinners": 0,
+      "zeroDimCharts": 0,
+      "details": "calendarModal=true, notifTabs=[All:ok, PRO Signals:ok, IPO & News:ok, My Stocks:ok], notifEscClosed=true, fontBtn=true"
+    },
+    {
+      "area": "StitchHub",
+      "section": "All 4 Bottom Tabs, Language Toggle, WACC Sub-View & Classic Exit",
+      "control": "Cycle Dashboard/Watchlist/Floor Sheet/Portfolio/WACC + EN/NE Toggle",
+      "passed": true,
+      "changedDom": true,
+      "apiCallsTriggered": [
+        "GET 200 /api/notifications?category=all&limit=60",
+        "GET 200 /api/market/summary",
+        "GET 200 /api/nepse/intraday-graph"
+      ],
+      "apiErrors": [],
+      "abortedRequestsCount": 5,
+      "formatBugs": [],
+      "stuckSpinners": 0,
+      "zeroDimCharts": 0,
+      "details": "langToggle=true, bellBanner=true, stitchNav=[Dashboard:ok, Watchlist:ok, Floor Sheet:ok, Portfolio:ok], exitedCleanly=true"
+    }
+  ]
+}

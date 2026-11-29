@@ -228,6 +228,7 @@ export default function NepseAgentDashboard({
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Cpu style={{ width: 15, height: 15, color: '#94a3b8' }} />
             <select
+              aria-label="AI Agent Model"
               value={selectedModel}
               onChange={(e) => setSelectedModel(e.target.value)}
               style={{
