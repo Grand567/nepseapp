@@ -1,5 +1,5 @@
 {
-  "auditedAt": "2026-11-29T02:07:13.224Z",
+  "auditedAt": "2026-11-29T13:22:24.293Z",
   "groundTruthDates": {
     "t0": "2026-11-27",
     "t1": "2026-11-26"
@@ -48,7 +48,7 @@
       "id": "master-100-profit",
       "name": "👑 Master Guide: 100% Profit Engine",
       "cat": "flagship",
-      "textLen": 5721,
+      "textLen": 5717,
       "dateTest": {
         "supported": false,
         "t1RowsChanged": null,
@@ -166,7 +166,7 @@
       "id": "minervini-leaderboard",
       "name": "🏆 Minervini Stage 2 Leader Board + OAMI",
       "cat": "flagship",
-      "textLen": 3918,
+      "textLen": 5176,
       "dateTest": {
         "supported": false,
         "t1RowsChanged": null,
@@ -254,7 +254,7 @@
       "id": "short-term-profit-plan",
       "name": "1–2W Short-Term Profit Plan",
       "cat": "flagship",
-      "textLen": 9597,
+      "textLen": 9646,
       "dateTest": {
         "supported": false,
         "t1RowsChanged": null,
@@ -269,7 +269,7 @@
         },
         {
           "type": "button",
-          "label": "👀 Watchlist (150)",
+          "label": "👀 Watchlist (149)",
           "changed": true
         },
         {
@@ -303,7 +303,7 @@
       "id": "entry-exit-analyzer",
       "name": "Entry/Exit Analyzer & Target Matrix",
       "cat": "flagship",
-      "textLen": 6941,
+      "textLen": 6964,
       "dateTest": {
         "supported": false,
         "t1RowsChanged": null,
@@ -323,17 +323,17 @@
         },
         {
           "type": "button",
+          "label": "MANDU 96/100",
+          "changed": true
+        },
+        {
+          "type": "button",
           "label": "STC 96/100",
           "changed": true
         },
         {
           "type": "button",
           "label": "MLBL 96/100",
-          "changed": true
-        },
-        {
-          "type": "button",
-          "label": "TAMOR 96/100",
           "changed": true
         },
         {
@@ -362,7 +362,7 @@
       "id": "stock-momentum",
       "name": "Multi-Timeframe Momentum Analyzer",
       "cat": "flagship",
-      "textLen": 1034,
+      "textLen": 1348,
       "dateTest": {
         "supported": false,
         "t1RowsChanged": null,
@@ -398,12 +398,12 @@
         {
           "type": "button",
           "label": "6M",
-          "changed": false
+          "changed": true
         },
         {
           "type": "button",
           "label": "1Y",
-          "changed": false
+          "changed": true
         },
         {
           "type": "button",
@@ -421,7 +421,7 @@
       "id": "stealth-accumulation-tracker",
       "name": "Accumulation & Distribution Radar",
       "cat": "flagship",
-      "textLen": 21878,
+      "textLen": 21885,
       "dateTest": {
         "supported": true,
         "t1RowsChanged": true,
@@ -482,7 +482,7 @@
       "id": "graham-intrinsic",
       "name": "Graham Intrinsic Value Calculator",
       "cat": "flagship",
-      "textLen": 572,
+      "textLen": 571,
       "dateTest": {
         "supported": false,
         "t1RowsChanged": null,
@@ -622,7 +622,7 @@
       "id": "strategy-lab",
       "name": "Strategy Lab Backtesting Engine",
       "cat": "flagship",
-      "textLen": 2272,
+      "textLen": 3059,
       "dateTest": {
         "supported": false,
         "t1RowsChanged": null,
@@ -681,7 +681,7 @@
       "id": "backtest-report",
       "name": "Backtest Engine & Walk-Forward Report",
       "cat": "flagship",
-      "textLen": 1320,
+      "textLen": 1356,
       "dateTest": {
         "supported": false,
         "t1RowsChanged": null,
@@ -824,7 +824,7 @@
       "id": "broker-accumulation-view",
       "name": "Broker Accumulation & CR5 Telemetry",
       "cat": "flagship",
-      "textLen": 1754,
+      "textLen": 1742,
       "dateTest": {
         "supported": false,
         "t1RowsChanged": null,
@@ -866,7 +866,7 @@
       "id": "ai-agent-dossier",
       "name": "Autonomous AI Scrip Intelligence Agent",
       "cat": "flagship",
-      "textLen": 2767,
+      "textLen": 2844,
       "dateTest": {
         "supported": false,
         "t1RowsChanged": null,
@@ -1042,7 +1042,7 @@
       "id": "broker-smart-flow",
       "name": "⚡ Broker Smart Flow & Early Ignition Workstation",
       "cat": "smart-money",
-      "textLen": 8011,
+      "textLen": 8026,
       "dateTest": {
         "supported": true,
         "t1RowsChanged": true,
@@ -1108,7 +1108,7 @@
         "supported": true,
         "t1RowsChanged": true,
         "resetRestoredInitial": true,
-        "dateApiCallsCount": 3,
+        "dateApiCallsCount": 4,
         "t1HasEmptyNotice": false
       },
       "controlsTested": 8,
@@ -1249,12 +1249,12 @@
       "id": "broker-analysis",
       "name": "Broker A/D Flow Analysis",
       "cat": "smart-money",
-      "textLen": 2676,
+      "textLen": 2646,
       "dateTest": {
         "supported": true,
         "t1RowsChanged": true,
         "resetRestoredInitial": true,
-        "dateApiCallsCount": 9,
+        "dateApiCallsCount": 1,
         "t1HasEmptyNotice": false
       },
       "controlsTested": 8,
@@ -1315,7 +1315,7 @@
         "supported": true,
         "t1RowsChanged": true,
         "resetRestoredInitial": true,
-        "dateApiCallsCount": 5,
+        "dateApiCallsCount": 4,
         "t1HasEmptyNotice": false
       },
       "controlsTested": 9,
@@ -1382,7 +1382,7 @@
         "supported": true,
         "t1RowsChanged": true,
         "resetRestoredInitial": true,
-        "dateApiCallsCount": 19,
+        "dateApiCallsCount": 23,
         "t1HasEmptyNotice": false
       },
       "controlsTested": 8,
@@ -1443,7 +1443,7 @@
         "supported": true,
         "t1RowsChanged": true,
         "resetRestoredInitial": true,
-        "dateApiCallsCount": 27,
+        "dateApiCallsCount": 25,
         "t1HasEmptyNotice": false
       },
       "controlsTested": 9,
@@ -1572,7 +1572,7 @@
       "id": "broker-favourites",
       "name": "Broker Historical Favourites",
       "cat": "smart-money",
-      "textLen": 8121,
+      "textLen": 8132,
       "dateTest": {
         "supported": true,
         "t1RowsChanged": true,
@@ -1757,7 +1757,7 @@
       "id": "breakout-stocks",
       "name": "Breakout & Trap Radar",
       "cat": "trading",
-      "textLen": 7728,
+      "textLen": 7746,
       "dateTest": {
         "supported": false,
         "t1RowsChanged": null,
@@ -3518,7 +3518,7 @@
       "id": "advanced-charts",
       "name": "Interactive TradingView Charting Engine",
       "cat": "trading",
-      "textLen": 656,
+      "textLen": 695,
       "dateTest": {
         "supported": false,
         "t1RowsChanged": null,
@@ -3554,7 +3554,7 @@
         {
           "type": "button",
           "label": "6M",
-          "changed": false
+          "changed": true
         },
         {
           "type": "button",
@@ -4300,7 +4300,7 @@
         "t1RowsChanged": null,
         "resetRestoredInitial": null
       },
-      "controlsTested": 6,
+      "controlsTested": 5,
       "controlFindings": [
         {
           "type": "button",
@@ -4315,11 +4315,6 @@
         {
           "type": "button",
           "label": "Central Bank Indicators",
-          "changed": true
-        },
-        {
-          "type": "button",
-          "label": "Gold & Silver Bullion",
           "changed": true
         },
         {
@@ -4404,7 +4399,7 @@
       "id": "market-summary",
       "name": "Market Summary, Breadth & Indices",
       "cat": "market",
-      "textLen": 387,
+      "textLen": 801,
       "dateTest": {
         "supported": true,
         "t1RowsChanged": true,
@@ -4412,7 +4407,7 @@
         "dateApiCallsCount": 4,
         "t1HasEmptyNotice": false
       },
-      "controlsTested": 7,
+      "controlsTested": 8,
       "controlFindings": [
         {
           "type": "button",
@@ -4447,6 +4442,11 @@
         {
           "type": "button",
           "label": "1Y",
+          "changed": true
+        },
+        {
+          "type": "button",
+          "label": "Next",
           "changed": true
         }
       ],
@@ -4498,12 +4498,12 @@
         {
           "type": "button",
           "label": "6M",
-          "changed": false
+          "changed": true
         },
         {
           "type": "button",
           "label": "1Y",
-          "changed": false
+          "changed": true
         }
       ],
       "flags": [],
@@ -4516,7 +4516,7 @@
       "id": "market-depth",
       "name": "Real-Time 5-Depth Market Order Book",
       "cat": "market",
-      "textLen": 3071,
+      "textLen": 3049,
       "dateTest": {
         "supported": false,
         "t1RowsChanged": null,
@@ -4784,7 +4784,7 @@
         "supported": true,
         "t1RowsChanged": true,
         "resetRestoredInitial": true,
-        "dateApiCallsCount": 2,
+        "dateApiCallsCount": 7,
         "t1HasEmptyNotice": false
       },
       "controlsTested": 8,

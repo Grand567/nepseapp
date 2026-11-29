@@ -1,7 +1,8 @@
 # Drabyashree NEPSE — ServicesHub 128-Service Full Audit Report
 
 **Baseline Audit:** `2026-11-28T01:23Z` (`128 / 128` services across `8` categories)
-**Post-Remediation Final Verification:** `2026-11-29T02:10Z` (`128 / 128` clean across Layer 1, Layer 2, and Layer 3 + full-app Playwright `15 / 15` passed)
+**Post-Remediation Verification (`fbe0030`):** `2026-11-29T02:10Z` (`128 / 128` clean + full-app Playwright `15 / 15` passed)
+**Post-Batch-6 Re-Stamp (`2d5f571`):** `2026-11-29T12:53:58Z` (`audit-services-truth.ts`: `128 / 128 clean` wiring, `29 / 29 passed` truth) & `2026-11-29T13:22:24Z` (`services-reactivity-audit.spec.ts`: `128 / 128 clean`, `0` flagged, `28.1m`, `ui-failures.json: []`)
 **Verification Layers:**
 1. **Layer 1 — SQLite Ledger & Cache Truth (`scripts/audit-services-truth.ts`):** `audit-reports/services-truth-and-wiring-audit.json` (`29 / 29 PASSED`, `0 FAILED`)
 2. **Layer 2 — Static Source & Prop-Wiring Analysis (`scripts/audit-services-truth.ts`):** `audit-reports/services-truth-and-wiring-audit.json` (`128 / 128 CLEAN`, `0 FLAGGED`)
