@@ -39,6 +39,7 @@ import AdvancedChartModal from './AdvancedChartModal';
 import BreakoutAlertDialog from './BreakoutAlertDialog';
 import { NRBMacroWidget } from './NRBMacroWidget';
 import DualTierSniperCard from './swing/DualTierSniperCard';
+import { getSniperFocusMode, SNIPER_MODE_EVENT } from '../utils/sniperModePreference.js';
 import { useBackHandler, useNavigation } from '../context/NavigationContext';
 import { NEPSE_UNIVERSE } from '../data/nepseUniverse';
 import { getWatchlist, toggleWatchlist, isWatched } from '../utils/watchlist';
@@ -1648,6 +1649,21 @@ function Dashboard({
         if (window.screen?.orientation?.unlock) window.screen.orientation.unlock();
       } catch (_) {}
     };
+  }, []);
+
+  const [sniperFocusMode, setSniperFocusMode] = useState(() => getSniperFocusMode());
+  const [showLegacyPickers, setShowLegacyPickers] = useState(false);
+
+  useEffect(() => {
+    const onSniperModeChanged = (e) => {
+      if (e?.detail && typeof e.detail.enabled === 'boolean') {
+        setSniperFocusMode(e.detail.enabled);
+      } else {
+        setSniperFocusMode(getSniperFocusMode());
+      }
+    };
+    window.addEventListener(SNIPER_MODE_EVENT, onSniperModeChanged);
+    return () => window.removeEventListener(SNIPER_MODE_EVENT, onSniperModeChanged);
   }, []);
 
   const primeDailyPickRef = useRef(null);
@@ -4270,7 +4286,32 @@ function Dashboard({
         );
       })()}
 
-      {/* ── 4. ⚡ UNIFIED 5-STEP ALPHA COMMAND DESK SUMMARY WIDGET ── */}
+      {/* ── 4. 🎯 EOD DUAL-TIER UNBIASED SNIPER DESK (87.5% / 75.0% WR) & 4-STEP PLAYBOOK ── */}
+      <DualTierSniperCard
+        onSelectStock={handleStockClick}
+        onOpenScreener={handleOpenSwingScreener}
+      />
+
+      {sniperFocusMode && (
+        <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2 text-xs text-slate-300">
+          <span>
+            <strong className="text-emerald-300">⚡ 7–10D Focus Mode Active:</strong> Showing Dual-Tier Sniper (87.5% WR) first and hiding overlapping heuristic pickers.
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowLegacyPickers(v => !v)}
+            className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:bg-slate-700 cursor-pointer shrink-0"
+          >
+            {showLegacyPickers
+              ? 'Hide 2 Legacy Heuristic Pickers'
+              : 'Show 2 Legacy Heuristic Pickers (5-Step Alpha & Prime Breakout)'}
+          </button>
+        </div>
+      )}
+
+      {(!sniperFocusMode || showLegacyPickers) && (
+      <>
+      {/* ── 4A. ⚡ UNIFIED 5-STEP ALPHA COMMAND DESK SUMMARY WIDGET ── */}
       {alphaDeskSummary && (
         <div style={{
           borderRadius: 18,
@@ -4665,13 +4706,7 @@ function Dashboard({
         </div>
       )}
 
-      {/* ── 4A-ZERO. 🎯 EOD DUAL-TIER UNBIASED SNIPER DESK (87.5% / 75.0% WR) & 4-STEP PLAYBOOK ── */}
-      <DualTierSniperCard
-        onSelectStock={handleStockClick}
-        onOpenScreener={handleOpenSwingScreener}
-      />
-
-      {/* ── 4A. 🏆 TODAY'S PRIME BREAKOUT & BUY-ZONE PICK / CASH DEFENSE BANNER ── */}
+      {/* ── 4B. 🏆 TODAY'S PRIME BREAKOUT & BUY-ZONE PICK / CASH DEFENSE BANNER ── */}
       {(!stocks || stocks.length === 0) ? (
         <div style={{
           borderRadius: 18,
@@ -5385,6 +5420,8 @@ function Dashboard({
           </div>
         </ProGate>
         </div>
+      )}
+      </>
       )}
 
       {/* ── 4B. UNIFIED WATCHLIST & BREAKOUT ALERTS CARD (Single Card - Directly Below Day Prime Pick) ── */}

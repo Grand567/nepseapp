@@ -37,6 +37,12 @@ import {
 } from './services';
 import IPOList from './IPOList';
 import { useBackHandler } from '../context/NavigationContext';
+import {
+  SNIPER_KIT_SERVICE_IDS,
+  getSniperFocusMode,
+  setSniperFocusMode,
+  SNIPER_MODE_EVENT,
+} from '../utils/sniperModePreference.js';
 import { GrahamValuation, BrokerageCalculator, DividendCalculator, SIPCalculator, RiskRewardCalculator, BonusAdjustmentCalculator, RightAdjustmentCalculator, MarginLoanCalculator, StockSplitCalculator, WaccAveragingCalculator } from './calculators';
 import { NEPSE_UNIVERSE } from '../data/nepseUniverse';
 const EntryExitAnalyzer = retryableLazy(() => import('./EntryExitAnalyzer').then(m => ({ default: m.EntryExitAnalyzer }))) as unknown as ComponentType<any>;
@@ -215,6 +221,7 @@ export const HISTORICAL_SESSION_SERVICE_IDS = new Set([
 
 const FILTER_TABS = [
   { id: 'all', label: 'All Tools', icon: Sparkles },
+  { id: 'sniper-kit', label: '🎯 7–10D Sniper Kit (5)', icon: Crosshair },
   { id: 'flagship', label: '⭐ Flagship Suites', icon: Sparkles },
   { id: 'smart-money', label: 'Smart Money', icon: Crown },
   { id: 'trading', label: 'Trading & Setups', icon: TrendingUp },
@@ -1363,8 +1370,17 @@ export default function ServicesHub({
   onSelectStock,
   onAskGuruAi,
 }: ServicesHubProps = {}) {
-  const [activeFilter, setActiveFilter] = useState('all');
+  const [activeFilter, setActiveFilter] = useState(() => (getSniperFocusMode() ? 'sniper-kit' : 'all'));
   const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    const onSniperModeChanged = (e: any) => {
+      const enabled = e?.detail && typeof e.detail.enabled === 'boolean' ? e.detail.enabled : getSniperFocusMode();
+      setActiveFilter(enabled ? 'sniper-kit' : 'all');
+    };
+    window.addEventListener(SNIPER_MODE_EVENT, onSniperModeChanged);
+    return () => window.removeEventListener(SNIPER_MODE_EVENT, onSniperModeChanged);
+  }, []);
   const [selectedSessionDate, setSelectedSessionDate] = useState<string>('');
   const [availableTradingDates, setAvailableTradingDates] = useState<string[]>([]);
   const [dateStocks, setDateStocks] = useState<any[]>([]);
@@ -1608,6 +1624,9 @@ export default function ServicesHub({
   const groups = useMemo(() => {
     const g: Record<string, ServiceDef[]> = {};
     CATEGORIES.forEach((cat) => { g[cat.id] = []; });
+    g['sniper-kit'] = SNIPER_KIT_SERVICE_IDS
+      .map((id) => ALL_SERVICES.find((s) => s.id === id))
+      .filter(Boolean) as ServiceDef[];
     ALL_SERVICES.forEach((s) => {
       const resolvedCat = getServiceCategory(s);
       if (g[resolvedCat]) {
@@ -1620,20 +1639,29 @@ export default function ServicesHub({
   }, []);
 
   const currentCategoryList = useMemo(() => {
+    if (activeFilter === 'sniper-kit') {
+      return [
+        {
+          id: 'sniper-kit',
+          title: '🎯 7–10D Sniper Kit (5 High-Signal Tools)',
+          subtitle: 'Empirically validated 7–10 day NEPSE workflow: Dual-Tier Sniper (87.5% WR), Breakout Trap Radar, 15D Smart Flow, Stealth Accumulation & Promoter Lock-In Shield.',
+        },
+      ];
+    }
     if (activeFilter === 'all') return CATEGORIES;
     return CATEGORIES.filter((c) => c.id === activeFilter);
   }, [activeFilter]);
 
 
-  // Top Flagship Tools for Quick Access Carousel
+  // Top Flagship Tools for Quick Access Carousel (7-10D Sniper Kit led)
   const QUICK_ACCESS_IDS = [
+    'swing-trade-selector',
+    'breakout-stocks',
     'broker-smart-flow',
-    'short-term-profit-plan',
+    'stealth-accumulation-tracker',
+    'promoter-shares',
     'entry-exit-analyzer',
-    'stock-momentum',
-    'decision-probability',
-    'broker-analysis',
-    'graham-intrinsic',
+    'short-term-profit-plan',
     'sip-calculator',
   ];
   const quickAccessServices = useMemo(() => {
@@ -1858,6 +1886,11 @@ export default function ServicesHub({
                   onClick={() => {
                     triggerHaptic(25);
                     setActiveFilter(tab.id);
+                    if (tab.id === 'sniper-kit') {
+                      setSniperFocusMode(true);
+                    } else if (tab.id === 'all' && getSniperFocusMode()) {
+                      setSniperFocusMode(false);
+                    }
                     scrollToTop();
                   }}
                   className={`services-tab-pill ${isActive ? 'active' : ''}`}

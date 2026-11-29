@@ -60,6 +60,7 @@ import { NEPSE_UNIVERSE } from '../data/nepseUniverse';
 import { useNavigation } from '../context/NavigationContext';
 import { getDetailedMarketStatus } from '../utils/nepseCalendar';
 import { isMutualFundOrDebenture } from '../utils/nepseEquityFilter.js';
+import { calculateRoundTripNetReturn } from '../constants/marketRules.js';
 
 export { isMutualFundOrDebenture };
 
@@ -126,10 +127,18 @@ export function evaluateShortTermCriteria(stock = {}, indices = {}) {
   const stopLossPct = Number(levels.stopLoss?.pct ?? (((ltp - stopLoss) / (ltp || 100)) * 100).toFixed(2));
 
   // Geometric sanity guard: Target must be above entry and stop loss must be below entry
+  // Compute true NEPSE friction & 5.0% Short-Term CGT adjusted Net RRR on a Rs. 100k reference lot
   const isGeometricallySound = stopLoss < ltp * 0.99 && target1 > ltp * 1.025;
-  const riskPerShare = isGeometricallySound ? (ltp - stopLoss) : Math.max(0.5, ltp - stopLoss);
-  const rewardPerShare = isGeometricallySound ? (target1 - ltp) : 0;
-  const netRRR = isGeometricallySound && riskPerShare > 0 ? Number(((rewardPerShare / riskPerShare) || 0).toFixed(2)) : 0;
+  const refQty = Math.max(10, Math.floor(100000 / Math.max(1, ltp)));
+  const t1NetReturn = isGeometricallySound
+    ? calculateRoundTripNetReturn({ buyPrice: ltp, sellPrice: target1, quantity: refQty, holdingDays: 7, investorType: 'individual' })
+    : { netReturnPct: 0 };
+  const slNetReturn = isGeometricallySound
+    ? calculateRoundTripNetReturn({ buyPrice: ltp, sellPrice: stopLoss, quantity: refQty, holdingDays: 7, investorType: 'individual' })
+    : { netReturnPct: 0 };
+  const netRRR = isGeometricallySound && slNetReturn.netReturnPct < 0 && t1NetReturn.netReturnPct > 0
+    ? Number((t1NetReturn.netReturnPct / Math.abs(slNetReturn.netReturnPct)).toFixed(2))
+    : 0;
 
   // Broker accumulation
   const broker = stock.brokerAnalysis || {};
@@ -201,8 +210,8 @@ export function evaluateShortTermCriteria(stock = {}, indices = {}) {
   }
 
   // ── EVALUATE 8 CRITERIA ──
-  // 1. Tradable Liquidity Floor (Excludes penny units, mutual funds, debentures; no price-only bypass)
-  const passLiquidity = !isExcluded && ltp >= 60 && (vol >= 800 || turnover >= 200000 || (stock.marketCap && stock.marketCap > 100000000));
+  // 1. Tradable Liquidity Floor (Excludes penny units, mutual funds, debentures; enforces >= Rs. 25L or >= 5k kitta)
+  const passLiquidity = !isExcluded && ltp >= 60 && (turnover >= 2500000 || vol >= 5000);
 
   // 2. Trend & Moving Average Structure (Zero tolerance: no blind pass if EMAs are uncomputed)
   const hasEma = (effEma20 > 0 || effEma50 > 0);
@@ -257,7 +266,7 @@ export function evaluateShortTermCriteria(stock = {}, indices = {}) {
         ? `Excluded non-equity (Mutual Fund / Debenture / Bond not suitable for swing trading)`
         : passLiquidity 
         ? `LTP Rs. ${ltp} · Vol ${vol.toLocaleString()} · T/O Rs. ${(turnover / 100000).toFixed(1)}L`
-        : `Fails liquidity (Needs Vol ≥ 800 or T/O ≥ 2L, LTP ≥ 60)`
+        : `Fails liquidity (Needs T/O ≥ 25L or Vol ≥ 5,000, LTP ≥ 60)`
     },
     {
       id: 'trend',

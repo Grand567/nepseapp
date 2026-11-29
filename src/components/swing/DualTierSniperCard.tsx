@@ -1,13 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ShieldCheck, Crosshair, RefreshCw, AlertTriangle, ArrowUpRight, CheckCircle2, Compass } from 'lucide-react';
+import { ShieldCheck, Crosshair, RefreshCw, AlertTriangle, ArrowUpRight, CheckCircle2, Compass, Zap } from 'lucide-react';
 import { fetchFromBackend } from '../../utils/liveData';
+import { getSniperFocusMode, setSniperFocusMode, SNIPER_MODE_EVENT } from '../../utils/sniperModePreference.js';
 
 interface DualTierSniperCandidate {
   symbol: string;
   companyName?: string;
   sector?: string;
-  tier: 'TIER_1_SNIPER' | 'TIER_2_BALANCED';
+  tier: 'TIER_1_SNIPER' | 'TIER_2_BALANCED' | 'TIER_3_BULL_COIL';
   tierBadge?: string;
+  allocationLabel?: string;
+  recommendedAllocationPct?: number;
+  cmf20?: number;
   backtestWinRatePct?: number;
   profitFactor?: number;
   score: number;
@@ -39,6 +43,8 @@ interface DualTierApiResponse {
   candidates?: DualTierSniperCandidate[];
   tier1Sniper?: DualTierSniperCandidate[];
   tier2Balanced?: DualTierSniperCandidate[];
+  tier3BullCoil?: DualTierSniperCandidate[];
+  tier3Status?: 'ACTIVE_BULL_COIL' | 'MUTED_IN_CHOP';
   error?: string;
 }
 
@@ -63,10 +69,10 @@ export function PracticalPlaybookStrip() {
         4-Step Execution Rule:
       </span>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span><strong>1.</strong> Intraday B58 = Early Warning (~36% WR)</span>
-        <span><strong>2.</strong> Wait for 3:15 PM EOD <code>/sniper</code></span>
-        <span><strong>3.</strong> Verify Regime &amp; clean <code>/analyze</code></span>
-        <span><strong>4.</strong> Size Tier-1 (87.5%) / Dual-Tier (75.0%) w/ hard SL</span>
+        <span><strong>1.</strong> Market Breadth ≥ 45% (Cash if Chop)</span>
+        <span><strong>2.</strong> Wait for 3:15 PM EOD <code>/sniper</code> (No Gap &gt; +1.8%)</span>
+        <span><strong>3.</strong> Verify 15D No-Wash &amp; Book Closure via <code>/analyze</code></span>
+        <span><strong>4.</strong> Tier-1 (87.5%) / Dual-Tier (75.0%) • SL -3.5% • +4.5%→+1.8% Ratchet • T1 +8.0%</span>
       </div>
     </div>
   );
@@ -80,13 +86,23 @@ export default function DualTierSniperCard({ onSelectStock, onOpenScreener }: Du
   const [data, setData] = useState<DualTierApiResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [sniperFocus, setSniperFocus] = useState<boolean>(() => getSniperFocusMode());
   const mountedRef = useRef<boolean>(true);
   const reqSeqRef = useRef<number>(0);
 
   useEffect(() => {
     mountedRef.current = true;
+    const onModeChanged = (e: any) => {
+      if (e?.detail && typeof e.detail.enabled === 'boolean') {
+        setSniperFocus(e.detail.enabled);
+      } else {
+        setSniperFocus(getSniperFocusMode());
+      }
+    };
+    window.addEventListener(SNIPER_MODE_EVENT, onModeChanged);
     return () => {
       mountedRef.current = false;
+      window.removeEventListener(SNIPER_MODE_EVENT, onModeChanged);
     };
   }, []);
 
@@ -129,7 +145,10 @@ export default function DualTierSniperCard({ onSelectStock, onOpenScreener }: Du
   const candidates = Array.isArray(data?.candidates) ? data.candidates : [];
   const tier1Count = Array.isArray(data?.tier1Sniper) ? data.tier1Sniper.length : candidates.filter(c => c.tier === 'TIER_1_SNIPER').length;
   const tier2Count = Array.isArray(data?.tier2Balanced) ? data.tier2Balanced.length : candidates.filter(c => c.tier === 'TIER_2_BALANCED').length;
+  const tier3Count = Array.isArray(data?.tier3BullCoil) ? data.tier3BullCoil.length : candidates.filter(c => c.tier === 'TIER_3_BULL_COIL').length;
   const regime = data?.marketRegime || 'NEUTRAL';
+  const hasRegime = Boolean(data?.marketRegime);
+  const isBullCoilActive = regime === 'BULL' || data?.tier3Status === 'ACTIVE_BULL_COIL';
   const regimeTone =
     regime === 'BULL'
       ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
@@ -155,6 +174,21 @@ export default function DualTierSniperCard({ onSelectStock, onOpenScreener }: Du
             <span className="rounded-md bg-cyan-500/15 px-2 py-0.5 text-[10px] font-bold text-cyan-300 border border-cyan-500/30">
               Combined Dual-Tier: 75.0% WR (4.71x PF)
             </span>
+            <span
+              className={`rounded-md px-2 py-0.5 text-[10px] font-bold border ${
+                !hasRegime
+                  ? 'bg-slate-800/70 text-slate-400 border-slate-700'
+                  : isBullCoilActive
+                    ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                    : 'bg-slate-800/90 text-slate-400 border-slate-700'
+              }`}
+            >
+              {!hasRegime
+                ? 'Tier-3 Bull Coil: Checking Regime…'
+                : isBullCoilActive
+                  ? 'Tier-3 Bull Coil: ACTIVE (~3/mo • 64.7% Adaptive WR)'
+                  : 'Tier-3 Bull Coil: MUTED IN CHOP'}
+            </span>
           </div>
           <h3 className="text-sm font-extrabold text-white flex flex-wrap items-center gap-2">
             <span>High-Probability Execution Channel (/sniper)</span>
@@ -175,6 +209,23 @@ export default function DualTierSniperCard({ onSelectStock, onOpenScreener }: Du
               {Number.isFinite(Number(data.breadthPct)) && <span>• Breadth {data.breadthPct}%</span>}
             </span>
           )}
+          <button
+            type="button"
+            onClick={() => {
+              const next = !sniperFocus;
+              setSniperFocus(next);
+              setSniperFocusMode(next);
+            }}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+              sniperFocus
+                ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
+                : 'border-slate-700 bg-slate-800/90 text-slate-300 hover:bg-slate-700'
+            }`}
+            title="Hide redundant heuristic pickers and filter Stock/Service tabs down to the 7-10D Sniper workflow"
+          >
+            <Zap size={11} className={sniperFocus ? 'text-emerald-300' : 'text-amber-300'} />
+            <span>⚡ 7–10D Focus Mode: {sniperFocus ? 'ON' : 'OFF'}</span>
+          </button>
           <button
             type="button"
             onClick={() => loadRadar(true)}
@@ -213,7 +264,9 @@ export default function DualTierSniperCard({ onSelectStock, onOpenScreener }: Du
           <div className="space-y-1">
             <div className="flex items-center gap-2 text-xs font-extrabold text-amber-300">
               <ShieldCheck size={15} className="text-amber-400 shrink-0" />
-              <span>Cash Preservation Active — 0 Tier-1/2 Sniper Buys Today (Tier-1: {tier1Count}, Tier-2: {tier2Count})</span>
+              <span>
+                Cash Preservation Active — 0 Sniper Buys Today (Tier-1: {tier1Count}, Tier-2: {tier2Count}, Tier-3 Bull Coil: {isBullCoilActive ? tier3Count : 'MUTED'})
+              </span>
             </div>
             <p className="text-[11px] text-slate-400 leading-relaxed">
               No settled NEPSE scrip cleared all unbiased Break &amp; Retest + 15D Gross-Mover gates. Hold cash rather than chasing low-WR (~35.8%–45.9%) intraday spikes or watchlist names.
@@ -234,6 +287,10 @@ export default function DualTierSniperCard({ onSelectStock, onOpenScreener }: Du
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
           {candidates.slice(0, 6).map((c) => {
             const isT1 = c.tier === 'TIER_1_SNIPER';
+            const isT3 = c.tier === 'TIER_3_BULL_COIL';
+            const allocText =
+              c.allocationLabel ||
+              (isT1 ? 'Full Size (30–35%)' : isT3 ? 'Half Size (15% • Bull Only)' : 'Standard Size (20–25%)');
             return (
               <button
                 type="button"
@@ -249,10 +306,19 @@ export default function DualTierSniperCard({ onSelectStock, onOpenScreener }: Du
                         className={`rounded px-1.5 py-0.5 text-[10px] font-bold border ${
                           isT1
                             ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35'
-                            : 'bg-indigo-500/20 text-indigo-200 border-indigo-400/35'
+                            : isT3
+                              ? 'bg-amber-500/20 text-amber-300 border-amber-500/35'
+                              : 'bg-indigo-500/20 text-indigo-200 border-indigo-400/35'
                         }`}
                       >
-                        {isT1 ? 'Tier-1 Sniper • 87.5% WR' : 'Tier-2 Balanced • 75.0%'}
+                        {isT1
+                          ? 'Tier-1 Sniper • 87.5% WR'
+                          : isT3
+                            ? 'Tier-3 Bull Coil • 50% WR'
+                            : 'Tier-2 Balanced • 75.0%'}
+                      </span>
+                      <span className="rounded bg-slate-800/90 px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-200 border border-slate-700">
+                        {allocText}
                       </span>
                     </div>
                     <div className="text-[10px] text-slate-400 truncate">

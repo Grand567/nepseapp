@@ -46,6 +46,41 @@ export const FLOWCHART_V3_WATCHLIST_METRICS = Object.freeze({
   profitFactor: 1.24,
 });
 
+export const TIER3_COIL_METRICS = Object.freeze({
+  winRatePct: 50.0,
+  profitFactor: 1.87,
+  expectancyPct: 1.04,
+  combined3TierWinRatePct: 64.7,
+  combined3TierProfitFactor: 2.39,
+  combined3TierExpectancyPct: 1.47,
+  recommendedAllocationPct: 15,
+  regimeRequirement: 'BULL_ONLY',
+});
+
+export const TIER_SIZING_LADDER = Object.freeze({
+  TIER_1_SNIPER: Object.freeze({
+    label: 'Full Size (30–35%)',
+    recommendedPct: 35,
+    minPct: 30,
+    maxPct: 35,
+    activeRegimes: ['BULL', 'CHOP'],
+  }),
+  TIER_2_BALANCED: Object.freeze({
+    label: 'Standard Size (20–25%)',
+    recommendedPct: 25,
+    minPct: 20,
+    maxPct: 25,
+    activeRegimes: ['BULL', 'CHOP'],
+  }),
+  TIER_3_BULL_COIL: Object.freeze({
+    label: 'Half Size (15% • Bull Only)',
+    recommendedPct: 15,
+    minPct: 15,
+    maxPct: 15,
+    activeRegimes: ['BULL'],
+  }),
+});
+
 import { BROKER_NAMES } from '../brokerVault.mjs';
 import { buildNepseIndexSeries } from '../stockSelectionGuideEngine.mjs';
 import {
@@ -425,6 +460,37 @@ function calcEmaValue(values = [], period = 20) {
   return ema;
 }
 
+function calcCmf20(bars = []) {
+  const slice = bars.slice(-20);
+  let mfvSum = 0;
+  let volSum = 0;
+  for (const b of slice) {
+    const close = Number(b.close || 0);
+    const open = Number(b.open || close) || close;
+    const rawHigh = Number(b.high || close) || close;
+    const rawLow = Number(b.low || close) || close;
+    const safeLow = rawLow > 0 && close > 0 && rawLow < close * 0.85 ? Math.min(open, close) * 0.98 : rawLow;
+    const high = Math.max(rawHigh, open, close);
+    const low = Math.min(safeLow, open, close);
+    const range = high - low;
+    const rawMfm = range > 0 ? ((close - low) - (high - close)) / range : 0;
+    const mfm = Math.max(-1, Math.min(1, rawMfm));
+    const vol = Math.max(0, Number(b.volume || 0));
+    mfvSum += mfm * vol;
+    volSum += vol;
+  }
+  return volSum > 0 ? Math.max(-1, Math.min(1, mfvSum / volSum)) : 0;
+}
+
+function calcBbw20(closes = []) {
+  const slice = closes.slice(-20);
+  if (slice.length === 0) return 99;
+  const mean = slice.reduce((s, v) => s + v, 0) / slice.length;
+  const variance = slice.reduce((s, v) => s + Math.pow(v - mean, 2), 0) / slice.length;
+  const std = Math.sqrt(variance);
+  return mean > 0 ? ((2 * std) / mean) * 100 : 99;
+}
+
 /**
  * Unbiased NEPSE Regime Estimator: replaces flawed raw AVG(close_price) with
  * authentic NEPSE Composite >= EMA20 plus liquid equity >= 20D SMA breadth (>= 45%).
@@ -674,6 +740,8 @@ export function evaluateDualTierCandidate(
     minVolume = 8000,
     requireEps = true,
     preloadedMarketDates = null,
+    marketRegime = 'CHOP',
+    includeBullCoil = true,
   } = {}
 ) {
   const sym = String(symbol || '').toUpperCase().trim();
@@ -784,6 +852,8 @@ export function evaluateDualTierCandidate(
   const sma20 = last20.reduce((a, b) => a + b, 0) / last20.length;
   const prior20Vol = candles.slice(-21, -1).reduce((s, c) => s + c.volume, 0) / Math.max(1, Math.min(20, candles.length - 1));
   const rvolToday = prior20Vol > 0 ? Number((cur.volume / prior20Vol).toFixed(2)) : 1.0;
+  const cmf20 = Number(calcCmf20(candles).toFixed(3));
+  const bbw20 = Number(calcBbw20(closes).toFixed(2));
 
   const smc = evaluateLoopholeProtectedSmcSetup(candles, {
     ltp,
@@ -795,16 +865,8 @@ export function evaluateDualTierCandidate(
     isTrap: false,
   });
 
-  if (!smc.isBreakAndRetest) {
-    return {
-      qualified: false,
-      symbol: sym,
-      vetoCode: 'NO_BREAK_AND_RETEST',
-      failReason: 'Awaiting confirmed Multi-Day Break & Retest structure',
-    };
-  }
-
   const isTier1Sniper =
+    smc.isBreakAndRetest &&
     spread10 <= 8.5 &&
     rvolToday <= 0.70 &&
     f10.bcr3Buy >= 42 &&
@@ -813,13 +875,40 @@ export function evaluateDualTierCandidate(
 
   const isTier2Balanced =
     !isTier1Sniper &&
+    smc.isBreakAndRetest &&
     spread10 <= 9.5 &&
     rvolToday <= 0.75 &&
     f10.bcr3Buy >= 40 &&
     f10.bcr3Sell <= 32 &&
     f10.netRetentionLegacy >= 74;
 
-  if (!isTier1Sniper && !isTier2Balanced) {
+  const isTier3BullCoil =
+    !isTier1Sniper &&
+    !isTier2Balanced &&
+    includeBullCoil &&
+    marketRegime === 'BULL' &&
+    spread10 <= 7.0 &&
+    bbw20 <= 13.5 &&
+    rvolToday <= 0.60 &&
+    cmf20 >= 0.08 &&
+    chg1d >= -1.2 &&
+    chg1d <= 2.0 &&
+    f10.bcr3Buy >= 40 &&
+    f10.bcr3Sell <= 32 &&
+    f10.netRetentionLegacy >= 72;
+
+  if (!isTier1Sniper && !isTier2Balanced && !isTier3BullCoil) {
+    if (!smc.isBreakAndRetest) {
+      return {
+        qualified: false,
+        symbol: sym,
+        vetoCode: 'NO_BREAK_AND_RETEST',
+        failReason:
+          marketRegime === 'BULL'
+            ? 'Awaiting confirmed Multi-Day Break & Retest or Bull Coiled Ignition structure'
+            : 'Awaiting confirmed Multi-Day Break & Retest structure (Tier-3 Bull Coil muted in CHOP)',
+      };
+    }
     return {
       qualified: false,
       symbol: sym,
@@ -828,11 +917,17 @@ export function evaluateDualTierCandidate(
     };
   }
 
-  const tier = isTier1Sniper ? 'TIER_1_SNIPER' : 'TIER_2_BALANCED';
+  const tier = isTier1Sniper
+    ? 'TIER_1_SNIPER'
+    : isTier2Balanced
+      ? 'TIER_2_BALANCED'
+      : 'TIER_3_BULL_COIL';
+  const sizing = TIER_SIZING_LADDER[tier];
+  const baseScore = isTier1Sniper ? 78 : isTier2Balanced ? 68 : 62;
   const score = Math.min(
     99,
     Math.round(
-      (isTier1Sniper ? 78 : 68) +
+      baseScore +
         Math.min(10, Math.max(0, (f15.rawGrossTop3Ret - 50) * 0.22)) +
         Math.min(6, Math.max(0, (f10.bcr3Buy - f10.bcr3Sell) * 0.15)) +
         Math.min(5, Math.max(0, (f10.netRetentionLegacy - 74) * 0.25))
@@ -847,6 +942,12 @@ export function evaluateDualTierCandidate(
   const target2 = Number((ltp * 1.150).toFixed(1));
   const risk = Math.max(0.5, ltp - stopLoss);
 
+  const tierBadge = isTier1Sniper
+    ? `🎯 TIER-1 SNIPER (${TIER1_SNIPER_METRICS.winRatePct}% 1Y WR • ${TIER1_SNIPER_METRICS.profitFactor}x PF)`
+    : isTier2Balanced
+      ? `🏹 TIER-2 BALANCED (${DUAL_TIER_COMBINED_METRICS.winRatePct}% Dual-Tier WR • ${DUAL_TIER_COMBINED_METRICS.profitFactor}x PF)`
+      : `🌀 TIER-3 BULL COIL (${TIER3_COIL_METRICS.winRatePct}% WR • ${TIER3_COIL_METRICS.profitFactor}x PF • Half Size 15%)`;
+
   return {
     qualified: true,
     symbol: sym,
@@ -854,11 +955,19 @@ export function evaluateDualTierCandidate(
     sector,
     asOfDate: effectiveDate,
     tier,
-    tierBadge: isTier1Sniper
-      ? `🎯 TIER-1 SNIPER (${TIER1_SNIPER_METRICS.winRatePct}% 1Y WR • ${TIER1_SNIPER_METRICS.profitFactor}x PF)`
-      : `🏹 TIER-2 BALANCED (${DUAL_TIER_COMBINED_METRICS.winRatePct}% Dual-Tier WR • ${DUAL_TIER_COMBINED_METRICS.profitFactor}x PF)`,
-    backtestWinRatePct: isTier1Sniper ? TIER1_SNIPER_METRICS.winRatePct : DUAL_TIER_COMBINED_METRICS.winRatePct,
-    profitFactor: isTier1Sniper ? TIER1_SNIPER_METRICS.profitFactor : DUAL_TIER_COMBINED_METRICS.profitFactor,
+    tierBadge,
+    recommendedAllocationPct: sizing.recommendedPct,
+    allocationLabel: sizing.label,
+    backtestWinRatePct: isTier1Sniper
+      ? TIER1_SNIPER_METRICS.winRatePct
+      : isTier2Balanced
+        ? DUAL_TIER_COMBINED_METRICS.winRatePct
+        : TIER3_COIL_METRICS.winRatePct,
+    profitFactor: isTier1Sniper
+      ? TIER1_SNIPER_METRICS.profitFactor
+      : isTier2Balanced
+        ? DUAL_TIER_COMBINED_METRICS.profitFactor
+        : TIER3_COIL_METRICS.profitFactor,
     score,
     ltp,
     pChange: Number(chg1d.toFixed(2)),
@@ -866,6 +975,8 @@ export function evaluateDualTierCandidate(
     volume: cur.volume,
     eps,
     spread10,
+    bbw20,
+    cmf20,
     rvolToday,
     bcr3Buy10D: f10.bcr3Buy,
     bcr3Sell10D: f10.bcr3Sell,
@@ -874,7 +985,9 @@ export function evaluateDualTierCandidate(
     minTop2GrossRet15D: f15.minTop2GrossRet,
     vwap10D: f10.vwap,
     retestLevel: smc.retestLevel,
-    smcNarrative: smc.smcNarrative,
+    smcNarrative: isTier3BullCoil
+      ? `Bull-Only Coiled Ignition (BBW ${bbw20}% ≤ 13.5%, CMF +${cmf20}, RVOL ${rvolToday}x)`
+      : smc.smcNarrative,
     leadBrokerId: f10.leadBrokerId,
     leadBrokerName: f10.leadBrokerName,
     leadHolders: f15.topHolders,
@@ -903,7 +1016,7 @@ export function scanDualTierCandidates({
   if (!db) {
     return {
       asOfDate: null,
-      methodology: 'DUAL_TIER_UNBIASED_V1',
+      methodology: 'ADAPTIVE_3TIER_UNBIASED_V2',
       marketRegime: regimeInfo.regime,
       breadthPct: regimeInfo.breadthPct,
       nepseClose: regimeInfo.nepseClose,
@@ -912,6 +1025,9 @@ export function scanDualTierCandidates({
       qualifiedCount: 0,
       tier1Sniper: [],
       tier2Balanced: [],
+      tier3BullCoil: [],
+      tier3Status: regimeInfo.regime === 'BULL' ? 'ACTIVE_BULL_COIL' : 'MUTED_IN_CHOP',
+      sizingLadder: TIER_SIZING_LADDER,
       topPick: null,
       candidates: [],
       vetoed: [],
@@ -950,6 +1066,8 @@ export function scanDualTierCandidates({
       minTurnover,
       minVolume,
       preloadedMarketDates,
+      marketRegime: regimeInfo.regime,
+      includeBullCoil: true,
     });
     if (res.qualified) {
       candidates.push(res);
@@ -963,9 +1081,10 @@ export function scanDualTierCandidates({
     }
   }
 
+  const tierRank = { TIER_1_SNIPER: 0, TIER_2_BALANCED: 1, TIER_3_BULL_COIL: 2 };
   candidates.sort(
     (a, b) =>
-      (a.tier === 'TIER_1_SNIPER' ? 0 : 1) - (b.tier === 'TIER_1_SNIPER' ? 0 : 1) ||
+      (tierRank[a.tier] ?? 9) - (tierRank[b.tier] ?? 9) ||
       b.score - a.score ||
       b.netRetention10D - a.netRetention10D ||
       b.grossTop3Ret15D - a.grossTop3Ret15D
@@ -973,10 +1092,11 @@ export function scanDualTierCandidates({
 
   const tier1Sniper = candidates.filter((c) => c.tier === 'TIER_1_SNIPER');
   const tier2Balanced = candidates.filter((c) => c.tier === 'TIER_2_BALANCED');
+  const tier3BullCoil = candidates.filter((c) => c.tier === 'TIER_3_BULL_COIL');
 
   return {
     asOfDate: effectiveDate,
-    methodology: 'DUAL_TIER_UNBIASED_V1',
+    methodology: 'ADAPTIVE_3TIER_UNBIASED_V2',
     marketRegime: regimeInfo.regime,
     regimeMethod: regimeInfo.method,
     breadthPct: regimeInfo.breadthPct,
@@ -987,6 +1107,9 @@ export function scanDualTierCandidates({
     qualifiedCount: candidates.length,
     tier1Sniper,
     tier2Balanced,
+    tier3BullCoil,
+    tier3Status: regimeInfo.regime === 'BULL' ? 'ACTIVE_BULL_COIL' : 'MUTED_IN_CHOP',
+    sizingLadder: TIER_SIZING_LADDER,
     topPick: candidates[0] || null,
     candidates: candidates.slice(0, limit),
     vetoed: vetoed.slice(0, 20),

@@ -5,11 +5,18 @@
  *
  * Implements Institutional Dynamic Risk Protection:
  * - Stage 0 (INITIAL_RISK): Initial technical stop loss floor (e.g. -4% to -6%)
- * - Stage 1 (BREAKEVEN_LOCKED): Ratchets stop-loss to Breakeven (+0.6% friction buffer) upon reaching +1.0R gain
+ * - Stage 1 (BREAKEVEN_LOCKED): Ratchets stop-loss to Statutory Breakeven (covers brokerage + SEBON + Rs. 50 DP) upon reaching +1.0R gain
  * - Stage 2 (PROFIT_LOCKED): Banks 50% partial profit at Target 1 (+1.5R) and ratchets runner stop-loss to +1.0R
  * - Stage 3 (RUNNER_COMPLETED): Exits final runner shares at Target 2 (+2.5R to +3.0R)
  * - NEPSE Invariants: Strictly enforces T+2 Demat Settlement lock (`holdSessions >= 2`) before trade liquidation
  */
+
+import {
+  calculateBrokerCommission,
+  calculateSebonFee,
+  calculateDpFee,
+  CANONICAL_RISK_LIMITS
+} from '../../constants/marketRules.js';
 
 export type RatchetStage =
   | 'INITIAL_RISK'
@@ -56,15 +63,44 @@ export interface RatchetEvaluationResult {
 }
 
 /**
- * Calculates R-Multiple risk targets and statutory friction buffers for an order
+ * Calculates R-Multiple risk targets and exact statutory zero-loss breakeven price for an order
  */
-export function calculateRatchetLevels(entryPrice: number, initialStopLoss: number): RatchetLevels {
-  const entry = Math.max(0, Number(entryPrice || 0));
-  const initialStop = Math.max(0, Number(initialStopLoss || (entry * 0.95)));
+export function calculateRatchetLevels(
+  entryPrice: number,
+  initialStopLoss: number,
+  shares: number = 200
+): RatchetLevels {
+  const rawEntry = Number(entryPrice);
+  const entry = Number.isFinite(rawEntry) && rawEntry > 0 ? rawEntry : 0;
+  const rawStop = Number(initialStopLoss);
+  const initialStop = Number.isFinite(rawStop) && rawStop > 0 ? rawStop : entry * 0.95;
   const rAmount = Math.max(0.1, Number((entry - initialStop).toFixed(2)));
+  const rawShares = Number(shares);
+  const qty = Number.isFinite(rawShares) && rawShares > 0 ? Math.max(10, Math.round(rawShares)) : 200;
 
-  // NEPSE Statutory Friction Buffer: 5-Tier Brokerage (~0.35%) + SEBON (0.015%) + DP fee (Rs 25) + buffer = ~0.6%
-  const breakevenPrice = Number((entry * 1.006).toFixed(2));
+  const minArmor =
+    entry > 0
+      ? Number((Math.ceil(entry * (1 + CANONICAL_RISK_LIMITS.statutoryBreakevenHurdlePct / 100) * 10) / 10).toFixed(1))
+      : 0;
+  let breakevenPrice = minArmor;
+  if (entry > 0) {
+    const grossBuy = entry * qty;
+    const totalBuyCost =
+      grossBuy +
+      calculateBrokerCommission(grossBuy) +
+      calculateSebonFee(grossBuy) +
+      calculateDpFee();
+
+    let estSellValue = totalBuyCost + calculateDpFee();
+    for (let pass = 0; pass < 3; pass++) {
+      const sellComm = calculateBrokerCommission(estSellValue);
+      const sellSebon = calculateSebonFee(estSellValue);
+      estSellValue = totalBuyCost + sellComm + sellSebon + calculateDpFee();
+    }
+    const exactTickExit = Number((Math.ceil((estSellValue / qty) * 10) / 10).toFixed(1));
+    breakevenPrice = Number(Math.max(exactTickExit, minArmor).toFixed(1));
+  }
+
   const target1 = Number((entry + 1.5 * rAmount).toFixed(2));
   const target2 = Number((entry + 2.5 * rAmount).toFixed(2));
   const profitLockedFloor = Number((entry + 1.0 * rAmount).toFixed(2));
@@ -99,11 +135,12 @@ export function evaluateTrailingRatchet({
   const close = Number(currentClose || high);
   const entry = position.entryPrice;
   const initialStop = position.initialStopLoss || (entry * 0.95);
-  const levels = calculateRatchetLevels(entry, initialStop);
+  const levels = calculateRatchetLevels(entry, initialStop, position.shares);
 
   let currentStop = position.currentStopLoss || initialStop;
   let stage: RatchetStage = position.ratchetStage || 'INITIAL_RISK';
   let takePartial = false;
+  let breakevenRatchetedThisBar = false;
   let partialQty = 0;
   let closed = false;
   let exitPx: number | undefined;
@@ -152,17 +189,18 @@ export function evaluateTrailingRatchet({
     }
   }
 
-  // ── Step 3: Check Breakeven Armor Trigger (+1.0R Gain) ──
-  else if (stage === 'INITIAL_RISK' && high >= (entry + levels.rAmount)) {
+  // ── Step 3: Check Breakeven Armor Trigger (+1.0R Gain AND cleared statutory breakeven) ──
+  else if (stage === 'INITIAL_RISK' && high >= Math.max(entry + levels.rAmount, levels.breakevenPrice)) {
     currentStop = Math.max(currentStop, levels.breakevenPrice);
     stage = 'BREAKEVEN_LOCKED';
+    breakevenRatchetedThisBar = true;
     notes.push(`Reached +1.0R gain (Rs. ${entry + levels.rAmount}). Stop-loss ratcheted to Breakeven Armor (Rs. ${levels.breakevenPrice}).`);
   }
 
   // ── Step 4: Check Stop-Loss Trigger ──
-  // Note: If Target 1 partial profit was banked on this bar, the runner's elevated stop-loss protects subsequent price action,
-  // not retroactively triggered by the bar's low that preceded the breakout to Target 1.
-  if (!takePartial && low <= currentStop) {
+  // Note: If Target 1 partial profit or Breakeven Armor was armed on this bar, the newly elevated stop protects
+  // subsequent bars rather than retroactively triggering on this bar's pre-rally low.
+  if (!takePartial && !breakevenRatchetedThisBar && low <= currentStop) {
     if (isSettledInDemat) {
       closed = true;
       exitPx = Math.min(currentStop, close);

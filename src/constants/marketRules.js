@@ -434,7 +434,7 @@ export function getMarketRulesAuditInventory() {
       isVerified: true
     },
     {
-      rule: 'Index Two/Three-Tier Circuit Breakers (4%, 5%, 6%)',
+      rule: 'Index Two-Tier Circuit Breakers (5%, 8%)',
       status: CIRCUIT_LIMITS.status,
       citation: CIRCUIT_LIMITS.citation,
       isVerified: true

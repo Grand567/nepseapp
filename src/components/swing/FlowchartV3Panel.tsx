@@ -36,8 +36,9 @@ interface DualTierCandidate {
   symbol: string;
   companyName?: string;
   sector?: string;
-  tier: 'TIER_1_SNIPER' | 'TIER_2_BALANCED';
+  tier: 'TIER_1_SNIPER' | 'TIER_2_BALANCED' | 'TIER_3_BULL_COIL';
   tierBadge: string;
+  allocationLabel?: string;
   backtestWinRatePct: number;
   profitFactor: number;
   score: number;
@@ -248,11 +249,26 @@ export function FlowchartV3Panel({ onSelectSymbol = null, onSelectStock = null }
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="font-mono text-sm font-black text-white">{dc.symbol}</span>
-                          <span className="rounded bg-indigo-500/25 px-1.5 py-0.5 text-[10px] font-bold text-indigo-200">
-                            {dc.tier === 'TIER_1_SNIPER' ? 'Sniper 87.5%' : 'Dual-Tier 75.0%'}
+                          <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                            dc.tier === 'TIER_1_SNIPER'
+                              ? 'bg-emerald-500/25 text-emerald-200'
+                              : dc.tier === 'TIER_3_BULL_COIL'
+                                ? 'bg-amber-500/25 text-amber-200'
+                                : 'bg-indigo-500/25 text-indigo-200'
+                          }`}>
+                            {dc.tier === 'TIER_1_SNIPER'
+                              ? 'Sniper 87.5%'
+                              : dc.tier === 'TIER_3_BULL_COIL'
+                                ? 'Bull Coil 50%'
+                                : 'Dual-Tier 75.0%'}
                           </span>
+                          {dc.allocationLabel && (
+                            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-300 border border-slate-700">
+                              {dc.allocationLabel}
+                            </span>
+                          )}
                         </div>
                         <div className="text-[10px] text-slate-400 truncate max-w-[190px]">{dc.sector} • EPS {dc.eps}</div>
                       </div>

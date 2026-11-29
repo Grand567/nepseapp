@@ -62,6 +62,12 @@ import { toggleWatchlist, isWatched } from '../utils/watchlist';
 import { generateEntryExitPlan } from '../utils/setupAnalyzer';
 import { isActionableBuySignal } from '../utils/guruEngine';
 import { NEPSE_RULES, getCircuitLimits } from '../utils/nepseRules.js';
+import {
+  SNIPER_STOCK_TAB_IDS,
+  getSniperFocusMode,
+  setSniperFocusMode,
+  SNIPER_MODE_EVENT,
+} from '../utils/sniperModePreference.js';
 import { FundamentalValuationCard } from './analyzer/FundamentalValuationCard';
 import { getSectorBenchmark } from '../utils/fundamentals';
 import { adjustPricesForCorporateActions } from '../utils/priceAdjustment';
@@ -1411,13 +1417,36 @@ export default function StockDetailModal({
     if (!tabName) return '';
     return tabName === 'broker' ? 'broker_analysis' : tabName;
   };
-  const [activeTab, setActiveTab] = useState(() => normalizeModalTab(typeof stock === 'object' ? stock?.initialTab : '') || normalizeModalTab(initialTab) || 'overview');
-  const [tabCategory, setTabCategory] = useState('all'); // 'all' | 'trading' | 'financials' | 'tools'
+  const [activeTab, setActiveTab] = useState(() => {
+    const requested = normalizeModalTab(typeof stock === 'object' ? stock?.initialTab : '') || normalizeModalTab(initialTab);
+    if (requested) return requested;
+    return getSniperFocusMode() ? SNIPER_STOCK_TAB_IDS[0] : 'overview';
+  });
+  const [tabCategory, setTabCategory] = useState(() => {
+    const requested = normalizeModalTab(typeof stock === 'object' ? stock?.initialTab : '') || normalizeModalTab(initialTab);
+    if (requested && !SNIPER_STOCK_TAB_IDS.includes(requested)) return 'all';
+    return getSniperFocusMode() ? 'sniper' : 'all';
+  }); // 'all' | 'sniper' | 'trading' | 'financials' | 'tools'
+
+  useEffect(() => {
+    const onSniperModeChanged = (e) => {
+      const enabled = e?.detail && typeof e.detail.enabled === 'boolean' ? e.detail.enabled : getSniperFocusMode();
+      setTabCategory(enabled ? 'sniper' : 'all');
+      if (enabled) {
+        setActiveTab((prev) => (SNIPER_STOCK_TAB_IDS.includes(prev) ? prev : SNIPER_STOCK_TAB_IDS[0]));
+      }
+    };
+    window.addEventListener(SNIPER_MODE_EVENT, onSniperModeChanged);
+    return () => window.removeEventListener(SNIPER_MODE_EVENT, onSniperModeChanged);
+  }, []);
 
   useEffect(() => {
     const requested = normalizeModalTab(typeof stock === 'object' ? stock?.initialTab : '') || normalizeModalTab(initialTab);
     if (requested) {
       setActiveTab(requested);
+      if (!SNIPER_STOCK_TAB_IDS.includes(requested)) {
+        setTabCategory('all');
+      }
     }
   }, [stock?.symbol, stock?.initialTab, initialTab]);
   const tabBarRef = useRef(null);
@@ -3684,6 +3713,7 @@ export default function StockDetailModal({
   // ── Category Definitions for Organized Navigation (Share Hub, Zerodha Kite & Groww Reference) ──
   const tabCategories = useMemo(() => [
     { id: 'all', label: 'All Tabs', count: 13 },
+    { id: 'sniper', label: '⚡ 7–10D Sniper', count: SNIPER_STOCK_TAB_IDS.length },
     { id: 'trading', label: '⚡ Trading & Flow', count: 7 },
     { id: 'financials', label: '📑 Financials', count: 4 },
     { id: 'tools', label: '🧠 Analytics & AI', count: 2 }
@@ -3791,6 +3821,11 @@ export default function StockDetailModal({
 
   const displayedTabs = useMemo(() => {
     if (tabCategory === 'all') return allTabs;
+    if (tabCategory === 'sniper') {
+      return SNIPER_STOCK_TAB_IDS
+        .map(id => allTabs.find(t => t.id === id))
+        .filter(Boolean);
+    }
     return allTabs.filter(t => t.category === tabCategory);
   }, [tabCategory, allTabs]);
 
@@ -4055,11 +4090,21 @@ export default function StockDetailModal({
               type="button"
               onClick={() => {
                 setTabCategory(cat.id);
-                if (cat.id !== 'all') {
-                  const match = allTabs.find(t => t.category === cat.id);
-                  const isCurrentInCat = allTabs.find(t => t.id === activeTab)?.category === cat.id;
-                  if (!isCurrentInCat && match) {
-                    setActiveTab(match.id);
+                if (cat.id === 'sniper') {
+                  setSniperFocusMode(true);
+                  if (!SNIPER_STOCK_TAB_IDS.includes(activeTab)) {
+                    setActiveTab(SNIPER_STOCK_TAB_IDS[0]);
+                  }
+                } else {
+                  if (cat.id === 'all' && getSniperFocusMode()) {
+                    setSniperFocusMode(false);
+                  }
+                  if (cat.id !== 'all') {
+                    const match = allTabs.find(t => t.category === cat.id);
+                    const isCurrentInCat = allTabs.find(t => t.id === activeTab)?.category === cat.id;
+                    if (!isCurrentInCat && match) {
+                      setActiveTab(match.id);
+                    }
                   }
                 }
               }}
@@ -5094,15 +5139,17 @@ export default function StockDetailModal({
                 const masterOrderFlowVeto = evaluateOrderFlowVeto(realBrokerAnalysis || d?.realBrokerAnalysis, d);
                 const brokerDumping = masterOrderFlowVeto.isVetoed || Boolean(realBrokerAnalysis?.adSignal === 'Distribution' && (realBrokerAnalysis?.adRatio || 0) < -0.05);
                 const brokerAccum = !masterOrderFlowVeto.isVetoed && Boolean(realBrokerAnalysis?.adSignal === 'Accumulation' && !brokerDumping);
+                const isQuietInstitutionalRetest = brokerAccum && rvolNow <= 0.75 && pChangeNow >= -2.0 && pChangeNow <= 3.5;
                 let zoneSignal = 'NEUTRAL';
                 if (brokerDumping || (pChangeNow >= 8 && rvolNow < 1.2)) zoneSignal = 'AVOID';
                 else if (brokerAccum && rvolNow >= 1.3 && pChangeNow >= 0) zoneSignal = 'BUY';
                 else if (rvolNow >= 1.4 && pChangeNow >= 2) zoneSignal = 'BUY';
+                else if (isQuietInstitutionalRetest) zoneSignal = 'HOLD';
                 else if (pChangeNow <= -3 && !brokerAccum) zoneSignal = 'AVOID';
                 else if (brokerAccum || rvolNow >= 1.1) zoneSignal = 'HOLD';
-                const consensusBuy = !masterOrderFlowVeto.isVetoed && eeIsBuy && (zoneSignal === 'BUY' || zoneSignal === 'NEUTRAL');
+                const consensusBuy = !masterOrderFlowVeto.isVetoed && eeIsBuy && (zoneSignal === 'BUY' || zoneSignal === 'NEUTRAL' || isQuietInstitutionalRetest);
                 const consensusAvoid = masterOrderFlowVeto.isVetoed || eeIsAvoid || (eeIsHold && zoneSignal === 'AVOID') || (eeIsBuy && zoneSignal === 'AVOID');
-                const conflictDetected = !masterOrderFlowVeto.isVetoed && ((eeIsBuy && zoneSignal === 'AVOID') || (eeIsAvoid && zoneSignal === 'BUY'));
+                const conflictDetected = !masterOrderFlowVeto.isVetoed && !isQuietInstitutionalRetest && ((eeIsBuy && zoneSignal === 'AVOID') || (eeIsAvoid && zoneSignal === 'BUY'));
                 const setupQuality = masterOrderFlowVeto.isVetoed ? Math.min(entryExitPlan?.setupScore || 0, 30) : (entryExitPlan?.setupScore || 0);
                 let label = 'HOLD / OBSERVE'; let sublabel = 'Awaiting alignment of all signals before entry.';
                 let bg = 'rgba(245, 158, 11, 0.09)'; let border = 'rgba(245, 158, 11, 0.35)'; let color = '#fbbf24'; let icon = '🔵';
@@ -5119,8 +5166,14 @@ export default function StockDetailModal({
                   bg = 'rgba(244, 63, 94, 0.09)'; border = 'rgba(244, 63, 94, 0.35)'; color = '#f43f5e'; icon = '🔴';
                 } else if (consensusBuy) {
                   label = setupQuality >= 75 ? 'STRONG BUY — ENTER NOW' : 'BUY / ACCUMULATE';
-                  sublabel = `Setup Quality ${setupQuality}/100 · Technical setup and broker accumulation aligned.`;
+                  sublabel = isQuietInstitutionalRetest
+                    ? `Setup Quality ${setupQuality}/100 · Quiet low-volume institutional retest (RVOL ${rvolNow.toFixed(2)}x) aligned with 87.5% WR Sniper pullback.`
+                    : `Setup Quality ${setupQuality}/100 · Technical setup and broker accumulation aligned.`;
                   bg = 'rgba(16, 185, 129, 0.09)'; border = 'rgba(16, 185, 129, 0.35)'; color = '#10B981'; icon = '🟢';
+                } else if (isQuietInstitutionalRetest) {
+                  label = '🎯 QUIET RETEST / SNIPER WATCH';
+                  sublabel = `Smart money accumulating on dried volume (RVOL ${rvolNow.toFixed(2)}x ≤ 0.75x). Verify 15D Gross Retention ≥ 50% in Broker Flow tab for Dual-Tier Sniper entry.`;
+                  bg = 'rgba(16, 185, 129, 0.08)'; border = 'rgba(16, 185, 129, 0.35)'; color = '#34d399'; icon = '🎯';
                 } else if (brokerAccum && eeIsHold) {
                   label = 'ACCUMULATE ON PULLBACK';
                   sublabel = 'Smart money accumulating float. Buy strictly near support dips — avoid chasing.';

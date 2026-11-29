@@ -13,6 +13,7 @@ import {
   type PaperPosition,
   type RatchetEvaluationResult
 } from '../../src/utils/signals/trailingRatchetEngine.ts';
+import { calculateRoundTripNetReturn } from '../../src/constants/marketRules.js';
 
 describe('Trailing Stop-Loss Ratchet Engine', () => {
   const basePosition: PaperPosition = {
@@ -134,5 +135,41 @@ describe('Trailing Stop-Loss Ratchet Engine', () => {
     assert.equal(res.isClosed, true);
     assert.equal(res.exitReason, 'TARGET_2_HIT');
     assert.equal(res.ratchetStage, 'RUNNER_COMPLETED');
+  });
+
+  it('guarantees canonical statutory netProfitNpr >= 0 at breakevenPrice for Rs. 1,00,000 and Rs. 10,000 lots', () => {
+    // 1. Standard Rs. 1,00,000 lot (250 shares @ Rs. 400)
+    const levels1L = (calculateRatchetLevels as any)(400, 386, 250);
+    const rt1L = calculateRoundTripNetReturn({
+      buyPrice: 400,
+      sellPrice: levels1L.breakevenPrice,
+      quantity: 250,
+      holdingDays: 7
+    });
+    assert.ok(rt1L.netProfitNpr >= 0, `Rs. 1L lot breakeven (${levels1L.breakevenPrice}) netProfit=${rt1L.netProfitNpr} must be >= 0`);
+
+    // 2. Small Rs. 10,000 lot (50 shares @ Rs. 200, includes Rs. 50 DP drag + 0.36% Tier-1 slab)
+    const levels10k = (calculateRatchetLevels as any)(200, 193, 50);
+    const rt10k = calculateRoundTripNetReturn({
+      buyPrice: 200,
+      sellPrice: levels10k.breakevenPrice,
+      quantity: 50,
+      holdingDays: 7
+    });
+    assert.ok(rt10k.netProfitNpr >= 0, `Rs. 10k lot breakeven (${levels10k.breakevenPrice}) netProfit=${rt10k.netProfitNpr} must be >= 0`);
+    assert.equal(Math.round(levels10k.breakevenPrice * 10) / 10, levels10k.breakevenPrice, 'Breakeven must align to Rs. 0.10 NEPSE tick');
+  });
+
+  it('does not retroactively stop out on the same bar that arms BREAKEVEN_LOCKED after T+2', () => {
+    const res = evaluateTrailingRatchet({
+      position: { ...basePosition, holdSessions: 2 },
+      currentHigh: 526,
+      currentLow: 502,
+      currentClose: 522,
+      holdSessions: 2
+    });
+    assert.equal(res.ratchetStage, 'BREAKEVEN_LOCKED');
+    assert.equal(res.isClosed, false, 'Pre-breakout low must not trigger newly armed breakeven stop on the same bar');
+    assert.ok(res.newStopLoss >= 506);
   });
 });

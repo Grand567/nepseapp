@@ -84,7 +84,9 @@ const testFiles = [
   'phase2RoutesAndTelegram.test.mjs',
   'phase3CloudSyncAndStorage.test.mjs',
   'phase4Standardization.test.mjs',
-  'phase5DashboardStockAndServices.test.mjs'
+  'phase5DashboardStockAndServices.test.mjs',
+  'sniper7to10dConsolidation.test.mjs',
+  'adaptive3TierSizingLadder.test.mjs'
 ];
 
 console.log('====================================================');

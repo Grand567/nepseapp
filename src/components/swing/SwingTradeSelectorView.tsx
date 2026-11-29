@@ -35,6 +35,7 @@ export default function SwingTradeSelectorView({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedStockForAudit, setSelectedStockForAudit] = useState<string>('ALL');
   const [expandedScrip, setExpandedScrip] = useState<string | null>(null);
+  const [showLegacy7Gate, setShowLegacy7Gate] = useState<boolean>(false);
 
   const equityStocks = useMemo(() => {
     return (Array.isArray(stocks) ? stocks : []).filter(s => s && s.symbol && isPureNepseEquity(s));
@@ -168,43 +169,7 @@ export default function SwingTradeSelectorView({
           <span>बन्द गर्नुहोस् (Back)</span>
         </button>
       )}
-      {/* 1. OFFICIAL FIDUCIARY VERDICT BANNER */}
-      <div className="rounded-2xl border-2 border-rose-500/50 bg-rose-950/30 p-5 shadow-xl backdrop-blur-md">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="space-y-2">
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-3.5 w-3.5 rounded-full bg-rose-500 animate-pulse" />
-              <span className="text-xs font-black tracking-widest uppercase text-rose-400 bg-rose-500/10 px-2.5 py-1 rounded-md border border-rose-500/20">
-                OFFICIAL FIDUCIARY VERDICT
-              </span>
-              <span className="text-xs font-bold text-amber-300 bg-amber-500/10 px-2.5 py-1 rounded-md border border-amber-500/20">
-                🔬 PAPER-TRADING MODE ONLY
-              </span>
-            </div>
-            <h1 className="text-xl sm:text-2xl font-black text-white tracking-tight">
-              🔴 NO EDGE: do not trade this system
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-300 max-w-3xl leading-relaxed">
-              Multi-year walk-forward backtesting across 40 closed trades with strict statutory frictions (5-tier broker commission, SEBON 0.015%, DP fee Rs. 25, 5.0% ST / 3.75% LT CGT) produced a <strong className="text-rose-300 font-bold">Profit Factor of 0.45x</strong> and net loss of <strong className="text-rose-300 font-bold">-Rs. 226,739.06</strong>. Per fiduciary protocol, this strategy is locked into simulation mode until empirical edge exceeds 1.25x across 200+ samples.
-            </p>
-          </div>
-          <div className="flex flex-col items-start md:items-end justify-center bg-slate-900/80 p-3 rounded-xl border border-slate-800 shrink-0">
-            <span className="text-[11px] text-slate-400 font-medium">Validation Status</span>
-            <span className="text-sm font-black text-rose-400">UNPROVEN / NEGATIVE EDGE</span>
-            <span className="text-[10px] text-slate-400 mt-1">Sample N = 40 (Min required: 200)</span>
-          </div>
-        </div>
-
-        {/* Mandatory Research & Loss Warning */}
-        <div className="mt-4 pt-3 border-t border-rose-500/20 flex items-start gap-2 text-xs text-amber-200/90">
-          <AlertTriangle size={15} className="shrink-0 mt-0.5 text-amber-400" />
-          <span>
-            <strong>Mandatory Fiduciary Warning:</strong> Research and education tool only. Not financial advice. Past simulated performance does not guarantee future live returns. NEPSE swing trading carries significant cost drag and real capital loss risk.
-          </span>
-        </div>
-      </div>
-
-      {/* 2. SUB-VIEW NAVIGATION TABS */}
+      {/* 1. SUB-VIEW NAVIGATION TABS (Empirically Validated Dual-Tier & Flowchart v3.0 First) */}
       <div className="flex border-b border-slate-800 gap-2 overflow-x-auto pb-1">
         <button
           onClick={() => setActiveTab('top-picks')}
@@ -215,7 +180,7 @@ export default function SwingTradeSelectorView({
           }`}
         >
           <Target size={16} className={activeTab === 'top-picks' ? 'text-emerald-400' : 'text-slate-400'} />
-          Top Picks (Live 7-Gate Shortlist)
+          7–10D Sniper & Flowchart v3.0
         </button>
         <button
           onClick={() => setActiveTab('backtest-audit')}
@@ -226,7 +191,7 @@ export default function SwingTradeSelectorView({
           }`}
         >
           <BarChart3 size={16} className={activeTab === 'backtest-audit' ? 'text-rose-400' : 'text-slate-400'} />
-          Backtest Audit & Walk-Forward
+          Legacy 7-Gate Audit (NO EDGE)
         </button>
         <button
           onClick={() => setActiveTab('paper-trading')}
@@ -242,11 +207,29 @@ export default function SwingTradeSelectorView({
       </div>
 
       {/* ═══════════════════════════════════════════════════════════════════
-          TAB 1: TOP PICKS (LIVE 7-GATE SHORTLIST)
+          TAB 1: 7–10D SNIPER & FLOWCHART v3.0
       ═══════════════════════════════════════════════════════════════════ */}
       {activeTab === 'top-picks' && (
         <div className="space-y-6">
           <FlowchartV3Panel onSelectStock={onSelectStock} />
+
+          <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="text-xs text-slate-400">
+              <strong className="text-slate-200">Deprecated Legacy 7-Gate Breakout Inspector:</strong> Audited at 0.45x Profit Factor (archived in tab 2). Expand only for historical gate inspection.
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowLegacy7Gate(v => !v)}
+              className="px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 transition cursor-pointer shrink-0"
+            >
+              {showLegacy7Gate
+                ? 'Hide Legacy 7-Gate Inspector'
+                : 'Show Legacy 7-Gate Inspector (Deprecated Breakout Rules — 0.45x PF)'}
+            </button>
+          </div>
+
+          {showLegacy7Gate && (
+          <>
 
           {/* Gate 2: Market Regime Status Bar */}
           <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
@@ -460,6 +443,8 @@ export default function SwingTradeSelectorView({
               })}
             </div>
           </div>
+          </>
+          )}
         </div>
       )}
 
@@ -468,6 +453,41 @@ export default function SwingTradeSelectorView({
       ═══════════════════════════════════════════════════════════════════ */}
       {activeTab === 'backtest-audit' && (
         <div className="space-y-6">
+          {/* LEGACY 7-GATE BREAKOUT SYSTEM — OFFICIAL FIDUCIARY VERDICT BANNER */}
+          <div className="rounded-2xl border-2 border-rose-500/50 bg-rose-950/30 p-5 shadow-xl backdrop-blur-md">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="space-y-2">
+                <div className="flex items-center gap-2.5">
+                  <span className="flex h-3.5 w-3.5 rounded-full bg-rose-500 animate-pulse" />
+                  <span className="text-xs font-black tracking-widest uppercase text-rose-400 bg-rose-500/10 px-2.5 py-1 rounded-md border border-rose-500/20">
+                    LEGACY 7-GATE BREAKOUT SYSTEM — OFFICIAL FIDUCIARY VERDICT
+                  </span>
+                  <span className="text-xs font-bold text-amber-300 bg-amber-500/10 px-2.5 py-1 rounded-md border border-amber-500/20">
+                    🔬 PAPER-TRADING MODE ONLY
+                  </span>
+                </div>
+                <h1 className="text-xl sm:text-2xl font-black text-white tracking-tight">
+                  🔴 NO EDGE: do not trade this system
+                </h1>
+                <p className="text-xs sm:text-sm text-slate-300 max-w-3xl leading-relaxed">
+                  Multi-year walk-forward backtesting of the legacy Day-1 Breakout 7-Gate rules across 40 closed trades with strict statutory frictions (5-tier broker commission, SEBON 0.015%, DP fee Rs. 25, 5.0% ST / 3.75% LT CGT) produced a <strong className="text-rose-300 font-bold">Profit Factor of 0.45x</strong> and net loss of <strong className="text-rose-300 font-bold">-Rs. 226,739.06</strong>. Use the empirically validated Dual-Tier Sniper (87.5% WR) &amp; Flowchart v3.0 in Tab 1 instead.
+                </p>
+              </div>
+              <div className="flex flex-col items-start md:items-end justify-center bg-slate-900/80 p-3 rounded-xl border border-slate-800 shrink-0">
+                <span className="text-[11px] text-slate-400 font-medium">Legacy Validation Status</span>
+                <span className="text-sm font-black text-rose-400">UNPROVEN / NEGATIVE EDGE</span>
+                <span className="text-[10px] text-slate-400 mt-1">Sample N = 40 (Min required: 200)</span>
+              </div>
+            </div>
+
+            {/* Mandatory Research & Loss Warning */}
+            <div className="mt-4 pt-3 border-t border-rose-500/20 flex items-start gap-2 text-xs text-amber-200/90">
+              <AlertTriangle size={15} className="shrink-0 mt-0.5 text-amber-400" />
+              <span>
+                <strong>Mandatory Fiduciary Warning:</strong> Research and education tool only. Not financial advice. Past simulated performance does not guarantee future live returns. NEPSE swing trading carries significant cost drag and real capital loss risk.
+              </span>
+            </div>
+          </div>
           {/* Executive Metrics Overview */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
