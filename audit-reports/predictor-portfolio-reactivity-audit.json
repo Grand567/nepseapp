@@ -1,115 +1,12 @@
 {
-  "auditedAt": "2026-11-30T10:00:19.758Z",
+  "auditedAt": "2026-11-30T14:48:50.994Z",
   "groundTruthDate": "2026-11-30",
   "summary": {
     "totalChecks": 20,
-    "passedCount": 17,
-    "flaggedCount": 3
+    "passedCount": 20,
+    "flaggedCount": 0
   },
-  "flagged": [
-    {
-      "hub": "Predictor",
-      "section": "Index Predictor",
-      "control": "Sync Button Refetch & API Health",
-      "passed": false,
-      "changedDom": true,
-      "apiCallsTriggered": [
-        "GET 200 /api/predict/sentiment",
-        "GET 200 /api/predict/macro",
-        "GET 200 /api/today-prices?date=2026-11-27",
-        "GET 200 /api/predict/nepse?date=2026-11-27",
-        "GET 200 /api/predict/sentiment",
-        "GET 200 /api/predict/stocks?preset=PRESET_A_BASELINE&date=2026-11-27",
-        "GET 200 /api/predict/nepse",
-        "GET 200 /api/predict/macro",
-        "GET 200 /api/predict/stocks?preset=PRESET_A_BASELINE",
-        "GET 200 /api/predict/sentiment",
-        "GET 200 /api/diagnostics/CITY?days=30",
-        "GET 200 /api/broker-analysis/summary-map",
-        "GET 200 /api/broker-analysis/summary-map?date=2026-11-27",
-        "GET 200 /api/predict/nepse",
-        "GET 200 /api/predict/stocks?preset=PRESET_A_BASELINE"
-      ],
-      "apiErrors": [
-        "CONSOLE: Access to fetch at 'https://merolagani.com/NewsList.aspx?popular=true' from origin 'http://127.0.0.1:3005' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource.",
-        "CONSOLE: Failed to load resource: net::ERR_FAILED",
-        "CONSOLE: Access to fetch at 'https://merolagani.com/NewsList.aspx' from origin 'http://127.0.0.1:3005' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource.",
-        "CONSOLE: Failed to load resource: net::ERR_FAILED",
-        "CONSOLE: Access to fetch at 'https://merolagani.com/NewsList.aspx?id=25&type=latest' from origin 'http://127.0.0.1:3005' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource.",
-        "CONSOLE: Failed to load resource: net::ERR_FAILED",
-        "CONSOLE: Access to fetch at 'https://merolagani.com/NewsList.aspx?id=17&type=latest' from origin 'http://127.0.0.1:3005' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource.",
-        "CONSOLE: Failed to load resource: net::ERR_FAILED",
-        "CONSOLE: Access to fetch at 'https://merolagani.com/AnnouncementList.aspx' from origin 'http://127.0.0.1:3005' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource.",
-        "CONSOLE: Failed to load resource: net::ERR_FAILED"
-      ],
-      "abortedRequestsCount": 6,
-      "externalOfflineNotes": [],
-      "formatBugs": [],
-      "stuckSpinners": 0,
-      "zeroDimCharts": 0,
-      "details": "Sync clicked cleanly, triggered 5 API calls: /api/diagnostics/CITY?days=30, /api/broker-analysis/summary-map, /api/broker-analysis/summary-map?date=2026-11-27, /api/predict/nepse, /api/predict/stocks?preset=PRESET_A_BASELINE | Errors: CONSOLE: Access to fetch at 'https://merolagani.com/NewsList.aspx?popular=true' from origin 'http://127.0.0.1:3005' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource. ; CONSOLE: Failed to load resource: net::ERR_FAILED ; CONSOLE: Access to fetch at 'https://merolagani.com/NewsList.aspx' from origin 'http://127.0.0.1:3005' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource."
-    },
-    {
-      "hub": "Predictor",
-      "section": "NEPSE Agent (3.1 Pro)",
-      "control": "Initial dossier cards, Popular Scrip Switch (KBL -> NABIL -> CHCL), SQLite Parity & Lang Toggle",
-      "passed": false,
-      "changedDom": true,
-      "apiCallsTriggered": [
-        "GET 200 /api/predict/sentiment",
-        "GET 200 /api/predict/macro",
-        "GET 200 /api/diagnostics/MMKJL?days=30",
-        "GET 200 /api/price-history/MMKJL?length=500",
-        "GET 200 /api/agent/stock/NTC",
-        "GET 200 /api/agent/stock/NTC",
-        "GET 200 /api/dividend-history/MMKJL",
-        "GET 200 /api/dividend-history/MMKJL",
-        "GET 200 /api/dividend-history/LBBL",
-        "GET 200 /api/price-history/LBBL?length=500",
-        "GET 200 /api/diagnostics/LBBL?days=30",
-        "GET 200 /api/dividend-history/LBBL",
-        "GET 200 /api/diagnostics/NMBHF2?days=30",
-        "GET 200 /api/price-history/NMBHF2?length=500",
-        "GET 200 /api/market-indices"
-      ],
-      "apiErrors": [],
-      "abortedRequestsCount": 7,
-      "externalOfflineNotes": [],
-      "formatBugs": [],
-      "stuckSpinners": 0,
-      "zeroDimCharts": 0,
-      "details": "missing=[], nabil=true(ltpMatch=false), chcl=true(ltpMatch=false), lang=true"
-    },
-    {
-      "hub": "Predictor",
-      "section": "Entry/Exit Analyzer",
-      "control": "All 5 sub-tabs, 16 cards, 8 Chart Timeframes (1D..MAX), Symbol Switch (NABIL -> CHCL) & SQLite Parity",
-      "passed": false,
-      "changedDom": true,
-      "apiCallsTriggered": [
-        "GET 200 /api/dividend-history/NABIL",
-        "GET 200 /api/price-history/NABIL?length=500",
-        "GET 200 /api/dividend-history/NABIL",
-        "GET 200 /api/diagnostics/NABIL?days=30",
-        "GET 200 /api/market/summary",
-        "GET 200 /api/dividend-history/NABIL",
-        "GET 200 /api/market/live",
-        "GET 200 /api/nepse/intraday-graph/NABIL",
-        "GET 200 /api/radar/signal-track-record",
-        "GET 200 /api/dividend-history/CHCL",
-        "GET 200 /api/price-history/CHCL?length=500",
-        "GET 200 /api/diagnostics/CHCL?days=30",
-        "GET 200 /api/dividend-history/CHCL"
-      ],
-      "apiErrors": [],
-      "abortedRequestsCount": 2,
-      "externalOfflineNotes": [],
-      "formatBugs": [],
-      "stuckSpinners": 0,
-      "zeroDimCharts": 0,
-      "details": "nabilParity=false, chclParity=true, missingCards=[], tf=8/8(changed=6), symbolSwitch=true"
-    }
-  ],
+  "flagged": [],
   "all": [
     {
       "hub": "Predictor",
@@ -117,12 +14,7 @@
       "control": "Historical Session Date Switcher Support",
       "passed": true,
       "changedDom": true,
-      "apiCallsTriggered": [
-        "GET 200 /api/market/broker-summary",
-        "GET 200 /api/macro/nrb-indicators",
-        "GET 200 /api/predict/stocks?preset=PRESET_A_BASELINE",
-        "GET 200 /api/predict/macro"
-      ],
+      "apiCallsTriggered": [],
       "apiErrors": [],
       "abortedRequestsCount": 1,
       "externalOfflineNotes": [],
@@ -137,7 +29,10 @@
       "control": "Render all Index Predictor cards & sub-cards",
       "passed": true,
       "changedDom": true,
-      "apiCallsTriggered": [],
+      "apiCallsTriggered": [
+        "GET 200 /api/predict/stocks?preset=PRESET_A_BASELINE",
+        "GET 200 /api/prime-pick/daily-verified"
+      ],
       "apiErrors": [],
       "abortedRequestsCount": 0,
       "externalOfflineNotes": [],
@@ -154,7 +49,7 @@
       "changedDom": true,
       "apiCallsTriggered": [],
       "apiErrors": [],
-      "abortedRequestsCount": 2,
+      "abortedRequestsCount": 6,
       "externalOfflineNotes": [],
       "formatBugs": [],
       "stuckSpinners": 0,
@@ -165,74 +60,63 @@
       "hub": "Predictor",
       "section": "Index Predictor",
       "control": "Sync Button Refetch & API Health",
-      "passed": false,
+      "passed": true,
       "changedDom": true,
       "apiCallsTriggered": [
         "GET 200 /api/predict/sentiment",
-        "GET 200 /api/predict/macro",
+        "GET 200 /api/diagnostics/NTC?days=30",
         "GET 200 /api/today-prices?date=2026-11-27",
-        "GET 200 /api/predict/nepse?date=2026-11-27",
-        "GET 200 /api/predict/sentiment",
         "GET 200 /api/predict/stocks?preset=PRESET_A_BASELINE&date=2026-11-27",
-        "GET 200 /api/predict/nepse",
+        "GET 200 /api/predict/nepse?date=2026-11-27",
         "GET 200 /api/predict/macro",
+        "GET 200 /api/predict/sentiment",
+        "GET 200 /api/predict/macro",
+        "GET 200 /api/predict/nepse",
         "GET 200 /api/predict/stocks?preset=PRESET_A_BASELINE",
         "GET 200 /api/predict/sentiment",
-        "GET 200 /api/diagnostics/CITY?days=30",
-        "GET 200 /api/broker-analysis/summary-map",
-        "GET 200 /api/broker-analysis/summary-map?date=2026-11-27",
-        "GET 200 /api/predict/nepse",
-        "GET 200 /api/predict/stocks?preset=PRESET_A_BASELINE"
+        "GET 200 /api/mero/market-summary",
+        "GET 200 /api/broker-analysis/NTC?days=30",
+        "GET 200 /api/mero/market-summary",
+        "GET 200 /api/radar/signal-track-record"
       ],
-      "apiErrors": [
-        "CONSOLE: Access to fetch at 'https://merolagani.com/NewsList.aspx?popular=true' from origin 'http://127.0.0.1:3005' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource.",
-        "CONSOLE: Failed to load resource: net::ERR_FAILED",
-        "CONSOLE: Access to fetch at 'https://merolagani.com/NewsList.aspx' from origin 'http://127.0.0.1:3005' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource.",
-        "CONSOLE: Failed to load resource: net::ERR_FAILED",
-        "CONSOLE: Access to fetch at 'https://merolagani.com/NewsList.aspx?id=25&type=latest' from origin 'http://127.0.0.1:3005' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource.",
-        "CONSOLE: Failed to load resource: net::ERR_FAILED",
-        "CONSOLE: Access to fetch at 'https://merolagani.com/NewsList.aspx?id=17&type=latest' from origin 'http://127.0.0.1:3005' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource.",
-        "CONSOLE: Failed to load resource: net::ERR_FAILED",
-        "CONSOLE: Access to fetch at 'https://merolagani.com/AnnouncementList.aspx' from origin 'http://127.0.0.1:3005' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource.",
-        "CONSOLE: Failed to load resource: net::ERR_FAILED"
-      ],
-      "abortedRequestsCount": 6,
+      "apiErrors": [],
+      "abortedRequestsCount": 28,
       "externalOfflineNotes": [],
       "formatBugs": [],
       "stuckSpinners": 0,
       "zeroDimCharts": 0,
-      "details": "Sync clicked cleanly, triggered 5 API calls: /api/diagnostics/CITY?days=30, /api/broker-analysis/summary-map, /api/broker-analysis/summary-map?date=2026-11-27, /api/predict/nepse, /api/predict/stocks?preset=PRESET_A_BASELINE | Errors: CONSOLE: Access to fetch at 'https://merolagani.com/NewsList.aspx?popular=true' from origin 'http://127.0.0.1:3005' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource. ; CONSOLE: Failed to load resource: net::ERR_FAILED ; CONSOLE: Access to fetch at 'https://merolagani.com/NewsList.aspx' from origin 'http://127.0.0.1:3005' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource."
+      "details": "Sync clicked cleanly, triggered 10 API calls: /api/mero/market-summary, /api/broker-analysis/NTC?days=30, /api/mero/market-summary, /api/radar/signal-track-record, /api/market/broker-summary, /api/predict/nepse"
     },
     {
       "hub": "Predictor",
       "section": "NEPSE Agent (3.1 Pro)",
       "control": "Initial dossier cards, Popular Scrip Switch (KBL -> NABIL -> CHCL), SQLite Parity & Lang Toggle",
-      "passed": false,
+      "passed": true,
       "changedDom": true,
       "apiCallsTriggered": [
-        "GET 200 /api/predict/sentiment",
-        "GET 200 /api/predict/macro",
+        "GET 200 /api/diagnostics/CITY?days=30",
+        "GET 200 /api/dividend-history/CITY",
+        "GET 200 /api/dividend-history/CITY",
+        "GET 200 /api/nepalipaisa/index-live?_t=1796050044332",
+        "GET 200 /api/market-indices",
+        "GET 200 /api/agent/stock/NTC",
+        "GET 200 /api/market/summary",
+        "GET 200 /api/indices",
+        "GET 200 /api/nepse/intraday-graph?_t=1796050044333",
+        "GET 200 /api/agent/stock/NTC",
         "GET 200 /api/diagnostics/MMKJL?days=30",
         "GET 200 /api/price-history/MMKJL?length=500",
-        "GET 200 /api/agent/stock/NTC",
-        "GET 200 /api/agent/stock/NTC",
         "GET 200 /api/dividend-history/MMKJL",
         "GET 200 /api/dividend-history/MMKJL",
-        "GET 200 /api/dividend-history/LBBL",
-        "GET 200 /api/price-history/LBBL?length=500",
-        "GET 200 /api/diagnostics/LBBL?days=30",
-        "GET 200 /api/dividend-history/LBBL",
-        "GET 200 /api/diagnostics/NMBHF2?days=30",
-        "GET 200 /api/price-history/NMBHF2?length=500",
-        "GET 200 /api/market-indices"
+        "GET 200 /api/diagnostics/LBBL?days=30"
       ],
       "apiErrors": [],
-      "abortedRequestsCount": 7,
+      "abortedRequestsCount": 4,
       "externalOfflineNotes": [],
       "formatBugs": [],
       "stuckSpinners": 0,
       "zeroDimCharts": 0,
-      "details": "missing=[], nabil=true(ltpMatch=false), chcl=true(ltpMatch=false), lang=true"
+      "details": "missing=[], nabil=true(ltpMatch=true), chcl=true(ltpMatch=true), lang=true"
     },
     {
       "hub": "Predictor",
@@ -243,14 +127,10 @@
       "apiCallsTriggered": [
         "GET 200 /api/agent/stock/CHCL",
         "GET 200 /api/agent/stock/CHCL",
-        "GET 200 /api/indices",
-        "GET 200 /api/market-indices",
-        "GET 200 /api/nepse/intraday-graph?_t=1796032733196",
-        "GET 200 /api/today-prices",
-        "GET 200 /api/market/summary"
+        "POST 200 /api/agent/analyze"
       ],
       "apiErrors": [],
-      "abortedRequestsCount": 4,
+      "abortedRequestsCount": 0,
       "externalOfflineNotes": [],
       "formatBugs": [],
       "stuckSpinners": 0,
@@ -298,11 +178,11 @@
       "changedDom": true,
       "apiCallsTriggered": [
         "GET 200 /api/predict/macro",
-        "GET 200 /api/predict/nepse",
         "GET 200 /api/predict/sentiment",
-        "GET 200 /api/predict/stocks?preset=PRESET_B_FLOW_HEAVY",
         "GET 200 /api/predict/nepse",
+        "GET 200 /api/predict/stocks?preset=PRESET_B_FLOW_HEAVY",
         "GET 200 /api/predict/macro",
+        "GET 200 /api/predict/nepse",
         "GET 200 /api/predict/sentiment",
         "GET 200 /api/predict/stocks?preset=PRESET_C_MOMENTUM_TREND",
         "GET 200 /api/predict/macro",
@@ -328,10 +208,14 @@
       "passed": true,
       "changedDom": true,
       "apiCallsTriggered": [
+        "GET 200 /api/market/status",
+        "GET 200 /api/today-prices",
+        "GET 200 /api/nepalipaisa/index-live?_t=1796050103389",
         "GET 200 /api/market-indices",
+        "GET 200 /api/market/live",
+        "GET 200 /api/market/summary",
         "GET 200 /api/indices",
-        "GET 200 /api/nepse/intraday-graph?_t=1796032766230",
-        "GET 200 /api/today-prices"
+        "GET 200 /api/nepse/intraday-graph?_t=1796050103392"
       ],
       "apiErrors": [],
       "abortedRequestsCount": 0,
@@ -345,17 +229,16 @@
       "hub": "Predictor",
       "section": "Entry/Exit Analyzer",
       "control": "All 5 sub-tabs, 16 cards, 8 Chart Timeframes (1D..MAX), Symbol Switch (NABIL -> CHCL) & SQLite Parity",
-      "passed": false,
+      "passed": true,
       "changedDom": true,
       "apiCallsTriggered": [
         "GET 200 /api/dividend-history/NABIL",
         "GET 200 /api/price-history/NABIL?length=500",
-        "GET 200 /api/dividend-history/NABIL",
         "GET 200 /api/diagnostics/NABIL?days=30",
-        "GET 200 /api/market/summary",
         "GET 200 /api/dividend-history/NABIL",
-        "GET 200 /api/market/live",
+        "GET 200 /api/dividend-history/NABIL",
         "GET 200 /api/nepse/intraday-graph/NABIL",
+        "GET 200 /api/floorsheet/NABIL?page=1&size=100",
         "GET 200 /api/radar/signal-track-record",
         "GET 200 /api/dividend-history/CHCL",
         "GET 200 /api/price-history/CHCL?length=500",
@@ -363,12 +246,12 @@
         "GET 200 /api/dividend-history/CHCL"
       ],
       "apiErrors": [],
-      "abortedRequestsCount": 2,
+      "abortedRequestsCount": 0,
       "externalOfflineNotes": [],
       "formatBugs": [],
       "stuckSpinners": 0,
       "zeroDimCharts": 0,
-      "details": "nabilParity=false, chclParity=true, missingCards=[], tf=8/8(changed=6), symbolSwitch=true"
+      "details": "nabilParity=true, chclParity=true, missingCards=[], tf=8/8(changed=6), symbolSwitch=true"
     },
     {
       "hub": "Predictor",
@@ -376,7 +259,9 @@
       "control": "Macro Pulse 5 sub-cards, News Headlines & Story Modal",
       "passed": true,
       "changedDom": true,
-      "apiCallsTriggered": [],
+      "apiCallsTriggered": [
+        "GET 200 /api/news/read?url=https%3A%2F%2Fwww.sharesansar.com%2Fnewsdetail%2Fhuman-rights-commission-submits-yearly-report-to-president-paudel-2026-11-30"
+      ],
       "apiErrors": [],
       "abortedRequestsCount": 0,
       "externalOfflineNotes": [],
@@ -392,8 +277,7 @@
       "passed": true,
       "changedDom": true,
       "apiCallsTriggered": [
-        "GET 200 /api/portfolio/tracked-holdings",
-        "GET 200 /api/trading-dates"
+        "GET 200 /api/today-prices?date=2026-11-27"
       ],
       "apiErrors": [],
       "abortedRequestsCount": 0,
@@ -411,12 +295,14 @@
       "changedDom": true,
       "apiCallsTriggered": [],
       "apiErrors": [],
-      "abortedRequestsCount": 1,
-      "externalOfflineNotes": [],
+      "abortedRequestsCount": 0,
+      "externalOfflineNotes": [
+        "POST https://drabyashree-nepse-hub.onrender.com/api/guru/analyze - net::ERR_NAME_NOT_RESOLVED"
+      ],
       "formatBugs": [],
       "stuckSpinners": 0,
       "zeroDimCharts": 0,
-      "details": "AllocSector:ok | chip_In Profit:ok | chip_In Loss:ok | chip_All (:ok | WaccStudio3Tabs:ok | ImportModal3Tabs:ok | GuruAiModal:ok | SyncKeyModal:ok | AddTradeForm:ok"
+      "details": "AllocSector:ok | chip_In Profit:ok | chip_In Loss:ok | chip_All (:ok | WaccStudio3Tabs:ok | ImportModal3Tabs:ok | GuruAiModal:ok | SyncKeyModal:ok | AddTradeForm:ok | OfflineExternal: 1"
     },
     {
       "hub": "Portfolio & IPO",
@@ -425,25 +311,18 @@
       "passed": true,
       "changedDom": true,
       "apiCallsTriggered": [
-        "GET 200 /api/today-prices?date=2026-11-27",
-        "GET 200 /api/market-indices",
-        "GET 200 /api/indices",
-        "GET 200 /api/nepse/intraday-graph?_t=1796032799250",
-        "GET 200 /api/market/summary",
         "GET 200 /api/ipo-result/companies",
-        "GET 200 /api/today-prices",
         "GET 200 /api/ipo-result/companies",
-        "GET 200 /api/market/live",
         "GET 200 /api/ipo/live-listings?refresh=true",
         "GET 200 /api/ipo/live-listings?refresh=true"
       ],
       "apiErrors": [],
-      "abortedRequestsCount": 2,
+      "abortedRequestsCount": 0,
       "externalOfflineNotes": [],
       "formatBugs": [],
       "stuckSpinners": 0,
       "zeroDimCharts": 0,
-      "details": "switchedToCheck=true, kittaCalc=recalculated, companySelect=ok(47_opts)"
+      "details": "switchedToCheck=true, kittaCalc=recalculated, companySelect=ok(7_opts)"
     },
     {
       "hub": "Portfolio & IPO",
@@ -505,7 +384,7 @@
       "formatBugs": [],
       "stuckSpinners": 0,
       "zeroDimCharts": 0,
-      "details": "ipo-current rendered (2444 chars)"
+      "details": "ipo-current rendered (2438 chars)"
     },
     {
       "hub": "Services IPO",
