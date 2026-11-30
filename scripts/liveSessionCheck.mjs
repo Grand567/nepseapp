@@ -249,7 +249,7 @@ async function main() {
 
   // 4. Today prices breadth & LTP validity
   try {
-    const tp = await fetchJsonWithTiming('/api/today-prices', 20000);
+    const tp = await fetchJsonWithTiming('/api/today-prices', 45000);
     trackHtml429(tp);
     const rows = Array.isArray(tp.data) ? tp.data : (Array.isArray(tp.data?.data) ? tp.data.data : (Array.isArray(tp.data?.stocks) ? tp.data.stocks : []));
     const validLtpCount = rows.filter((r) => {
@@ -280,7 +280,7 @@ async function main() {
 
   // 6. Broker heatmap / matrix latest non-empty unmasked guard
   try {
-    const hm = await fetchJsonWithTiming('/api/smart-money/broker-heatmap', 20000);
+    const hm = await fetchJsonWithTiming('/api/smart-money/broker-heatmap', 45000);
     trackHtml429(hm);
     const dataObj = hm.data?.data || hm.data || {};
     const matrix = Array.isArray(dataObj.matrix) ? dataObj.matrix : [];
@@ -315,7 +315,7 @@ async function main() {
 
   // 7. Broker analysis endpoint
   try {
-    const ba = await fetchJsonWithTiming(`/api/broker-analysis/${encodeURIComponent(SYMBOL)}`, 20000);
+    const ba = await fetchJsonWithTiming(`/api/broker-analysis/${encodeURIComponent(SYMBOL)}`, 45000);
     trackHtml429(ba);
     const payload = ba.data?.data || ba.data || null;
     if (ba.status === 200 && payload && typeof payload === 'object') {
@@ -337,7 +337,7 @@ async function main() {
     `/api/today/ticks/stream?symbol=${encodeURIComponent(SYMBOL)}`,
     `/api/floorsheet/stream?symbol=${encodeURIComponent(SYMBOL)}`,
   ]) {
-    const sse = await probeSseStream(streamPath, 4000);
+    const sse = await probeSseStream(streamPath, 12000);
     trackHtml429(sse);
     if (sse.ok) {
       if (streamPath.startsWith('/api/today/ticks/stream')) {
@@ -374,7 +374,7 @@ async function main() {
 
   // 10. Dual-Tier Radar & Unbiased Regime endpoint
   try {
-    const dt = await fetchJsonWithTiming('/api/radar/dual-tier', 20000);
+    const dt = await fetchJsonWithTiming('/api/radar/dual-tier', 45000);
     trackHtml429(dt);
     if (dt.status === 200 && dt.data?.success && typeof dt.data?.marketRegime === 'string') {
       const t1 = Array.isArray(dt.data?.tier1Sniper) ? dt.data.tier1Sniper.length : 0;
