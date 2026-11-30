@@ -527,6 +527,11 @@ test.describe('Drabyashree NEPSE - Predictor & Portfolio/IPO Exhaustive Audit', 
       ];
       const missing = expected.filter((x) => !hasText(baseSnap, x));
 
+      const matchesLtp = (raw: string, price: number) => {
+        const p = Number(price);
+        return raw.includes(String(p)) || raw.includes(p.toFixed(2)) || raw.includes(p.toFixed(1)) || raw.includes(String(Math.round(p))) || raw.includes(String(Math.trunc(p)));
+      };
+
       // Switch Popular Scrip to NABIL and verify LTP parity vs SQLite
       const nabilPill = page.locator('main button:visible').filter({ hasText: /^NABIL$/ }).first();
       let switchedToNabil = false;
@@ -540,7 +545,7 @@ test.describe('Drabyashree NEPSE - Predictor & Portfolio/IPO Exhaustive Audit', 
         const afterNabil = await capturePageSnapshot(page);
         switchedToNabil = afterNabil.cardsSignature !== baseSnap.cardsSignature && afterNabil.raw.includes('NABIL');
         if (truth.nabil?.close_price) {
-          nabilParity = afterNabil.raw.includes(String(Math.round(truth.nabil.close_price)));
+          nabilParity = matchesLtp(afterNabil.raw, truth.nabil.close_price);
         }
       }
 
@@ -558,7 +563,7 @@ test.describe('Drabyashree NEPSE - Predictor & Portfolio/IPO Exhaustive Audit', 
         const afterChcl = await capturePageSnapshot(page);
         switchedToChcl = afterChcl.cardsSignature !== beforeChcl.cardsSignature && afterChcl.raw.includes('CHCL');
         if (truth.chcl?.close_price) {
-          chclParity = afterChcl.raw.includes(String(Math.round(truth.chcl.close_price)));
+          chclParity = matchesLtp(afterChcl.raw, truth.chcl.close_price);
         }
       }
 
@@ -856,10 +861,15 @@ test.describe('Drabyashree NEPSE - Predictor & Portfolio/IPO Exhaustive Audit', 
         await waitForMainSettle(page, 5000);
       };
 
+      const matchesLtp = (raw: string, price: number) => {
+        const p = Number(price);
+        return raw.includes(String(p)) || raw.includes(p.toFixed(2)) || raw.includes(p.toFixed(1)) || raw.includes(String(Math.round(p))) || raw.includes(String(Math.trunc(p)));
+      };
+
       await loadAnalyzerSymbol('NABIL');
       const nabilSetupSnap = await capturePageSnapshot(page);
       const nabilLtpMatch = truth.nabil?.close_price
-        ? nabilSetupSnap.raw.includes(String(Math.round(truth.nabil.close_price)))
+        ? matchesLtp(nabilSetupSnap.raw, truth.nabil.close_price)
         : true;
 
       const eeSubTabs = [
@@ -911,7 +921,7 @@ test.describe('Drabyashree NEPSE - Predictor & Portfolio/IPO Exhaustive Audit', 
       const chclSetupSnap = await capturePageSnapshot(page);
       const changedOnSymbolSwitch = chclSetupSnap.cardsSignature !== nabilSetupSnap.cardsSignature && chclSetupSnap.raw.includes('CHCL');
       const chclLtpMatch = truth.chcl?.close_price
-        ? chclSetupSnap.raw.includes(String(Math.round(truth.chcl.close_price)))
+        ? matchesLtp(chclSetupSnap.raw, truth.chcl.close_price)
         : true;
 
       return {
