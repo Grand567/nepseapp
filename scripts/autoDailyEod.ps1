@@ -62,18 +62,18 @@ try {
   }
   Write-AutoLog "Target settled session: $targetDate (today=$todayIso, isTrading=$($targetInfo.isTrading), nptMins=$($targetInfo.nptMins))" "Cyan"
 
-  # 2. Check if local repo is clean of developer code edits (only data/audit files may be dirty)
-  $dirtyFiles = @(git status --porcelain | ForEach-Object { $_.Substring(3).Trim() })
-  $nonDataDirty = @($dirtyFiles | Where-Object {
+  # 2. Check if tracked code files have uncommitted edits (ignore untracked scratch/recording files and data/audit files)
+  $trackedDirty = @((git diff --name-only) + (git diff --cached --name-only) | Sort-Object -Unique)
+  $nonDataDirty = @($trackedDirty | Where-Object {
     $_ -and
     $_ -notmatch '^(proxy/data/|public/data/|src/data/|audit-reports/|qa/logs/)'
   })
   $canAutoGit = ($nonDataDirty.Count -eq 0)
   if (-not $canAutoGit) {
-    Write-AutoLog "Detected uncommitted code changes ($($nonDataDirty -join ', ')); skipping git pull/commit to keep working tree safe (local sync + R2 upload will still run)." "Yellow"
+    Write-AutoLog "Detected uncommitted tracked code changes ($($nonDataDirty -join ', ')); skipping git pull/commit to keep working tree safe (local sync + R2 upload will still run)." "Yellow"
   } else {
     Write-AutoLog "Pulling latest origin/main updates..." "Gray"
-    git pull --rebase origin main 2>&1 | Out-String | ForEach-Object { if ($_.Trim()) { Add-Content -Path $logPath -Value $_ -Encoding utf8 } }
+    git pull --rebase --autostash origin main 2>&1 | Out-String | ForEach-Object { if ($_.Trim()) { Add-Content -Path $logPath -Value $_ -Encoding utf8 } }
     if ($LASTEXITCODE -ne 0) {
       Write-AutoLog "git pull --rebase had a conflict/error; aborting rebase and continuing local sync." "Yellow"
       git rebase --abort 2>$null
