@@ -160,29 +160,42 @@ async function main() {
 
   // Pre-wake remote HTTPS Render/Worker deployments so Free-tier spin-down (50s+) doesn't cascade-abort Steps 1-4
   const skipWake = process.argv.includes('--no-wake');
+  // Inter-probe delay: add breathing room between checks when CDN/Worker is the target
+  // to avoid Render's WAF 429 rate-limiting rapid sequential probes from the same IP.
+  const IS_CDN = BASE_URL.includes('workers.dev') || BASE_URL.includes('cloudflare');
+  const interProbeDelayMs = IS_CDN ? 1800 : 0;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
   if (!skipWake && BASE_URL.startsWith('https://')) {
     const wakeStart = Date.now();
     let awake = false;
-    while (Date.now() - wakeStart < 70000) {
+    let consecutiveHtml429 = 0;
+    while (Date.now() - wakeStart < 90000) {
       try {
-        const probe = await fetchJsonWithTiming('/api/ping', 8000);
+        const probe = await fetchJsonWithTiming('/api/ping', 10000);
         if (probe.status === 200) {
           awake = true;
+          consecutiveHtml429 = 0;
           if (Date.now() - wakeStart > 3000) {
             console.log(`  [WAKE] Remote proxy awake in ${Math.round((Date.now() - wakeStart) / 1000)}s.\n`);
           }
           break;
         }
         if (probe.status === 429) {
-          await new Promise((r) => setTimeout(r, 5000));
+          consecutiveHtml429++;
+          // Exponential back-off: 5s, 10s, 15s... max 20s between retries
+          const backoff = Math.min(5000 * consecutiveHtml429, 20000);
+          await sleep(backoff);
           continue;
         }
       } catch (_) {}
-      await new Promise((r) => setTimeout(r, 3000));
+      await sleep(3000);
     }
     if (!awake) {
-      console.log('  [WAKE] Warning: /api/ping did not answer HTTP 200 within 70s; running timed probes anyway...\n');
+      console.log('  [WAKE] Warning: /api/ping did not answer HTTP 200 within 90s; running timed probes anyway...\n');
     }
+    // Brief cooldown after wake to let Render's rate-limiter window reset
+    if (IS_CDN) await sleep(3000);
   }
 
   let upstreamHtml429Detected = false;
@@ -206,7 +219,9 @@ async function main() {
   } catch (err) {
     record('FAIL', 'GET /health', err?.message || String(err));
   }
+  await sleep(interProbeDelayMs);
 
+  if (interProbeDelayMs) await sleep(interProbeDelayMs);
   // 2. Market status & cache discipline
   try {
     const st = await fetchJsonWithTiming('/api/market-status', 10000);
@@ -230,6 +245,7 @@ async function main() {
     record('FAIL', 'GET /api/market-status', err?.message || String(err));
   }
 
+  if (interProbeDelayMs) await sleep(interProbeDelayMs);
   // 3. Indices validity & finite NEPSE > 1000
   try {
     const idx = await fetchJsonWithTiming('/api/indices', 15000);
@@ -247,6 +263,7 @@ async function main() {
     record('FAIL', 'GET /api/indices', err?.message || String(err));
   }
 
+  if (interProbeDelayMs) await sleep(interProbeDelayMs);
   // 4. Today prices breadth & LTP validity
   try {
     const tp = await fetchJsonWithTiming('/api/today-prices', 45000);
@@ -265,6 +282,7 @@ async function main() {
     record('FAIL', 'GET /api/today-prices', err?.message || String(err));
   }
 
+  if (interProbeDelayMs) await sleep(interProbeDelayMs);
   // 5. Market depth endpoint responsiveness
   try {
     const md = await fetchJsonWithTiming(`/api/nepse/market-depth/${encodeURIComponent(SYMBOL)}`, 15000);
@@ -278,6 +296,7 @@ async function main() {
     record('FAIL', `GET /api/nepse/market-depth/${SYMBOL}`, err?.message || String(err));
   }
 
+  if (interProbeDelayMs) await sleep(interProbeDelayMs);
   // 6. Broker heatmap / matrix latest non-empty unmasked guard
   try {
     const hm = await fetchJsonWithTiming('/api/smart-money/broker-heatmap', 45000);
@@ -313,6 +332,7 @@ async function main() {
     record('FAIL', 'GET /api/smart-money/broker-heatmap', err?.message || String(err));
   }
 
+  if (interProbeDelayMs) await sleep(interProbeDelayMs);
   // 7. Broker analysis endpoint
   try {
     const ba = await fetchJsonWithTiming(`/api/broker-analysis/${encodeURIComponent(SYMBOL)}`, 45000);
@@ -328,6 +348,7 @@ async function main() {
     record('FAIL', `GET /api/broker-analysis/${SYMBOL}`, err?.message || String(err));
   }
 
+  if (interProbeDelayMs) await sleep(interProbeDelayMs);
   // 8. SSE live stream probes (with strict session_date freshness check on ticks stream)
   const expectedTickSession = isNepseTradingDay(new Date())
     ? formatNptDateIso(new Date())
@@ -354,6 +375,7 @@ async function main() {
     }
   }
 
+  if (interProbeDelayMs) await sleep(interProbeDelayMs);
   // 9. Local broker vault parity spot check (GHL.json latestDate)
   try {
     const ghlPath = path.join(ROOT_DIR, 'proxy', 'data', 'broker_vault', 'GHL.json');
@@ -372,6 +394,7 @@ async function main() {
     record('FAIL', 'Local Vault GHL.json', err?.message || String(err));
   }
 
+  if (interProbeDelayMs) await sleep(interProbeDelayMs);
   // 10. Dual-Tier Radar & Unbiased Regime endpoint
   try {
     const dt = await fetchJsonWithTiming('/api/radar/dual-tier', 45000);
