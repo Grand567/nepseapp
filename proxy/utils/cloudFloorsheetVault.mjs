@@ -689,11 +689,11 @@ export async function uploadLedgerSnapshotToR2(localGzPath) {
     const { bucketName } = getR2Config();
     const stat = fs.statSync(localGzPath);
     const sizeMb = (stat.size / (1024 * 1024)).toFixed(2);
-    const stream = fs.createReadStream(localGzPath);
+    const bodyBuffer = fs.readFileSync(localGzPath);
     await r2Client.send(new PutObjectCommand({
       Bucket: bucketName,
       Key: R2_LEDGER_SNAPSHOT_KEY,
-      Body: stream,
+      Body: bodyBuffer,
       ContentLength: stat.size,
       ContentType: 'application/gzip'
     }));

@@ -41,8 +41,9 @@ export async function fetchMerolaganiNews(force = false) {
     }
   } catch (_) {}
 
-  // Attempt 2: Direct multi-category request (Capacitor Native or Direct Web)
-  try {
+  // Attempt 2: Direct multi-category request (Capacitor Native only; web browsers are blocked by CORS)
+  if (Capacitor.isNativePlatform()) {
+    try {
     const urls = [
       'https://merolagani.com/AnnouncementList.aspx',           // Official Corporate Announcements (Dividends, AGMs, Reports)
       'https://merolagani.com/NewsList.aspx',
@@ -118,6 +119,7 @@ export async function fetchMerolaganiNews(force = false) {
     }
   } catch (err) {
     console.warn('[MerolaganiNews] Scraper fallback failed:', err.message);
+  }
   }
 
   // Do not fabricate placeholder "Today" headlines when live feeds are unreachable
