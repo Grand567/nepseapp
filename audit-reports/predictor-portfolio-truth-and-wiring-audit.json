@@ -1,9 +1,9 @@
 {
-  "auditedAt": "2026-11-29T12:30:40.661Z",
+  "auditedAt": "2026-11-30T09:56:20.614Z",
   "groundTruthDates": {
-    "t0": "2026-11-27",
-    "t1": "2026-11-26",
-    "t2": "2026-11-25"
+    "t0": "2026-11-30",
+    "t1": "2026-11-27",
+    "t2": "2026-11-26"
   },
   "layer1Summary": {
     "total": 11,
@@ -18,56 +18,43 @@
     {
       "area": "Predictor",
       "name": "NEPSE Index Predictor & Multi-Date Query",
-      "date": "2026-11-27 vs 2026-11-26",
+      "date": "2026-11-30 vs 2026-11-27",
       "endpoint": "/api/predict/nepse",
       "passed": true,
       "httpStatus": 200,
-      "timeMs": 533,
+      "timeMs": 19,
       "expectedSummary": {
-        "historicalTested": "2026-11-26"
+        "latestBench": "2026-11-30",
+        "historicalTested": "2026-11-27"
       },
       "actualSummary": {
-        "direction": "up",
-        "confidence": 66,
-        "predictionDate": "2026-11-29",
-        "t1DateReturned": "2026-11-26"
+        "direction": "down",
+        "confidence": 62,
+        "predictionDate": "2026-11-30",
+        "t1DateReturned": "2026-11-27"
       },
       "discrepancies": []
     },
     {
       "area": "Predictor",
       "name": "Composite Stock Screener Presets & Filters",
-      "date": "2026-11-27",
+      "date": "2026-11-30",
       "endpoint": "/api/predict/stocks?preset=...",
       "passed": true,
       "httpStatus": 200,
-      "timeMs": 281,
+      "timeMs": 172,
       "expectedSummary": {
-        "nabilCloseT0": 557,
+        "nabilCloseT0": 557.5,
         "distinctPresets": 3
       },
       "actualSummary": {
         "baseCount": 267,
-        "momFilterCount": 146,
-        "volFilterCount": 53,
+        "momFilterCount": 92,
+        "volFilterCount": 59,
         "catFilterCount": 0,
         "top3Base": [
           {
-            "s": "LSL",
-            "sc": 98
-          },
-          {
-            "s": "SPDL",
-            "sc": 98
-          },
-          {
-            "s": "PMHPL",
-            "sc": 98
-          }
-        ],
-        "top3MomPreset": [
-          {
-            "s": "STC",
+            "s": "NTC",
             "sc": 98
           },
           {
@@ -75,7 +62,21 @@
             "sc": 98
           },
           {
-            "s": "LSL",
+            "s": "BFC",
+            "sc": 98
+          }
+        ],
+        "top3MomPreset": [
+          {
+            "s": "NTC",
+            "sc": 98
+          },
+          {
+            "s": "GBIME",
+            "sc": 98
+          },
+          {
+            "s": "ADBL",
             "sc": 98
           }
         ]
@@ -85,11 +86,11 @@
     {
       "area": "MacroSentiment",
       "name": "NRB Macro Pulse, News Sentiment & Event Flags",
-      "date": "2026-11-27",
+      "date": "2026-11-30",
       "endpoint": "/api/predict/macro + sentiment + events",
       "passed": true,
       "httpStatus": 200,
-      "timeMs": 43,
+      "timeMs": 39,
       "expectedSummary": {
         "sqliteNewsCount": null
       },
@@ -112,41 +113,41 @@
           "status"
         ],
         "newsCount": 18,
-        "sampleHeadline": "Narayangadh–Muglin Rad Closed for Five Hours Daily to Clear "
+        "sampleHeadline": "CG Electronics Revamps Official Website with Integrated Cust"
       },
       "discrepancies": []
     },
     {
       "area": "Agent",
       "name": "NEPSE Agent Dossier & 1D/3D/5D Prediction (NABIL)",
-      "date": "2026-11-27",
+      "date": "2026-11-30",
       "endpoint": "/api/agent/stock/NABIL + /api/stock/NABIL/predict",
       "passed": true,
       "httpStatus": 200,
-      "timeMs": 1297,
+      "timeMs": 1158,
       "expectedSummary": {
-        "sqliteClose": 557
+        "sqliteClose": 557.5
       },
       "actualSummary": {
-        "agentLtp": 557,
+        "agentLtp": 557.5,
         "agentStance": "HOLD / WAIT FOR PULLBACK (NET R:R < 3.0:1)",
-        "setupScore": 67.7
+        "setupScore": 78.4
       },
       "discrepancies": []
     },
     {
       "area": "Agent",
       "name": "NEPSE Agent Dossier & 1D/3D/5D Prediction (CHCL)",
-      "date": "2026-11-27",
+      "date": "2026-11-30",
       "endpoint": "/api/agent/stock/CHCL + /api/stock/CHCL/predict",
       "passed": true,
       "httpStatus": 200,
-      "timeMs": 1888,
+      "timeMs": 10443,
       "expectedSummary": {
-        "sqliteClose": 331
+        "sqliteClose": 329.8
       },
       "actualSummary": {
-        "agentLtp": 331,
+        "agentLtp": 329.8,
         "agentStance": "AVOID ENTRY (ORDER FLOW VETO: Severe Distribution: Top 3 sellers dumped 56.0% of total volume)",
         "setupScore": 35
       },
@@ -155,33 +156,33 @@
     {
       "area": "Agent",
       "name": "NEPSE Agent Dossier & 1D/3D/5D Prediction (KBL)",
-      "date": "2026-11-27",
+      "date": "2026-11-30",
       "endpoint": "/api/agent/stock/KBL + /api/stock/KBL/predict",
       "passed": true,
       "httpStatus": 200,
-      "timeMs": 764,
+      "timeMs": 26735,
       "expectedSummary": {
-        "sqliteClose": 233.1
+        "sqliteClose": 232.4
       },
       "actualSummary": {
-        "agentLtp": 233.1,
+        "agentLtp": 232.4,
         "agentStance": "NO TRADE (GATE 3: UPPER WICK >= 40% BULL TRAP)",
-        "setupScore": 65.2
+        "setupScore": 63.4
       },
       "discrepancies": []
     },
     {
       "area": "EntryExit",
       "name": "OHLCV History, Dividends & Signal Track Record (NEPSE)",
-      "date": "2026-11-27",
+      "date": "2026-11-30",
       "endpoint": "/api/price-history/NEPSE?length=220",
       "passed": true,
       "httpStatus": 200,
-      "timeMs": 24,
+      "timeMs": 29,
       "expectedSummary": {
         "expectedClose": "index-history",
         "requestedBars": 220,
-        "sqliteRowsNabil": 248
+        "sqliteRowsNabil": 249
       },
       "actualSummary": {
         "barCount": 220,
@@ -192,56 +193,56 @@
     {
       "area": "EntryExit",
       "name": "OHLCV History, Dividends & Signal Track Record (NABIL)",
-      "date": "2026-11-27",
+      "date": "2026-11-30",
       "endpoint": "/api/price-history/NABIL?length=500",
       "passed": true,
       "httpStatus": 200,
-      "timeMs": 133,
+      "timeMs": 117,
       "expectedSummary": {
-        "expectedClose": 557,
+        "expectedClose": 557.5,
         "requestedBars": 500,
-        "sqliteRowsNabil": 248
+        "sqliteRowsNabil": 249
       },
       "actualSummary": {
-        "barCount": 248,
-        "latestDate": "2026-11-27"
+        "barCount": 249,
+        "latestDate": "2026-11-30"
       },
       "discrepancies": []
     },
     {
       "area": "EntryExit",
       "name": "OHLCV History, Dividends & Signal Track Record (CHCL)",
-      "date": "2026-11-27",
+      "date": "2026-11-30",
       "endpoint": "/api/price-history/CHCL?length=500",
       "passed": true,
       "httpStatus": 200,
-      "timeMs": 130,
+      "timeMs": 117,
       "expectedSummary": {
-        "expectedClose": 331,
+        "expectedClose": 329.8,
         "requestedBars": 500,
-        "sqliteRowsNabil": 248
+        "sqliteRowsNabil": 249
       },
       "actualSummary": {
-        "barCount": 248,
-        "latestDate": "2026-11-27"
+        "barCount": 249,
+        "latestDate": "2026-11-30"
       },
       "discrepancies": []
     },
     {
       "area": "Portfolio",
       "name": "Today-Prices Multi-Date Parity & Portfolio/Alert APIs",
-      "date": "2026-11-27 vs 2026-11-26",
+      "date": "2026-11-30 vs 2026-11-27",
       "endpoint": "/api/today-prices + /api/portfolio/calculate + telegram/discord status",
       "passed": true,
       "httpStatus": 200,
-      "timeMs": 275,
+      "timeMs": 124,
       "expectedSummary": {
-        "dbNabilT0": 557,
-        "dbNabilT1": 559
+        "dbNabilT0": 557.5,
+        "dbNabilT1": 557
       },
       "actualSummary": {
-        "apiNabilT0": 557,
-        "apiNabilT1": 559,
+        "apiNabilT0": 557.5,
+        "apiNabilT1": 557,
         "calcHoldingsCount": 1,
         "telegramConfigured": true,
         "discordConfigured": false
@@ -255,14 +256,14 @@
       "endpoint": "/api/ipo/live-listings + /api/ipo-result/companies + /api/meroshare/dp-list",
       "passed": true,
       "httpStatus": 200,
-      "timeMs": 121,
+      "timeMs": 47,
       "expectedSummary": {
         "http200Required": true
       },
       "actualSummary": {
         "liveListingsCount": 25,
-        "liveListingsStale": true,
-        "resultCompaniesCount": 7,
+        "liveListingsStale": false,
+        "resultCompaniesCount": 68,
         "dpListStatus": 200
       },
       "discrepancies": []

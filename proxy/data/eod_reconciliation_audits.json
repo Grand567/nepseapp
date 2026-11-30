@@ -1,5 +1,139 @@
 [
   {
+    "tradeDate": "2026-11-30",
+    "reconciledAt": "2026-11-30T09:30:30.282Z",
+    "status": "CERTIFIED_AUTHENTIC",
+    "badge": "🛡️ SEBON / NEPSE 100% PARITY CERTIFIED",
+    "parityPercentage": 100,
+    "contractsCount": 42776,
+    "firstContractNo": "2026113001000001",
+    "lastContractNo": "2026113005011244",
+    "ledgerMetrics": {
+      "totalVolume": 10116988,
+      "totalTurnover": 3997080406,
+      "scripCount": 358
+    },
+    "bhavsaniMetrics": {
+      "totalVolume": 10116988,
+      "totalTurnover": 3997080406,
+      "scripCount": 358
+    },
+    "variances": {
+      "volumeDiff": 0,
+      "turnoverDiff": 0,
+      "scripDiff": 0
+    },
+    "vaultSync": {
+      "archiveIndexSynced": true,
+      "vaultKitta": 10116988,
+      "vaultTrades": 42776
+    },
+    "topScripsAudit": [
+      {
+        "symbol": "CFCL",
+        "trades": 607,
+        "ledgerKitta": 337093,
+        "bhavsaniKitta": 337093,
+        "volumeDelta": 0,
+        "ledgerTurnover": 189319631,
+        "closePrice": 550,
+        "isMatch": true
+      },
+      {
+        "symbol": "LBBL",
+        "trades": 569,
+        "ledgerKitta": 230296,
+        "bhavsaniKitta": 230296,
+        "volumeDelta": 0,
+        "ledgerTurnover": 126301883,
+        "closePrice": 553,
+        "isMatch": true
+      },
+      {
+        "symbol": "CITY",
+        "trades": 1155,
+        "ledgerKitta": 381159,
+        "bhavsaniKitta": 381159,
+        "volumeDelta": 0,
+        "ledgerTurnover": 118469265,
+        "closePrice": 319,
+        "isMatch": true
+      },
+      {
+        "symbol": "GHL",
+        "trades": 533,
+        "ledgerKitta": 328116,
+        "bhavsaniKitta": 328116,
+        "volumeDelta": 0,
+        "ledgerTurnover": 103047798,
+        "closePrice": 313.5,
+        "isMatch": true
+      },
+      {
+        "symbol": "LSL",
+        "trades": 492,
+        "ledgerKitta": 371470,
+        "bhavsaniKitta": 371470,
+        "volumeDelta": 0,
+        "ledgerTurnover": 102091529,
+        "closePrice": 275,
+        "isMatch": true
+      },
+      {
+        "symbol": "HDL",
+        "trades": 479,
+        "ledgerKitta": 73887,
+        "bhavsaniKitta": 73887,
+        "volumeDelta": 0,
+        "ledgerTurnover": 99382064,
+        "closePrice": 1338,
+        "isMatch": true
+      },
+      {
+        "symbol": "PHCL",
+        "trades": 523,
+        "ledgerKitta": 259177,
+        "bhavsaniKitta": 259177,
+        "volumeDelta": 0,
+        "ledgerTurnover": 97987300,
+        "closePrice": 376.9,
+        "isMatch": true
+      },
+      {
+        "symbol": "RSML",
+        "trades": 375,
+        "ledgerKitta": 29296,
+        "bhavsaniKitta": 29296,
+        "volumeDelta": 0,
+        "ledgerTurnover": 80749367,
+        "closePrice": 2755,
+        "isMatch": true
+      },
+      {
+        "symbol": "SBI",
+        "trades": 216,
+        "ledgerKitta": 174707,
+        "bhavsaniKitta": 174707,
+        "volumeDelta": 0,
+        "ledgerTurnover": 76082943,
+        "closePrice": 439.7,
+        "isMatch": true
+      },
+      {
+        "symbol": "ADBL",
+        "trades": 249,
+        "ledgerKitta": 208022,
+        "bhavsaniKitta": 208022,
+        "volumeDelta": 0,
+        "ledgerTurnover": 70954977,
+        "closePrice": 343.9,
+        "isMatch": true
+      }
+    ],
+    "certificationHash": "efee701ffb3598bf492fff370b5b24fd9a31afd3b91f498db9761034b0b06ac8",
+    "summaryNp": "मिति 2026-11-30 को नेप्से आधिकारिक भब्सानी र स्थानीय लेजर बीच १००% डाटा एकरूपता प्रमाणित गरियो। कुल 42,776 कारोबार, 10,116,988 कित्ता, र रु. 399.71 करोडको हिसाबमा शून्य त्रुटि पाइएको छ।"
+  },
+  {
     "tradeDate": "2026-11-26",
     "reconciledAt": "2026-11-26T10:26:35.920Z",
     "status": "CERTIFIED_AUTHENTIC",

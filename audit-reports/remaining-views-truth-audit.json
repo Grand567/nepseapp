@@ -1,6 +1,6 @@
 {
-  "auditedAt": "2026-11-29T12:31:30.027Z",
-  "groundTruthDate": "2026-11-27",
+  "auditedAt": "2026-11-30T09:57:01.427Z",
+  "groundTruthDate": "2026-11-30",
   "layer1Summary": {
     "total": 6,
     "passed": 6,
@@ -17,11 +17,11 @@
       "endpoint": "/api/market-indices",
       "passed": true,
       "httpStatus": 200,
-      "timeMs": 544,
+      "timeMs": 24,
       "actualSummary": {
-        "nepVal": 2628.17,
+        "nepVal": 2616.64,
         "subCount": 13,
-        "asOfDate": "2026-11-29"
+        "asOfDate": "2026-11-30"
       },
       "discrepancies": []
     },
@@ -31,12 +31,12 @@
       "endpoint": "/api/market/top-gainers + top-losers",
       "passed": true,
       "httpStatus": 200,
-      "timeMs": 64,
+      "timeMs": 29,
       "actualSummary": {
         "gainersCount": 10,
         "losersCount": 10,
-        "topGainer": "MANDU",
-        "topLoser": "NICA"
+        "topGainer": "CITY",
+        "topLoser": "SAPIL"
       },
       "discrepancies": []
     },
@@ -46,9 +46,9 @@
       "endpoint": "/api/radar/signal-track-record + dual-tier",
       "passed": true,
       "httpStatus": 200,
-      "timeMs": 9528,
+      "timeMs": 819,
       "actualSummary": {
-        "trackCount": 131,
+        "trackCount": 132,
         "tierACount": 0,
         "primeSymbol": null
       },
@@ -60,11 +60,11 @@
       "endpoint": "/api/today-prices + market-depth + floorsheet",
       "passed": true,
       "httpStatus": 200,
-      "timeMs": 23782,
+      "timeMs": 30984,
       "actualSummary": {
-        "todayCount": 353,
-        "apiNabilLtp": 557,
-        "sqliteNabilT0": 557,
+        "todayCount": 358,
+        "apiNabilLtp": 557.5,
+        "sqliteNabilT0": 557.5,
         "depthOk": true,
         "floorsheetStatus": 200
       },
@@ -76,9 +76,9 @@
       "endpoint": "/api/notifications",
       "passed": true,
       "httpStatus": 200,
-      "timeMs": 105,
+      "timeMs": 4682,
       "actualSummary": {
-        "count": 0
+        "count": 15
       },
       "discrepancies": []
     },
@@ -88,7 +88,7 @@
       "endpoint": "/api/guru/analyze + /api/ai/predict",
       "passed": true,
       "httpStatus": 400,
-      "timeMs": 6480,
+      "timeMs": 2801,
       "actualSummary": {
         "guruEmptyStatus": 400,
         "predictEmptyStatus": 400

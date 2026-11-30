@@ -1,81 +1,88 @@
 {
   "NABIL": {
     "symbol": "NABIL",
+    "ltp": 558,
+    "openPrice": 564,
+    "highPrice": 564,
+    "lowPrice": 557,
+    "previousClose": 557,
+    "volume": 14567,
     "bids": [
       {
-        "price": 549,
-        "quantity": 18,
-        "qty": 18,
+        "price": 557.9,
+        "quantity": 26,
+        "qty": 26,
         "orders": 1
       },
       {
-        "price": 548,
-        "quantity": 82,
-        "qty": 82,
+        "price": 557,
+        "quantity": 80,
+        "qty": 80,
+        "orders": 2
+      },
+      {
+        "price": 556,
+        "quantity": 128,
+        "qty": 128,
         "orders": 4
       },
       {
-        "price": 547.6,
-        "quantity": 2000,
-        "qty": 2000,
+        "price": 555.3,
+        "quantity": 500,
+        "qty": 500,
         "orders": 1
       },
       {
-        "price": 547.5,
-        "quantity": 323,
-        "qty": 323,
-        "orders": 3
-      },
-      {
-        "price": 547.3,
-        "quantity": 120,
-        "qty": 120,
-        "orders": 2
+        "price": 555.1,
+        "quantity": 1000,
+        "qty": 1000,
+        "orders": 1
       }
     ],
     "asks": [
       {
-        "price": 549.8,
-        "quantity": 382,
-        "qty": 382,
+        "price": 558,
+        "quantity": 10,
+        "qty": 10,
         "orders": 1
       },
       {
-        "price": 550,
-        "quantity": 266,
-        "qty": 266,
-        "orders": 3
-      },
-      {
-        "price": 550.9,
-        "quantity": 120,
-        "qty": 120,
+        "price": 559,
+        "quantity": 650,
+        "qty": 650,
         "orders": 2
       },
       {
-        "price": 551,
-        "quantity": 1800,
-        "qty": 1800,
-        "orders": 4
+        "price": 560,
+        "quantity": 3472,
+        "qty": 3472,
+        "orders": 10
       },
       {
-        "price": 552,
-        "quantity": 1911,
-        "qty": 1911,
-        "orders": 8
+        "price": 561,
+        "quantity": 1051,
+        "qty": 1051,
+        "orders": 7
+      },
+      {
+        "price": 562,
+        "quantity": 1879,
+        "qty": 1879,
+        "orders": 9
       }
     ],
-    "totalBidQty": 32227,
-    "totalAskQty": 33149,
-    "obir": -0.0141,
-    "spread": 0.8,
-    "spreadPct": 0.15,
+    "totalBidQty": 11306,
+    "totalAskQty": 40697,
+    "obir": -0.5652,
+    "spread": 0.1,
+    "spreadPct": 0.02,
+    "sessionDate": "2026-11-30",
     "isOffMarket": false,
     "sessionLabel": "Live NEPSE NOTS Order Book",
-    "demandStatus": "Balanced Flow",
+    "demandStatus": "Supply Heavy",
     "source": "nepse-api",
-    "fetchedAt": "2026-11-17T07:23:20.771Z",
-    "savedAt": "2026-11-17T07:23:20.771Z"
+    "fetchedAt": "2026-11-30T06:08:12.171Z",
+    "savedAt": "2026-11-30T06:08:12.171Z"
   },
   "SAHAS": {
     "symbol": "SAHAS",
@@ -235,314 +242,342 @@
   },
   "SHIVM": {
     "symbol": "SHIVM",
+    "ltp": 663,
+    "openPrice": 660,
+    "highPrice": 665,
+    "lowPrice": 660,
+    "previousClose": 662.4,
+    "volume": 5956,
     "bids": [
-      {
-        "price": 664,
-        "quantity": 426,
-        "qty": 426,
-        "orders": 4
-      },
-      {
-        "price": 663.5,
-        "quantity": 200,
-        "qty": 200,
-        "orders": 1
-      },
-      {
-        "price": 663.4,
-        "quantity": 50,
-        "qty": 50,
-        "orders": 1
-      },
-      {
-        "price": 663.1,
-        "quantity": 400,
-        "qty": 400,
-        "orders": 1
-      },
       {
         "price": 663,
-        "quantity": 850,
-        "qty": 850,
-        "orders": 1
-      }
-    ],
-    "asks": [
-      {
-        "price": 664.9,
-        "quantity": 390,
-        "qty": 390,
-        "orders": 1
-      },
-      {
-        "price": 665,
-        "quantity": 617,
-        "qty": 617,
-        "orders": 5
-      },
-      {
-        "price": 666,
-        "quantity": 500,
-        "qty": 500,
-        "orders": 1
-      },
-      {
-        "price": 666.7,
-        "quantity": 334,
-        "qty": 334,
-        "orders": 1
-      },
-      {
-        "price": 666.9,
-        "quantity": 500,
-        "qty": 500,
-        "orders": 1
-      }
-    ],
-    "totalBidQty": 75483,
-    "totalAskQty": 53815,
-    "obir": 0.1676,
-    "spread": 0.9,
-    "spreadPct": 0.14,
-    "isOffMarket": false,
-    "sessionLabel": "Live NEPSE NOTS Order Book",
-    "demandStatus": "Demand Heavy",
-    "source": "nepse-api",
-    "fetchedAt": "2026-11-17T08:59:35.702Z",
-    "savedAt": "2026-11-17T08:59:35.702Z"
-  },
-  "HRL": {
-    "symbol": "HRL",
-    "bids": [
-      {
-        "price": 485,
-        "quantity": 107,
-        "qty": 107,
-        "orders": 1
-      },
-      {
-        "price": 483.9,
-        "quantity": 290,
-        "qty": 290,
-        "orders": 1
-      },
-      {
-        "price": 483.8,
-        "quantity": 368,
-        "qty": 368,
-        "orders": 2
-      },
-      {
-        "price": 483.7,
-        "quantity": 1060,
-        "qty": 1060,
-        "orders": 4
-      },
-      {
-        "price": 483.5,
-        "quantity": 200,
-        "qty": 200,
-        "orders": 1
-      }
-    ],
-    "asks": [
-      {
-        "price": 485.5,
-        "quantity": 21,
-        "qty": 21,
-        "orders": 1
-      },
-      {
-        "price": 485.9,
-        "quantity": 10,
-        "qty": 10,
-        "orders": 1
-      },
-      {
-        "price": 486,
-        "quantity": 21,
-        "qty": 21,
-        "orders": 1
-      },
-      {
-        "price": 486.9,
         "quantity": 110,
         "qty": 110,
         "orders": 2
       },
       {
-        "price": 487,
+        "price": 662.7,
+        "quantity": 478,
+        "qty": 478,
+        "orders": 1
+      },
+      {
+        "price": 662.6,
         "quantity": 250,
         "qty": 250,
+        "orders": 1
+      },
+      {
+        "price": 662.5,
+        "quantity": 1300,
+        "qty": 1300,
         "orders": 2
+      },
+      {
+        "price": 662.2,
+        "quantity": 40,
+        "qty": 40,
+        "orders": 1
       }
     ],
-    "totalBidQty": 74257,
-    "totalAskQty": 42322,
-    "obir": 0.2739,
-    "spread": 0.5,
-    "spreadPct": 0.1,
+    "asks": [
+      {
+        "price": 664,
+        "quantity": 1000,
+        "qty": 1000,
+        "orders": 1
+      },
+      {
+        "price": 665,
+        "quantity": 1696,
+        "qty": 1696,
+        "orders": 7
+      },
+      {
+        "price": 665.4,
+        "quantity": 785,
+        "qty": 785,
+        "orders": 1
+      },
+      {
+        "price": 665.5,
+        "quantity": 1000,
+        "qty": 1000,
+        "orders": 1
+      },
+      {
+        "price": 666,
+        "quantity": 4445,
+        "qty": 4445,
+        "orders": 6
+      }
+    ],
+    "totalBidQty": 88442,
+    "totalAskQty": 30707,
+    "obir": 0.4846,
+    "spread": 1,
+    "spreadPct": 0.15,
+    "sessionDate": "2026-11-30",
     "isOffMarket": false,
     "sessionLabel": "Live NEPSE NOTS Order Book",
     "demandStatus": "Demand Heavy",
     "source": "nepse-api",
-    "fetchedAt": "2026-11-17T09:01:36.087Z",
-    "savedAt": "2026-11-17T09:01:36.087Z"
+    "fetchedAt": "2026-11-30T06:08:11.981Z",
+    "savedAt": "2026-11-30T06:08:11.981Z"
   },
-  "UPPER": {
-    "symbol": "UPPER",
+  "HRL": {
+    "symbol": "HRL",
+    "ltp": 467.5,
+    "openPrice": 475,
+    "highPrice": 475,
+    "lowPrice": 467,
+    "previousClose": 474,
+    "volume": 23347,
     "bids": [
       {
-        "price": 193.8,
+        "price": 467.1,
+        "quantity": 159,
+        "qty": 159,
+        "orders": 1
+      },
+      {
+        "price": 467,
+        "quantity": 1870,
+        "qty": 1870,
+        "orders": 8
+      },
+      {
+        "price": 466.5,
+        "quantity": 50,
+        "qty": 50,
+        "orders": 1
+      },
+      {
+        "price": 466.4,
+        "quantity": 200,
+        "qty": 200,
+        "orders": 1
+      },
+      {
+        "price": 466.3,
+        "quantity": 200,
+        "qty": 200,
+        "orders": 1
+      }
+    ],
+    "asks": [
+      {
+        "price": 467.5,
         "quantity": 40,
         "qty": 40,
         "orders": 1
       },
       {
-        "price": 193.7,
-        "quantity": 374,
-        "qty": 374,
+        "price": 468.5,
+        "quantity": 120,
+        "qty": 120,
+        "orders": 1
+      },
+      {
+        "price": 469,
+        "quantity": 288,
+        "qty": 288,
+        "orders": 2
+      },
+      {
+        "price": 470,
+        "quantity": 990,
+        "qty": 990,
+        "orders": 7
+      },
+      {
+        "price": 472,
+        "quantity": 1374,
+        "qty": 1374,
+        "orders": 8
+      }
+    ],
+    "totalBidQty": 60749,
+    "totalAskQty": 22541,
+    "obir": 0.4587,
+    "spread": 0.4,
+    "spreadPct": 0.09,
+    "sessionDate": "2026-11-30",
+    "isOffMarket": false,
+    "sessionLabel": "Live NEPSE NOTS Order Book",
+    "demandStatus": "Demand Heavy",
+    "source": "nepse-api",
+    "fetchedAt": "2026-11-30T06:08:12.366Z",
+    "savedAt": "2026-11-30T06:08:12.366Z"
+  },
+  "UPPER": {
+    "symbol": "UPPER",
+    "ltp": 190.1,
+    "openPrice": 191,
+    "highPrice": 193.9,
+    "lowPrice": 189.1,
+    "previousClose": 191,
+    "volume": 12860,
+    "bids": [
+      {
+        "price": 190.1,
+        "quantity": 420,
+        "qty": 420,
+        "orders": 1
+      },
+      {
+        "price": 190,
+        "quantity": 749,
+        "qty": 749,
         "orders": 3
       },
       {
-        "price": 193.6,
-        "quantity": 250,
-        "qty": 250,
+        "price": 189.6,
+        "quantity": 577,
+        "qty": 577,
         "orders": 2
       },
       {
-        "price": 193.5,
-        "quantity": 1274,
-        "qty": 1274,
-        "orders": 6
+        "price": 189.3,
+        "quantity": 500,
+        "qty": 500,
+        "orders": 1
       },
       {
-        "price": 193.4,
-        "quantity": 650,
-        "qty": 650,
-        "orders": 2
+        "price": 189.2,
+        "quantity": 131,
+        "qty": 131,
+        "orders": 1
       }
     ],
     "asks": [
       {
-        "price": 194,
-        "quantity": 760,
-        "qty": 760,
-        "orders": 1
-      },
-      {
-        "price": 194.2,
-        "quantity": 445,
-        "qty": 445,
+        "price": 191,
+        "quantity": 1954,
+        "qty": 1954,
         "orders": 2
       },
       {
-        "price": 194.8,
-        "quantity": 1155,
-        "qty": 1155,
+        "price": 192,
+        "quantity": 500,
+        "qty": 500,
+        "orders": 2
+      },
+      {
+        "price": 193,
+        "quantity": 1091,
+        "qty": 1091,
+        "orders": 8
+      },
+      {
+        "price": 193.3,
+        "quantity": 586,
+        "qty": 586,
         "orders": 1
       },
       {
-        "price": 194.9,
-        "quantity": 377,
-        "qty": 377,
-        "orders": 1
-      },
-      {
-        "price": 195,
-        "quantity": 2064,
-        "qty": 2064,
-        "orders": 13
+        "price": 193.5,
+        "quantity": 1012,
+        "qty": 1012,
+        "orders": 2
       }
     ],
-    "totalBidQty": 95496,
-    "totalAskQty": 90848,
-    "obir": 0.0249,
-    "spread": 0.2,
-    "spreadPct": 0.1,
+    "totalBidQty": 64849,
+    "totalAskQty": 49424,
+    "obir": 0.135,
+    "spread": 0.9,
+    "spreadPct": 0.47,
+    "sessionDate": "2026-11-30",
     "isOffMarket": false,
     "sessionLabel": "Live NEPSE NOTS Order Book",
-    "demandStatus": "Balanced Flow",
+    "demandStatus": "Demand Heavy",
     "source": "nepse-api",
-    "fetchedAt": "2026-11-17T07:23:21.376Z",
-    "savedAt": "2026-11-17T07:23:21.376Z"
+    "fetchedAt": "2026-11-30T06:08:12.557Z",
+    "savedAt": "2026-11-30T06:08:12.557Z"
   },
   "HDL": {
     "symbol": "HDL",
+    "ltp": 1353.1,
+    "openPrice": 1413.1,
+    "highPrice": 1413.1,
+    "lowPrice": 1345,
+    "previousClose": 1345.9,
+    "volume": 8940,
     "bids": [
       {
-        "price": 1326,
-        "quantity": 444,
-        "qty": 444,
+        "price": 1352.5,
+        "quantity": 57,
+        "qty": 57,
         "orders": 1
       },
       {
-        "price": 1325.1,
-        "quantity": 320,
-        "qty": 320,
+        "price": 1352,
+        "quantity": 930,
+        "qty": 930,
+        "orders": 4
+      },
+      {
+        "price": 1351,
+        "quantity": 55,
+        "qty": 55,
         "orders": 2
       },
       {
-        "price": 1325,
-        "quantity": 2766,
-        "qty": 2766,
-        "orders": 13
+        "price": 1350.1,
+        "quantity": 41,
+        "qty": 41,
+        "orders": 1
       },
       {
-        "price": 1324,
-        "quantity": 206,
-        "qty": 206,
-        "orders": 6
+        "price": 1350,
+        "quantity": 279,
+        "qty": 279,
+        "orders": 5
+      }
+    ],
+    "asks": [
+      {
+        "price": 1353.1,
+        "quantity": 15,
+        "qty": 15,
+        "orders": 1
       },
       {
-        "price": 1322,
+        "price": 1354,
+        "quantity": 276,
+        "qty": 276,
+        "orders": 2
+      },
+      {
+        "price": 1355,
+        "quantity": 255,
+        "qty": 255,
+        "orders": 3
+      },
+      {
+        "price": 1357,
+        "quantity": 30,
+        "qty": 30,
+        "orders": 1
+      },
+      {
+        "price": 1359,
         "quantity": 100,
         "qty": 100,
         "orders": 1
       }
     ],
-    "asks": [
-      {
-        "price": 1328.5,
-        "quantity": 133,
-        "qty": 133,
-        "orders": 2
-      },
-      {
-        "price": 1328.9,
-        "quantity": 65,
-        "qty": 65,
-        "orders": 2
-      },
-      {
-        "price": 1329,
-        "quantity": 1882,
-        "qty": 1882,
-        "orders": 7
-      },
-      {
-        "price": 1329.4,
-        "quantity": 20,
-        "qty": 20,
-        "orders": 1
-      },
-      {
-        "price": 1329.5,
-        "quantity": 10,
-        "qty": 10,
-        "orders": 1
-      }
-    ],
-    "totalBidQty": 62765,
-    "totalAskQty": 36583,
-    "obir": 0.2635,
-    "spread": 2.5,
-    "spreadPct": 0.19,
+    "totalBidQty": 32797,
+    "totalAskQty": 85295,
+    "obir": -0.4446,
+    "spread": 0.6,
+    "spreadPct": 0.04,
+    "sessionDate": "2026-11-30",
     "isOffMarket": false,
     "sessionLabel": "Live NEPSE NOTS Order Book",
-    "demandStatus": "Demand Heavy",
+    "demandStatus": "Supply Heavy",
     "source": "nepse-api",
-    "fetchedAt": "2026-11-17T07:23:21.624Z",
-    "savedAt": "2026-11-17T07:23:21.624Z"
+    "fetchedAt": "2026-11-30T06:08:12.761Z",
+    "savedAt": "2026-11-30T06:08:12.761Z"
   }
 }

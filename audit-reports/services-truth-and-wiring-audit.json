@@ -1,5 +1,5 @@
 {
-  "auditedAt": "2026-11-29T12:53:58.345Z",
+  "auditedAt": "2026-11-30T09:55:37.667Z",
   "wiringSummary": {
     "totalServices": 128,
     "cleanWiringCount": 128,
@@ -16,29 +16,29 @@
     {
       "category": "SnapshotCache",
       "name": "Broker Matrix Latest Snapshot (src/data/broker_matrix_latest.json)",
-      "date": "2026-11-27",
+      "date": "2026-11-30",
       "endpointOrFile": "src/data/broker_matrix_latest.json",
       "passed": true,
       "expectedSummary": {
-        "latestDate": "2026-11-27"
+        "latestDate": "2026-11-30"
       },
       "actualSummary": {
-        "snapDate": "2026-11-27",
+        "snapDate": "2026-11-30",
         "b58Top3": [
           {
             "sym": "CITY",
-            "net": 55113542,
-            "netQty": 183695
+            "net": 37959950,
+            "netQty": 125553
           },
           {
-            "sym": "LSL",
-            "net": 19031608,
-            "netQty": 66501
+            "sym": "PCIL",
+            "net": 11302914,
+            "netQty": 22579
           },
           {
-            "sym": "NICA",
-            "net": 15757770,
-            "netQty": 59516
+            "sym": "TAMOR",
+            "net": 6872511,
+            "netQty": 11526
           }
         ]
       },
@@ -47,29 +47,29 @@
     {
       "category": "SnapshotCache",
       "name": "Broker Matrix Latest Snapshot (proxy/data/broker_matrix_latest.json)",
-      "date": "2026-11-27",
+      "date": "2026-11-30",
       "endpointOrFile": "proxy/data/broker_matrix_latest.json",
       "passed": true,
       "expectedSummary": {
-        "latestDate": "2026-11-27"
+        "latestDate": "2026-11-30"
       },
       "actualSummary": {
-        "snapDate": "2026-11-27",
+        "snapDate": "2026-11-30",
         "b58Top3": [
           {
             "sym": "CITY",
-            "net": 55113542,
-            "netQty": 183695
+            "net": 37959950,
+            "netQty": 125553
           },
           {
-            "sym": "LSL",
-            "net": 19031608,
-            "netQty": 66501
+            "sym": "PCIL",
+            "net": 11302914,
+            "netQty": 22579
           },
           {
-            "sym": "NICA",
-            "net": 15757770,
-            "netQty": 59516
+            "sym": "TAMOR",
+            "net": 6872511,
+            "netQty": 11526
           }
         ]
       },
@@ -84,37 +84,198 @@
       "expectedSummary": [
         {
           "sym": "GHL",
-          "qty": 2719490,
-          "net_amt": 780687409
+          "qty": 2707783,
+          "net_amt": 777015035
         },
         {
           "sym": "GVL",
-          "qty": 533881,
-          "net_amt": 305256898
+          "qty": 528467,
+          "net_amt": 302352263
         },
         {
           "sym": "PCBL",
-          "qty": 444472,
-          "net_amt": 114983148
+          "qty": 442494,
+          "net_amt": 114414741
         }
       ],
       "actualSummary": [
         {
           "sym": "GHL",
-          "qty": 2719490,
-          "netAmt": 780687409
+          "qty": 2707783,
+          "netAmt": 777015035
         },
         {
           "sym": "GVL",
-          "qty": 533881,
-          "netAmt": 305256898
+          "qty": 528467,
+          "netAmt": 302352263
         },
         {
           "sym": "PCBL",
-          "qty": 444472,
-          "netAmt": 114983148
+          "qty": 442494,
+          "netAmt": 114414741
         }
       ],
+      "discrepancies": []
+    },
+    {
+      "category": "SmartMoney",
+      "name": "Broker Heatmap & B58 Top Accumulation (2026-11-30)",
+      "date": "2026-11-30",
+      "endpointOrFile": "/api/smart-money/broker-heatmap?days=1&date=2026-11-30",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": [
+        {
+          "sym": "CITY",
+          "net_qty": 125553,
+          "net_amt": 37959950
+        },
+        {
+          "sym": "PCIL",
+          "net_qty": 22579,
+          "net_amt": 11302914
+        },
+        {
+          "sym": "TAMOR",
+          "net_qty": 11526,
+          "net_amt": 6872511
+        }
+      ],
+      "actualSummary": {
+        "businessDate": "2026-11-30",
+        "b58Top3": [
+          {
+            "sym": "CITY",
+            "net": 37959950
+          },
+          {
+            "sym": "PCIL",
+            "net": 11302914
+          },
+          {
+            "sym": "TAMOR",
+            "net": 6872511
+          }
+        ]
+      },
+      "discrepancies": []
+    },
+    {
+      "category": "SmartMoney",
+      "name": "Broker #58 Cumulative Holdings As-Of (2026-11-30)",
+      "date": "2026-11-30",
+      "endpointOrFile": "/api/smart-money/broker-holdings/58?date=2026-11-30",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": [
+        {
+          "sym": "GHL",
+          "cum_qty": 2707783
+        },
+        {
+          "sym": "GVL",
+          "cum_qty": 528467
+        },
+        {
+          "sym": "PCBL",
+          "cum_qty": 442494
+        }
+      ],
+      "actualSummary": [
+        {
+          "sym": "GHL",
+          "qty": 2707783
+        },
+        {
+          "sym": "GVL",
+          "qty": 528467
+        },
+        {
+          "sym": "PCBL",
+          "qty": 442494
+        }
+      ],
+      "discrepancies": []
+    },
+    {
+      "category": "SmartMoney",
+      "name": "Broker Analysis NABIL 1D (2026-11-30)",
+      "date": "2026-11-30",
+      "endpointOrFile": "/api/broker-analysis/NABIL?days=1&date=2026-11-30",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": {
+        "broker_id": 28,
+        "buy_vol": 30000,
+        "sell_vol": 1081,
+        "net_qty": 28919
+      },
+      "actualSummary": {
+        "broker": "28",
+        "buyQty": 30000
+      },
+      "discrepancies": []
+    },
+    {
+      "category": "Market",
+      "name": "Floorsheet Hub (2026-11-30)",
+      "date": "2026-11-30",
+      "endpointOrFile": "/api/floorsheet/hub?date=2026-11-30&limit=50",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": {
+        "total_contracts": 42776,
+        "total_kitta": 10116988
+      },
+      "actualSummary": {
+        "asOfDate": "2026-11-30",
+        "contractsSampled": 50,
+        "summary": {
+          "totalContracts": 42776,
+          "totalKitta": 10116988,
+          "totalTurnover": 3997080406,
+          "whaleContractCount": 5532,
+          "whaleTurnoverPct": 62.6,
+          "internalCrossKittaPct": 4.1,
+          "marketBuyAggressorPct": 37.3
+        }
+      },
+      "discrepancies": []
+    },
+    {
+      "category": "Market",
+      "name": "Today Prices Historical Slice (2026-11-30)",
+      "date": "2026-11-30",
+      "endpointOrFile": "/api/today-prices?date=2026-11-30",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": {
+        "symbol": "NABIL",
+        "close_price": 557.5,
+        "total_volume": 80849
+      },
+      "actualSummary": {
+        "count": 358
+      },
+      "discrepancies": []
+    },
+    {
+      "category": "Market",
+      "name": "Market Summary Historical Slice (2026-11-30)",
+      "date": "2026-11-30",
+      "endpointOrFile": "/api/market/summary?date=2026-11-30",
+      "passed": true,
+      "httpStatus": 200,
+      "expectedSummary": {
+        "turnover": 3997080405.9300003,
+        "volume": 10116988,
+        "tx": 42776
+      },
+      "actualSummary": {
+        "turnover": 3997080405.93,
+        "volume": 10116988,
+        "tx": 42776
+      },
       "discrepancies": []
     },
     {
@@ -438,164 +599,9 @@
       "discrepancies": []
     },
     {
-      "category": "SmartMoney",
-      "name": "Broker Heatmap & B58 Top Accumulation (2026-11-25)",
-      "date": "2026-11-25",
-      "endpointOrFile": "/api/smart-money/broker-heatmap?days=1&date=2026-11-25",
-      "passed": true,
-      "httpStatus": 200,
-      "expectedSummary": [
-        {
-          "sym": "HURJA",
-          "net_qty": 234449,
-          "net_amt": 67778520
-        },
-        {
-          "sym": "SOHL",
-          "net_qty": 26468,
-          "net_amt": 17096819
-        },
-        {
-          "sym": "RIDI",
-          "net_qty": 48550,
-          "net_amt": 16167538
-        }
-      ],
-      "actualSummary": {
-        "businessDate": "2026-11-25",
-        "b58Top3": [
-          {
-            "sym": "HURJA",
-            "net": 67778520
-          },
-          {
-            "sym": "SOHL",
-            "net": 17096819
-          },
-          {
-            "sym": "RIDI",
-            "net": 16167538
-          }
-        ]
-      },
-      "discrepancies": []
-    },
-    {
-      "category": "SmartMoney",
-      "name": "Broker #58 Cumulative Holdings As-Of (2026-11-25)",
-      "date": "2026-11-25",
-      "endpointOrFile": "/api/smart-money/broker-holdings/58?date=2026-11-25",
-      "passed": true,
-      "httpStatus": 200,
-      "expectedSummary": [
-        {
-          "sym": "GHL",
-          "cum_qty": 2876307
-        },
-        {
-          "sym": "GVL",
-          "cum_qty": 594598
-        },
-        {
-          "sym": "PCBL",
-          "cum_qty": 431507
-        }
-      ],
-      "actualSummary": [
-        {
-          "sym": "GHL",
-          "qty": 2876307
-        },
-        {
-          "sym": "GVL",
-          "qty": 594598
-        },
-        {
-          "sym": "PCBL",
-          "qty": 431507
-        }
-      ],
-      "discrepancies": []
-    },
-    {
-      "category": "SmartMoney",
-      "name": "Broker Analysis HURJA 1D (2026-11-25)",
-      "date": "2026-11-25",
-      "endpointOrFile": "/api/broker-analysis/HURJA?days=1&date=2026-11-25",
-      "passed": true,
-      "httpStatus": 200,
-      "expectedSummary": {
-        "broker_id": 58,
-        "buy_vol": 306857,
-        "sell_vol": 72408,
-        "net_qty": 234449
-      },
-      "actualSummary": {
-        "broker": "58"
-      },
-      "discrepancies": []
-    },
-    {
-      "category": "Market",
-      "name": "Floorsheet Hub (2026-11-25)",
-      "date": "2026-11-25",
-      "endpointOrFile": "/api/floorsheet/hub?date=2026-11-25&limit=50",
-      "passed": true,
-      "httpStatus": 200,
-      "expectedSummary": {
-        "total_contracts": 50638,
-        "total_kitta": 15573749
-      },
-      "actualSummary": {
-        "asOfDate": "2026-11-25",
-        "contractsSampled": 50,
-        "summary": {
-          "totalContracts": 50638,
-          "totalKitta": 15573749,
-          "totalTurnover": 5966651628,
-          "whaleContractCount": 8730,
-          "whaleTurnoverPct": 69.8,
-          "internalCrossKittaPct": 6.3,
-          "marketBuyAggressorPct": 47.2
-        }
-      },
-      "discrepancies": []
-    },
-    {
-      "category": "Market",
-      "name": "Today Prices Historical Slice (2026-11-25)",
-      "date": "2026-11-25",
-      "endpointOrFile": "/api/today-prices?date=2026-11-25",
-      "passed": true,
-      "httpStatus": 200,
-      "actualSummary": {
-        "count": 292
-      },
-      "discrepancies": []
-    },
-    {
-      "category": "Market",
-      "name": "Market Summary Historical Slice (2026-11-25)",
-      "date": "2026-11-25",
-      "endpointOrFile": "/api/market/summary?date=2026-11-25",
-      "passed": true,
-      "httpStatus": 200,
-      "expectedSummary": {
-        "turnover": 5966651628.2,
-        "volume": 15573749,
-        "tx": 50638
-      },
-      "actualSummary": {
-        "turnover": 5966651628.2,
-        "volume": 15573749,
-        "tx": 50638
-      },
-      "discrepancies": []
-    },
-    {
       "category": "Flagship",
       "name": "Flowchart v3 Radar",
-      "date": "2026-11-27",
+      "date": "2026-11-30",
       "endpointOrFile": "/api/radar/flowchart-v3?maxPrice=500",
       "passed": true,
       "httpStatus": 200,
@@ -613,7 +619,7 @@
     {
       "category": "SmartMoney",
       "name": "Broker Tracker Radar (30D)",
-      "date": "2026-11-27",
+      "date": "2026-11-30",
       "endpointOrFile": "/api/radar/broker-tracker?days=30&mode=ACCUMULATING&limit=10",
       "passed": true,
       "httpStatus": 200,
@@ -631,7 +637,7 @@
     {
       "category": "SmartMoney",
       "name": "Early Ignition Radar",
-      "date": "2026-11-27",
+      "date": "2026-11-30",
       "endpointOrFile": "/api/radar/early-ignition?stage=PRIME_ENTRY&limit=10",
       "passed": true,
       "httpStatus": 200,
@@ -649,7 +655,7 @@
     {
       "category": "Trading",
       "name": "Candlestick Scanner",
-      "date": "2026-11-27",
+      "date": "2026-11-30",
       "endpointOrFile": "/api/scanner/candlesticks?type=all",
       "passed": true,
       "httpStatus": 200,
@@ -664,7 +670,7 @@
     {
       "category": "Trading",
       "name": "Technical Ratings Scanner",
-      "date": "2026-11-27",
+      "date": "2026-11-30",
       "endpointOrFile": "/api/scanner/technical-ratings",
       "passed": true,
       "httpStatus": 200,
@@ -679,7 +685,7 @@
     {
       "category": "Valuation",
       "name": "Dividend History (NABIL)",
-      "date": "2026-11-27",
+      "date": "2026-11-30",
       "endpointOrFile": "/api/dividend-history/NABIL",
       "passed": true,
       "httpStatus": 200,
@@ -694,7 +700,7 @@
     {
       "category": "Market",
       "name": "Market Summary",
-      "date": "2026-11-27",
+      "date": "2026-11-30",
       "endpointOrFile": "/api/market-summary",
       "passed": true,
       "httpStatus": 200,
@@ -703,14 +709,14 @@
         "success",
         "data",
         "source",
-        "cached"
+        "count"
       ],
       "discrepancies": []
     },
     {
       "category": "Regulatory",
       "name": "NRB Forex Rates",
-      "date": "2026-11-27",
+      "date": "2026-11-30",
       "endpointOrFile": "/api/forex/rates",
       "passed": true,
       "httpStatus": 200,

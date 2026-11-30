@@ -1,1 +1,70 @@
-[]
+[
+  {
+    "timestamp": "2026-11-29T14:47:32.661Z",
+    "module": "StockTabs_AKJCL",
+    "tabPath": "Overview",
+    "failureType": "STUCK_SPINNER",
+    "details": "Loading spinner or skeleton remained visible for over 10 seconds",
+    "screenshotPath": "audit-reports/screenshots/stuck_spinner_StockTabs_AKJCL_Overview.png"
+  },
+  {
+    "timestamp": "2026-11-29T14:47:41.975Z",
+    "module": "StockTabs_AKJCL",
+    "tabPath": "Broker Flow",
+    "failureType": "STUCK_SPINNER",
+    "details": "Loading spinner or skeleton remained visible for over 10 seconds",
+    "screenshotPath": "audit-reports/screenshots/stuck_spinner_StockTabs_AKJCL_Broker_Flow.png"
+  },
+  {
+    "timestamp": "2026-11-29T14:47:48.748Z",
+    "module": "StockTabs_AKJCL",
+    "tabPath": "AI Guru & Targets",
+    "failureType": "STUCK_SPINNER",
+    "details": "Loading spinner or skeleton remained visible for over 10 seconds",
+    "screenshotPath": "audit-reports/screenshots/stuck_spinner_StockTabs_AKJCL_AI_Guru___Targets.png"
+  },
+  {
+    "timestamp": "2026-11-29T14:47:55.549Z",
+    "module": "StockTabs_AKJCL",
+    "tabPath": "Technicals",
+    "failureType": "STUCK_SPINNER",
+    "details": "Loading spinner or skeleton remained visible for over 10 seconds",
+    "screenshotPath": "audit-reports/screenshots/stuck_spinner_StockTabs_AKJCL_Technicals.png"
+  },
+  {
+    "timestamp": "2026-11-29T14:48:02.403Z",
+    "module": "StockTabs_AKJCL",
+    "tabPath": "Market Depth",
+    "failureType": "STUCK_SPINNER",
+    "details": "Loading spinner or skeleton remained visible for over 10 seconds",
+    "screenshotPath": "audit-reports/screenshots/stuck_spinner_StockTabs_AKJCL_Market_Depth.png"
+  },
+  {
+    "timestamp": "2026-11-30T09:57:36.987Z",
+    "module": "Dashboard",
+    "tabPath": "Market Breadth & Modals -> Breadth Filter Chips & ChangeSummaryModal 5 Sub-Tabs + Close",
+    "failureType": "NETWORK_ERROR",
+    "details": "chips=[Advances:changed, Declines:changed, Flat:changed], modalTabs=[Advanced:ok, Declined:ok, Unchanged:ok, +ve Circuit:ok, -ve Circuit:same] | Errors: CONSOLE: Access to fetch at 'https://merolagani.com/NewsList.aspx?popular=true' from origin 'http://127.0.0.1:3005' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource. ; CONSOLE: Failed to load resource: net::ERR_FAILED ; CONSOLE: Access to fetch at 'https://merolagani.com/NewsList.aspx' from origin 'http://127.0.0.1:3005' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource."
+  },
+  {
+    "timestamp": "2026-11-30T09:57:45.097Z",
+    "module": "Predictor",
+    "tabPath": "Index Predictor -> Sync Button Refetch & API Health",
+    "failureType": "CONSOLE_ERROR",
+    "details": "Sync clicked cleanly, triggered 5 API calls: /api/diagnostics/CITY?days=30, /api/broker-analysis/summary-map, /api/broker-analysis/summary-map?date=2026-11-27, /api/predict/nepse, /api/predict/stocks?preset=PRESET_A_BASELINE | Errors: CONSOLE: Access to fetch at 'https://merolagani.com/NewsList.aspx?popular=true' from origin 'http://127.0.0.1:3005' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource. ; CONSOLE: Failed to load resource: net::ERR_FAILED ; CONSOLE: Access to fetch at 'https://merolagani.com/NewsList.aspx' from origin 'http://127.0.0.1:3005' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource."
+  },
+  {
+    "timestamp": "2026-11-30T09:58:45.113Z",
+    "module": "Predictor",
+    "tabPath": "NEPSE Agent (3.1 Pro) -> Initial dossier cards, Popular Scrip Switch (KBL -> NABIL -> CHCL), SQLite Parity & Lang Toggle",
+    "failureType": "DATA_MISMATCH",
+    "details": "missing=[], nabil=true(ltpMatch=false), chcl=true(ltpMatch=false), lang=true"
+  },
+  {
+    "timestamp": "2026-11-30T09:59:43.339Z",
+    "module": "Predictor",
+    "tabPath": "Entry/Exit Analyzer -> All 5 sub-tabs, 16 cards, 8 Chart Timeframes (1D..MAX), Symbol Switch (NABIL -> CHCL) & SQLite Parity",
+    "failureType": "DATA_MISMATCH",
+    "details": "nabilParity=false, chclParity=true, missingCards=[], tf=8/8(changed=6), symbolSwitch=true"
+  }
+]

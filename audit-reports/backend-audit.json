@@ -1,65 +1,65 @@
 {
-  "auditTimestamp": "2026-11-29T12:32:18.007Z",
+  "auditTimestamp": "2026-11-30T09:45:51.305Z",
   "auditTarget": "Drabyashree NEPSE Local Backend + SQLite Ledger",
   "dbPath": "C:\\Users\\Hp\\Desktop\\Software\\nepse app\\proxy\\data\\drabyashree_ledger.db",
   "apiBase": "http://127.0.0.1:5000",
   "marketState": {
     "isOpen": false,
-    "sessionDate": "2026-11-27",
-    "sessionLabel": "Post-Market Closed"
+    "sessionDate": "2026-11-30",
+    "sessionLabel": "Floorsheet Finalization (3:05 - 3:30 PM)"
   },
   "summary": {
     "totalEndpointsAudited": 62,
     "passedEndpoints": 62,
     "failedEndpoints": 0,
     "historicalIntegrityPassed": true,
-    "staleOrEmptyFeedsIdentified": 1
+    "staleOrEmptyFeedsIdentified": 0
   },
   "freshnessAudit": [
     {
       "tableOrFeed": "daily_stock_summary",
       "type": "SQLITE_TABLE",
-      "latestDateOrTime": "2026-11-27",
-      "rowCountOrEntities": 69747,
+      "latestDateOrTime": "2026-11-30",
+      "rowCountOrEntities": 70105,
       "isStaleOrEmpty": false,
       "status": "PASS",
-      "details": "Latest record: 2026-11-27 (69747 rows)"
+      "details": "Latest record: 2026-11-30 (70105 rows)"
     },
     {
       "tableOrFeed": "daily_broker_ledger",
       "type": "SQLITE_TABLE",
-      "latestDateOrTime": "2026-11-27",
-      "rowCountOrEntities": 602317,
+      "latestDateOrTime": "2026-11-30",
+      "rowCountOrEntities": 614106,
       "isStaleOrEmpty": false,
       "status": "PASS",
-      "details": "Latest record: 2026-11-27 (602317 rows)"
+      "details": "Latest record: 2026-11-30 (614106 rows)"
     },
     {
       "tableOrFeed": "algorithmic_signal_ledger",
       "type": "SQLITE_TABLE",
-      "latestDateOrTime": "2026-11-27",
-      "rowCountOrEntities": 131,
+      "latestDateOrTime": "2026-11-30",
+      "rowCountOrEntities": 132,
       "isStaleOrEmpty": false,
       "status": "PASS",
-      "details": "Latest record: 2026-11-27 (131 rows)"
+      "details": "Latest record: 2026-11-30 (132 rows)"
     },
     {
       "tableOrFeed": "floorsheet_contracts",
       "type": "SQLITE_TABLE",
-      "latestDateOrTime": "2026-11-27",
-      "rowCountOrEntities": 1368690,
+      "latestDateOrTime": "2026-11-30",
+      "rowCountOrEntities": 1370464,
       "isStaleOrEmpty": false,
       "status": "PASS",
-      "details": "Latest record: 2026-11-27 (1368690 rows)"
+      "details": "Latest record: 2026-11-30 (1370464 rows)"
     },
     {
       "tableOrFeed": "market_depth_cache",
       "type": "SQLITE_TABLE",
-      "latestDateOrTime": "2026-11-23T05:41:41.242Z",
-      "rowCountOrEntities": 2,
+      "latestDateOrTime": "2026-11-30T06:08:12.761Z",
+      "rowCountOrEntities": 6,
       "isStaleOrEmpty": false,
       "status": "PASS",
-      "details": "Latest record: 2026-11-23T05:41:41.242Z (2 rows)"
+      "details": "Latest record: 2026-11-30T06:08:12.761Z (6 rows)"
     },
     {
       "tableOrFeed": "scrip_fundamentals",
@@ -73,38 +73,38 @@
     {
       "tableOrFeed": "daily_ingestion_log",
       "type": "SQLITE_TABLE",
-      "latestDateOrTime": "2026-11-29T11:22:53.117Z",
-      "rowCountOrEntities": 18,
+      "latestDateOrTime": "2026-11-30T09:24:33.648Z",
+      "rowCountOrEntities": 19,
       "isStaleOrEmpty": false,
       "status": "PASS",
-      "details": "Latest record: 2026-11-29T11:22:53.117Z (18 rows)"
+      "details": "Latest record: 2026-11-30T09:24:33.648Z (19 rows)"
     },
     {
       "tableOrFeed": "official_exchange_benchmarks",
       "type": "SQLITE_TABLE",
-      "latestDateOrTime": "2026-11-26",
-      "rowCountOrEntities": 44,
+      "latestDateOrTime": "2026-11-30",
+      "rowCountOrEntities": 45,
       "isStaleOrEmpty": false,
       "status": "PASS",
-      "details": "Latest record: 2026-11-26 (44 rows)"
+      "details": "Latest record: 2026-11-30 (45 rows)"
     },
     {
       "tableOrFeed": "Express /api/ledger/live-today",
       "type": "EXPRESS_FEED",
-      "latestDateOrTime": "2026-11-29",
-      "rowCountOrEntities": 0,
-      "isStaleOrEmpty": true,
-      "status": "WARN",
-      "details": "Session date: 2026-11-29, Stock count: 0, Last updated: 2026-11-29T12:31:52.883Z"
+      "latestDateOrTime": "2026-11-30",
+      "rowCountOrEntities": 358,
+      "isStaleOrEmpty": false,
+      "status": "PASS",
+      "details": "Session date: 2026-11-30, Stock count: 358, Last updated: 2026-11-30T09:44:52.629Z"
     },
     {
       "tableOrFeed": "Express /api/today-prices",
       "type": "EXPRESS_FEED",
-      "latestDateOrTime": "2026-11-27",
-      "rowCountOrEntities": 353,
+      "latestDateOrTime": "2026-11-30",
+      "rowCountOrEntities": 358,
       "isStaleOrEmpty": false,
       "status": "PASS",
-      "details": "Active live securities in feed: 353"
+      "details": "Active live securities in feed: 358"
     }
   ],
   "historicalIntegrityAudit": [
@@ -146,7 +146,7 @@
           "dayGap": 7
         }
       ],
-      "description": "Analyzed 249 distinct trading sessions. Identified 3 extended breaks (e.g. festivals)."
+      "description": "Analyzed 250 distinct trading sessions. Identified 3 extended breaks (e.g. festivals)."
     },
     {
       "table": "daily_broker_ledger",
@@ -174,19 +174,19 @@
     },
     {
       "table": "floorsheet_contracts",
-      "check": "Latest Full-Tape Session Floorsheet Completeness (2026-11-27)",
+      "check": "Latest Full-Tape Session Floorsheet Completeness (2026-11-30)",
       "passed": true,
       "violationsCount": 0,
       "sampleViolations": [],
-      "description": "Verified full-tape session 2026-11-27 contains complete market floorsheet (got 42821 contracts)"
+      "description": "Verified full-tape session 2026-11-30 contains complete market floorsheet (got 42776 contracts)"
     },
     {
       "table": "floorsheet_contracts -> daily_stock_summary",
-      "check": "Exact Rollup Parity between Trade Contracts & Stock Volume (2026-11-27)",
+      "check": "Exact Rollup Parity between Trade Contracts & Stock Volume (2026-11-30)",
       "passed": true,
       "violationsCount": 0,
       "sampleViolations": [],
-      "description": "Compared contract volume sums vs official stock volume for 2026-11-27 across benchmark stocks"
+      "description": "Compared contract volume sums vs official stock volume for 2026-11-30 across benchmark stocks"
     }
   ],
   "distributionParityAudit": [
@@ -195,7 +195,7 @@
       "module": "Stock Tabs: Overview & Valuation",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 67,
+      "responseTimeMs": 499,
       "dataCountOrKeys": 2,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -205,7 +205,7 @@
       "module": "Stock Tabs: Overview (MeroShare)",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 39,
+      "responseTimeMs": 593,
       "dataCountOrKeys": 2,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -215,7 +215,7 @@
       "module": "Stock Tabs: Overview Profile",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 40,
+      "responseTimeMs": 286,
       "dataCountOrKeys": 2,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -225,7 +225,7 @@
       "module": "Stock Tabs: Price History",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 53,
+      "responseTimeMs": 64,
       "dataCountOrKeys": 4,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -235,7 +235,7 @@
       "module": "Stock Tabs: Broker Flow",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 191,
+      "responseTimeMs": 1022,
       "dataCountOrKeys": 3,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -245,7 +245,7 @@
       "module": "Stock Tabs: Broker Heatmap",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 7477,
+      "responseTimeMs": 25357,
       "dataCountOrKeys": 3,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -255,7 +255,7 @@
       "module": "Stock Tabs: Floorsheet",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 96,
+      "responseTimeMs": 313,
       "dataCountOrKeys": 3,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -265,7 +265,7 @@
       "module": "Stock Tabs: Market Depth",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 52,
+      "responseTimeMs": 10,
       "dataCountOrKeys": 2,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -275,7 +275,7 @@
       "module": "Stock Tabs: Dividends & Rights",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 26,
+      "responseTimeMs": 15,
       "dataCountOrKeys": 3,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -285,7 +285,7 @@
       "module": "Stock Tabs: Telemetry & Signals",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 96,
+      "responseTimeMs": 58,
       "dataCountOrKeys": 23,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -295,7 +295,7 @@
       "module": "Stock Tabs: Technicals & Diagnostics",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 138,
+      "responseTimeMs": 90,
       "dataCountOrKeys": 7,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -305,7 +305,7 @@
       "module": "Stock Tabs: Compare Peers",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 494,
+      "responseTimeMs": 1629,
       "dataCountOrKeys": 2,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -315,7 +315,7 @@
       "module": "Stock Tabs: Hydropower (CHCL)",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 68,
+      "responseTimeMs": 244,
       "dataCountOrKeys": 4,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -325,7 +325,7 @@
       "module": "Stock Tabs: Hydropower Broker Flow",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 222,
+      "responseTimeMs": 2153,
       "dataCountOrKeys": 3,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -335,7 +335,7 @@
       "module": "Stock Tabs: Microfinance (CBBL)",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 51,
+      "responseTimeMs": 288,
       "dataCountOrKeys": 4,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -345,7 +345,7 @@
       "module": "Stock Tabs: Microfinance Broker Flow",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 164,
+      "responseTimeMs": 948,
       "dataCountOrKeys": 3,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -355,7 +355,7 @@
       "module": "Services: Market Summary",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 30,
+      "responseTimeMs": 147,
       "dataCountOrKeys": 4,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -365,7 +365,7 @@
       "module": "Services: Live Today Prices",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 27,
+      "responseTimeMs": 40,
       "dataCountOrKeys": 5,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -375,7 +375,7 @@
       "module": "Services: Market Indices",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 74,
+      "responseTimeMs": 40,
       "dataCountOrKeys": 2,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -385,7 +385,7 @@
       "module": "Services: Securities Directory",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 37,
+      "responseTimeMs": 155,
       "dataCountOrKeys": 5,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -395,7 +395,7 @@
       "module": "Services: Sector Heatmap",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 52,
+      "responseTimeMs": 85,
       "dataCountOrKeys": 2,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -405,7 +405,7 @@
       "module": "Services: Smart Money Sector A/D",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 29,
+      "responseTimeMs": 31,
       "dataCountOrKeys": 4,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -415,17 +415,17 @@
       "module": "Services: Brokers Directory",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 23,
+      "responseTimeMs": 14,
       "dataCountOrKeys": 3,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
     },
     {
-      "endpoint": "/api/market/broker-summary?date=2026-11-27",
+      "endpoint": "/api/market/broker-summary?date=2026-11-30",
       "module": "Services: Market Broker Summary",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 188,
+      "responseTimeMs": 1051,
       "dataCountOrKeys": 4,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -435,7 +435,7 @@
       "module": "Services: Broker 58 Desk Analysis",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 7475,
+      "responseTimeMs": 7962,
       "dataCountOrKeys": 3,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -445,7 +445,7 @@
       "module": "Services: Broker 58 Holdings",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 22,
+      "responseTimeMs": 5,
       "dataCountOrKeys": 3,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -455,7 +455,7 @@
       "module": "Services: Floorsheet Daily Archive",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 17,
+      "responseTimeMs": 16,
       "dataCountOrKeys": 3,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -465,7 +465,7 @@
       "module": "Services: Floorsheet Cloud Status",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 266,
+      "responseTimeMs": 1167,
       "dataCountOrKeys": 8,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -475,7 +475,7 @@
       "module": "Services: Floorsheet Archives List",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 21,
+      "responseTimeMs": 11,
       "dataCountOrKeys": 3,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -485,7 +485,7 @@
       "module": "Services: Live Today Session",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 29,
+      "responseTimeMs": 19,
       "dataCountOrKeys": 6,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -495,7 +495,7 @@
       "module": "Services: IPO Pipeline",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 19,
+      "responseTimeMs": 16,
       "dataCountOrKeys": 3,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -505,7 +505,7 @@
       "module": "Services: IPO Live Listings",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 62,
+      "responseTimeMs": 11,
       "dataCountOrKeys": 6,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -515,7 +515,7 @@
       "module": "Services: IPO Result Companies",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 48,
+      "responseTimeMs": 1830,
       "dataCountOrKeys": 3,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -525,7 +525,7 @@
       "module": "Services: Merolagani News Feed",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 54,
+      "responseTimeMs": 3017,
       "dataCountOrKeys": 2,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -535,7 +535,7 @@
       "module": "Services: Trading Holidays Calendar",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 17,
+      "responseTimeMs": 13,
       "dataCountOrKeys": 6,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -545,7 +545,7 @@
       "module": "Services: Bikram Sambat Monthly Calendar",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 20,
+      "responseTimeMs": 14,
       "dataCountOrKeys": 9,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -555,7 +555,7 @@
       "module": "Services: Today Calendar Status",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 31,
+      "responseTimeMs": 18,
       "dataCountOrKeys": 6,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -565,7 +565,7 @@
       "module": "Services: Broker Tracker Radar",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 259,
+      "responseTimeMs": 105,
       "dataCountOrKeys": 10,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -575,7 +575,7 @@
       "module": "Services: Early Ignition Radar",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 12,
+      "responseTimeMs": 20,
       "dataCountOrKeys": 10,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -585,7 +585,7 @@
       "module": "Services: Signal Track Record",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 657,
+      "responseTimeMs": 273,
       "dataCountOrKeys": 11,
       "numericalParityMatches": true,
       "parityDiscrepancies": []
@@ -595,7 +595,7 @@
       "module": "Market: Full Index Values",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 26,
+      "responseTimeMs": 127,
       "dataCountOrKeys": 3,
       "numericalParityMatches": true
     },
@@ -604,8 +604,8 @@
       "module": "Market: Intraday Index Graph",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 23,
-      "dataCountOrKeys": 8,
+      "responseTimeMs": 22,
+      "dataCountOrKeys": 7,
       "numericalParityMatches": true
     },
     {
@@ -613,7 +613,7 @@
       "module": "Market: Top 10 Gainers",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 18,
+      "responseTimeMs": 150,
       "dataCountOrKeys": 4,
       "numericalParityMatches": true
     },
@@ -622,7 +622,7 @@
       "module": "Market: Top 10 Losers",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 17,
+      "responseTimeMs": 310,
       "dataCountOrKeys": 4,
       "numericalParityMatches": true
     },
@@ -631,7 +631,7 @@
       "module": "Market: Top 10 Volume",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 13,
+      "responseTimeMs": 90,
       "dataCountOrKeys": 4,
       "numericalParityMatches": true
     },
@@ -640,7 +640,7 @@
       "module": "Market: Top 10 Turnover",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 32,
+      "responseTimeMs": 97,
       "dataCountOrKeys": 4,
       "numericalParityMatches": true
     },
@@ -649,7 +649,7 @@
       "module": "Market: Top 10 Transactions",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 17,
+      "responseTimeMs": 157,
       "dataCountOrKeys": 4,
       "numericalParityMatches": true
     },
@@ -658,7 +658,7 @@
       "module": "IPO & Portfolio: MeroShare Current IPOs",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 18,
+      "responseTimeMs": 14,
       "dataCountOrKeys": 5,
       "numericalParityMatches": true
     },
@@ -667,7 +667,7 @@
       "module": "IPO & Portfolio: Applicable Issues",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 11,
+      "responseTimeMs": 12,
       "dataCountOrKeys": 4,
       "numericalParityMatches": true
     },
@@ -676,7 +676,7 @@
       "module": "IPO & Portfolio: Current Issues",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 13,
+      "responseTimeMs": 14,
       "dataCountOrKeys": 4,
       "numericalParityMatches": true
     },
@@ -685,8 +685,8 @@
       "module": "IPO & Portfolio: DP Brokers List",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 25,
-      "dataCountOrKeys": 3,
+      "responseTimeMs": 413,
+      "dataCountOrKeys": 2,
       "numericalParityMatches": true
     },
     {
@@ -694,7 +694,7 @@
       "module": "IPO & Portfolio: Tracked Holdings",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 30,
+      "responseTimeMs": 20,
       "dataCountOrKeys": 3,
       "numericalParityMatches": true
     },
@@ -703,7 +703,7 @@
       "module": "IPO & Portfolio: Portfolio Shield",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 36,
+      "responseTimeMs": 23,
       "dataCountOrKeys": 5,
       "numericalParityMatches": true
     },
@@ -712,7 +712,7 @@
       "module": "Predictor: NEPSE Direction Prediction",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 42,
+      "responseTimeMs": 183,
       "dataCountOrKeys": 3,
       "numericalParityMatches": true
     },
@@ -721,7 +721,7 @@
       "module": "Predictor: Scored Stocks Ranking",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 510,
+      "responseTimeMs": 134,
       "dataCountOrKeys": 6,
       "numericalParityMatches": true
     },
@@ -730,7 +730,7 @@
       "module": "Predictor: News Sentiment Score",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 15,
+      "responseTimeMs": 17,
       "dataCountOrKeys": 3,
       "numericalParityMatches": true
     },
@@ -739,7 +739,7 @@
       "module": "Predictor: Macroeconomic Indicators",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 32,
+      "responseTimeMs": 16,
       "dataCountOrKeys": 3,
       "numericalParityMatches": true
     },
@@ -748,7 +748,7 @@
       "module": "Predictor: Political & Policy Events",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 14,
+      "responseTimeMs": 16,
       "dataCountOrKeys": 2,
       "numericalParityMatches": true
     },
@@ -757,7 +757,7 @@
       "module": "Predictor: Single Stock Predictor (NABIL)",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 25,
+      "responseTimeMs": 17,
       "dataCountOrKeys": 3,
       "numericalParityMatches": true
     },
@@ -766,7 +766,7 @@
       "module": "Guru AI: Institutional Quantitative Assessment (NABIL)",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 58,
+      "responseTimeMs": 24,
       "dataCountOrKeys": 11,
       "numericalParityMatches": true
     },
@@ -775,7 +775,7 @@
       "module": "Guru AI: Institutional Quantitative Assessment (CHCL)",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 30,
+      "responseTimeMs": 13,
       "dataCountOrKeys": 11,
       "numericalParityMatches": true
     },
@@ -784,7 +784,7 @@
       "module": "Guru AI: Institutional Quantitative Assessment (CBBL)",
       "httpStatus": 200,
       "passed": true,
-      "responseTimeMs": 34,
+      "responseTimeMs": 13,
       "dataCountOrKeys": 11,
       "numericalParityMatches": true
     }
