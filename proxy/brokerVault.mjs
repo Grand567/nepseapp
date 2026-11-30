@@ -2049,7 +2049,7 @@ export async function getOrFetchSymbolFloorsheet(symbol, {
  */
 export function aggregateMarketFloorsheet(trades, dateStr = '') {
   if (!Array.isArray(trades) || trades.length === 0) {
-    return { topBrokers: [], topBrokerNames: [], topScrips: [], matrix: [], totalTrades: 0, businessDate: dateStr || '' };
+    return { topBrokers: [], topBrokerNames: [], topScrips: [], matrix: [], totalTrades: 0, businessDate: dateStr || '', date: dateStr || '' };
   }
 
   const brokerTotals = {};
@@ -2575,7 +2575,8 @@ export function aggregateMarketFloorsheet(trades, dateStr = '') {
     topUniqueStockNetSellers: topUniqueStockNetSellers.slice(0, 30),
     topNetBoughtScripsWholeDay,
     totalTrades: trades.length,
-    businessDate: sessionDt
+    businessDate: sessionDt,
+    date: sessionDt       // alias so liveSessionCheck & external consumers can read j.date || j.businessDate
   };
 }
 

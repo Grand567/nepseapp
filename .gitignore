@@ -91,3 +91,34 @@ proxy/*firebase-adminsdk*.json
 proxy/data/.sync_token_secret
 audit-bundles/
 debug.log
+
+# Scratch / one-off analysis scripts (never commit)
+scripts/analyze_*.mjs
+scripts/scratch_*.mjs
+scripts/deep_*.mjs
+scripts/deep-*.mjs
+scripts/inspect_*.mjs
+scripts/calc_*.mjs
+scripts/check_*.mjs
+scripts/generate_*.mjs
+scripts/populate_*.mjs
+scripts/shel_*.mjs
+scripts/sync_20*.mjs
+scripts/sync_full_*.mjs
+scripts/test_*.mjs
+scripts/audit_multi_*.mjs
+
+# Scratch backtest outputs
+proxy/backtest/
+
+# Playwright recordings
+qa/recordings/
+
+# Daily swing dispatch state (runtime-generated)
+proxy/data/daily_swing_dispatch_state.json
+
+# Automation lock/log files
+qa/logs/
+
+# Heavy ledger DB (R2-only storage)
+proxy/data/drabyashree_ledger.db.gz

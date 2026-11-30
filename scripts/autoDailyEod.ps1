@@ -73,12 +73,16 @@ try {
     Write-AutoLog "Detected uncommitted tracked code changes ($($nonDataDirty -join ', ')); skipping git pull/commit to keep working tree safe (local sync + R2 upload will still run)." "Yellow"
   } else {
     Write-AutoLog "Pulling latest origin/main updates..." "Gray"
-    git pull --rebase --autostash origin main 2>&1 | Out-String | ForEach-Object { if ($_.Trim()) { Add-Content -Path $logPath -Value $_ -Encoding utf8 } }
+    # Stash any CRLF-normalized working-tree noise before rebase so Git does not refuse pull
+    $stashMsg = "autoeod-crlf-stash-$(Get-Date -Format 'HHmmss')"
+    git stash push -u -m $stashMsg 2>$null | Out-Null
+    git pull --rebase origin main 2>&1 | Out-String | ForEach-Object { if ($_.Trim()) { Add-Content -Path $logPath -Value $_ -Encoding utf8 } }
     if ($LASTEXITCODE -ne 0) {
       Write-AutoLog "git pull --rebase had a conflict/error; aborting rebase and continuing local sync." "Yellow"
       git rebase --abort 2>$null
       $canAutoGit = $false
     }
+    git stash pop 2>$null | Out-Null
   }
 
   # 3. Check local SQLite & JSON freshness for targetDate
