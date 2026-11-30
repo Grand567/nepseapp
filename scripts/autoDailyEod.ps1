@@ -5,7 +5,7 @@ param(
   [string]$CdnUrl = "https://drabyashree-nepse-cdn.shreeksuwal.workers.dev"
 )
 
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Continue"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 Set-Location $RepoRoot
 
