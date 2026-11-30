@@ -862,6 +862,14 @@ async function checkNotsLiveStatus() {
   if (now - LAST_NOTS_CHECK_TIME < 20000 && LAST_NOTS_MARKET_OPEN !== null) {
     return LAST_NOTS_MARKET_OPEN;
   }
+  const calStatus = getDetailedMarketStatus();
+  const nptMins = calStatus?.nptTotalMinutes ?? getNptMinutesFromDate(getAppNow());
+  // Outside Nepal market hours (Mon-Fri 10:15-15:15 NPT) or when NOTS breaker is tripped, return immediately
+  if (!calStatus?.isTradingDay || nptMins < 615 || nptMins > 915 || nepseClient?.circuitBreaker?.isTripped?.()) {
+    LAST_NOTS_MARKET_OPEN = false;
+    LAST_NOTS_CHECK_TIME = now;
+    return false;
+  }
   try {
     const raw = await Promise.race([
       nepseClient.getMarketStatus(),
@@ -875,6 +883,7 @@ async function checkNotsLiveStatus() {
     }
     return isOpen;
   } catch (_) {
+    LAST_NOTS_CHECK_TIME = Date.now();
     return LAST_NOTS_MARKET_OPEN || false;
   }
 }
@@ -1489,6 +1498,20 @@ try {
           prevClose: Number(nep.close || nep.previousClose || 0),
           turnover: Number(lkmRaw.turnover || lkmRaw.totalTurnover || 0)
         };
+        const genTime = String(nep.generatedTime || '');
+        const genDate = /^\d{4}-\d{2}-\d{2}/.test(genTime) ? genTime.slice(0, 10) : null;
+        const savedMs = Number(lkmRaw.timestamp) || (lkmRaw.savedAt ? Date.parse(lkmRaw.savedAt) : 0);
+        const savedNptDate = savedMs > 0 ? formatNptDateIso(new Date(savedMs)) : null;
+        LAST_GOOD_INDICES.asOfDate = genDate || savedNptDate || (lkmRaw.date ? String(lkmRaw.date).slice(0, 10) : formatNptDateIso(getAppNow()));
+        if (savedMs > 0) {
+          LAST_GOOD_INDICES.timestamp = savedMs;
+          LAST_GOOD_INDICES.updatedAt = new Date(savedMs).toISOString();
+        }
+        const genHourMatch = genTime.match(/T(\d{2}):(\d{2})/);
+        const genMins = genHourMatch ? (Number(genHourMatch[1]) * 60 + Number(genHourMatch[2])) : (savedMs > 0 ? getNptMinutesFromDate(new Date(savedMs)) : 0);
+        if (genMins >= 15 * 60) {
+          LAST_GOOD_INDICES.isClosing = true;
+        }
       }
       if (sen) {
         LAST_GOOD_INDICES.sensitive = {
@@ -2063,17 +2086,23 @@ export async function getMarketIndicesInternal(targetDate = '') {
     return LAST_GOOD_INDICES;
   }
 
-  // Helper to ensure NOTS calls don't hang serverless/cloud requests
-  const quickNots = (p, ms = 4000) => Promise.race([
+  const overallDeadline = Date.now() + 9000;
+
+  // Helper to ensure NOTS calls don't hang serverless/cloud requests and record breaker timeouts
+  const quickNots = (p, ms = 3500) => Promise.race([
     p,
-    new Promise((_, reject) => setTimeout(() => reject(new Error('NOTS timeout')), ms))
+    new Promise((_, reject) => setTimeout(() => {
+      try { nepseClient?.circuitBreaker?.recordFailure?.(); } catch (_) {}
+      reject(new Error('NOTS timeout'));
+    }, ms))
   ]);
 
   // Primary: Direct Official NEPSE NOTS API via nepseClient (real-time live trading values)
+  if (!nepseClient?.circuitBreaker?.isTripped?.()) {
   try {
     const [indicesRes, subIndicesRes, marketSummaryRes] = await Promise.allSettled([
-      quickNots(nepseClient.getNepseIndex(), 4000),
-      quickNots(nepseClient.getNepseSubIndices(), 4000),
+      quickNots(nepseClient.getNepseIndex(), 3500),
+      quickNots(nepseClient.getNepseSubIndices(), 3500),
       quickNots(nepseClient.getMarketSummary(), 3000)
     ]);
 
@@ -2138,11 +2167,13 @@ export async function getMarketIndicesInternal(targetDate = '') {
   } catch (err) {
     console.warn('[proxy] nepseClient indices error:', err.message);
   }
+  }
 
   // Fast Provider 2: Direct Live Feed via NepaliPaisa (real-time exchange quotes)
+  if (Date.now() < overallDeadline) {
   try {
     const npCtrl = new AbortController();
-    const npTimer = setTimeout(() => npCtrl.abort(), 4000);
+    const npTimer = setTimeout(() => npCtrl.abort(), Math.min(3500, Math.max(1000, overallDeadline - Date.now())));
     const npRes = await fetch('https://nepalipaisa.com/api/GetIndexLive', {
       signal: npCtrl.signal,
       redirect: 'follow',
@@ -2199,12 +2230,14 @@ export async function getMarketIndicesInternal(targetDate = '') {
       console.warn('[proxy] NepaliPaisa live index provider error:', npErr.message);
     }
   }
+  }
 
   // Fallback 3: Direct ShareSansar Market Table (authoritative indices with official closing)
+  if (Date.now() < overallDeadline && !nepseClient?.externalScraperBreakers?.sharesansar?.isTripped?.()) {
   try {
     const response = await axios.get('https://www.sharesansar.com/market', {
       headers: HEADERS,
-      timeout: 10000
+      timeout: Math.min(4000, Math.max(1000, overallDeadline - Date.now()))
     });
     const asOfMatch = response.data.match(/As of\s*(?:<[^>]+>)?\s*(\d{4}[-/]\d{1,2}[-/]\d{1,2})/i);
     const asOfDate = asOfMatch ? asOfMatch[1].replace(/\//g, '-') : todayIso;
@@ -2247,14 +2280,19 @@ export async function getMarketIndicesInternal(targetDate = '') {
       return syncLastGoodIndicesCache(cacheKey, reconciled, indexTtl);
     }
   } catch (err) {
+    if (err?.response?.status === 403 || String(err?.message || '').includes('403')) {
+      nepseClient?.externalScraperBreakers?.sharesansar?.record403?.();
+    }
     console.warn('[proxy] ShareSansar market table error:', err.message);
+  }
   }
 
   // Fallback 1.5: Direct NOTS Intraday Graph + MeroLagani Live Summary
+  if (Date.now() < overallDeadline && !nepseClient?.circuitBreaker?.isTripped?.() && !nepseClient?.externalScraperBreakers?.merolagani?.isTripped?.()) {
   try {
     const [rawGraph, meroRes] = await Promise.allSettled([
-      quickNots(nepseClient.getNepseIndexDailyGraph(), 3000),
-      axios.get('https://merolagani.com/handlers/webrequesthandler.ashx?type=market_summary', { headers: HEADERS, timeout: 6000 })
+      quickNots(nepseClient.getNepseIndexDailyGraph(), 2500),
+      axios.get('https://merolagani.com/handlers/webrequesthandler.ashx?type=market_summary', { headers: HEADERS, timeout: 3000 })
     ]);
     const graphData = rawGraph.status === 'fulfilled' && Array.isArray(rawGraph.value) ? rawGraph.value : [];
     const meroSum = meroRes.status === 'fulfilled' ? meroRes.value?.data : null;
@@ -2296,10 +2334,15 @@ export async function getMarketIndicesInternal(targetDate = '') {
   } catch (err) {
     console.warn('[proxy] Intraday fallback synthesis error:', err.message);
   }
+  }
 
   // Fallback 2: Fast MeroLagani Market Summary (enrich turnover if needed)
+  if (Date.now() < overallDeadline && !nepseClient?.externalScraperBreakers?.merolagani?.isTripped?.()) {
   try {
-    const mero = await fetchInternalMeroMarketSummary().catch(() => null);
+    const mero = await Promise.race([
+      fetchInternalMeroMarketSummary(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('MeroLagani summary timeout')), 3000))
+    ]).catch(() => null);
     if (mero && mero.turnover && LAST_GOOD_INDICES?.nepse) {
       const merged = {
         ...LAST_GOOD_INDICES,
@@ -2312,6 +2355,7 @@ export async function getMarketIndicesInternal(targetDate = '') {
       return merged;
     }
   } catch (_) {}
+  }
 
   const intradayForToday = getIntradayTicksForToday(todayIso);
   if (intradayForToday.length > 0 && LAST_GOOD_INDICES?.nepse) {
@@ -2322,6 +2366,9 @@ export async function getMarketIndicesInternal(targetDate = '') {
     }
   }
 
+  if (LAST_GOOD_INDICES?.nepse?.value > 0) {
+    setCache(cacheKey, LAST_GOOD_INDICES, indexTtl);
+  }
   return LAST_GOOD_INDICES;
 }
 

@@ -214,25 +214,36 @@ export function getCacheTtlSeconds(url, request) {
   const isLive = isNepseTradingHours();
   const isSettlement = isPostCloseSettlementWindow();
   const maxOffHoursTtl = isLive ? Infinity : secondsUntilNextPreOpen();
+  const nowNpt = new Date(Date.now() + (5 * 60 + 45) * 60 * 1000);
+  const todayIso = nowNpt.toISOString().slice(0, 10);
+  const dateParam = String(url.searchParams.get('date') || '').trim();
+  const toParam = String(url.searchParams.get('toDate') || '').trim();
+  const isExplicitPastDate = Boolean((dateParam && dateParam < todayIso) || (toParam && toParam < todayIso));
 
-  // 2. High-frequency live quotes, order book depth, intraday ticks & live 1D floorsheet/broker endpoints
+  // 1b. Market status: strictly no-store during live/settlement windows (zero edge/browser cache)
+  if (pathname.includes('/market-status') || pathname.includes('/market/status')) {
+    return (isLive || isSettlement) ? 0 : Math.min(300, maxOffHoursTtl);
+  }
+
+  // 2. High-frequency live quotes, order book depth, intraday ticks, live-today ledger & radar
   if (
     pathname.includes('/live-market') ||
     pathname.includes('/market/live') ||
     pathname.includes('/market-summary') ||
     pathname.includes('/market/summary') ||
-    pathname.includes('/market-status') ||
-    pathname.includes('/market/status') ||
     pathname.includes('/today-prices') ||
     pathname.includes('/live-index') ||
     pathname.includes('/intraday-graph') ||
     pathname.includes('/market-depth') ||
+    pathname.includes('/ledger/live-today') ||
+    pathname.includes('/today/') ||
+    pathname.includes('/radar/') ||
     /^\/api\/securities\/[^/]+\/price$/i.test(pathname) ||
     isLiveSingleSessionRequest(url)
   ) {
     if (isLive) return 3;
     if (isSettlement) return 10;
-    return Math.min(1800, maxOffHoursTtl);
+    return Math.min(300, maxOffHoursTtl);
   }
 
   // 3. Multi-day / historical ledgers, dividends, macro & news
@@ -247,7 +258,11 @@ export function getCacheTtlSeconds(url, request) {
     pathname.includes('/seasonality')
   ) {
     if (isSettlement) return 60;
-    return isLive ? 300 : Math.min(86400, maxOffHoursTtl);
+    // Only cache for 24h when querying immutable past dates or static reference calendars
+    if (isExplicitPastDate || pathname.includes('/dividends') || pathname.includes('/seasonality')) {
+      return isLive ? 300 : Math.min(86400, maxOffHoursTtl);
+    }
+    return isLive ? 120 : Math.min(300, maxOffHoursTtl);
   }
 
   // 4. Health checks & ping
@@ -255,7 +270,7 @@ export function getCacheTtlSeconds(url, request) {
     return 10;
   }
 
-  return isLive ? 10 : (isSettlement ? 20 : Math.min(3600, maxOffHoursTtl));
+  return isLive ? 10 : (isSettlement ? 20 : Math.min(300, maxOffHoursTtl));
 }
 
 function buildStaleBackupKey(url) {
@@ -317,10 +332,38 @@ export default {
       if (staleKey) {
         const staleResp = await cache.match(staleKey);
         if (staleResp) {
+          // Never serve stale data from a previous NPT calendar day on current-session endpoints
+          const nowNpt = new Date(Date.now() + (5 * 60 + 45) * 60 * 1000);
+          const todayNptIso = nowNpt.toISOString().slice(0, 10);
+          const cachedAtRaw = staleResp.headers.get('X-Data-Cached-At') || staleResp.headers.get('Date');
+          const dateParam = String(url.searchParams.get('date') || '').trim();
+          const isHistoricalRoute = Boolean(
+            (dateParam && dateParam < todayNptIso) ||
+            url.searchParams.has('fromDate') ||
+            url.searchParams.has('toDate') ||
+            url.pathname.includes('/history') ||
+            url.pathname.includes('/dividends') ||
+            url.pathname.includes('/seasonality') ||
+            url.pathname.includes('/holidays')
+          );
+          if (!isHistoricalRoute && cachedAtRaw) {
+            const cachedMs = Date.parse(cachedAtRaw);
+            if (Number.isFinite(cachedMs)) {
+              const cachedNptIso = new Date(cachedMs + (5 * 60 + 45) * 60 * 1000).toISOString().slice(0, 10);
+              if (cachedNptIso !== todayNptIso) {
+                return null;
+              }
+              if ((url.pathname.includes('/market-status') || url.pathname.includes('/market/status')) && (Date.now() - cachedMs > 15 * 60 * 1000)) {
+                return null;
+              }
+            }
+          }
           const staleHeaders = applyClientResponseHeaders(new Headers(staleResp.headers), request, corsHeaders);
           staleHeaders.set('X-Edge-Cache', 'STALE');
           staleHeaders.set('X-Edge-Node', 'Cloudflare-CDN');
           staleHeaders.set('X-Origin-Status', String(reason));
+          // Prevent browsers/Vercel from caching emergency stale fallbacks for 24h
+          staleHeaders.set('Cache-Control', 'no-store, no-cache, must-revalidate');
           return new Response(staleResp.body, {
             status: staleResp.status,
             statusText: staleResp.statusText,
@@ -339,9 +382,9 @@ export default {
         body: ['GET', 'HEAD'].includes(request.method) ? undefined : request.body,
         redirect: 'follow'
       };
-      // Never apply short request timeout to SSE streams; allow 25s for cold-booting Render origin
+      // Never apply short request timeout to SSE streams; allow 35s for cold-booting Render origin
       if (!isSseStream) {
-        fetchInit.signal = AbortSignal.timeout(25000);
+        fetchInit.signal = AbortSignal.timeout(35000);
       }
       originResponse = await fetch(originUrl.toString(), fetchInit);
     } catch (err) {
@@ -386,7 +429,7 @@ export default {
           headers: edgeCacheHeaders
         });
         ctx.waitUntil(cache.put(cacheKey, responseToCache));
-      } else if (isPrivate || isExplicitBypassRequest(url, request)) {
+      } else if (isPrivate || isExplicitBypassRequest(url, request) || cacheTtl === 0) {
         responseHeaders.set('Cache-Control', 'no-store, no-cache, must-revalidate');
       }
 

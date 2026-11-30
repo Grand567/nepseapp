@@ -43,8 +43,8 @@ try {
 
 // ── Render 512 MB Memory & Concurrency Guards ────────────────────────────────
 const IS_RENDER_CONSTRAINED = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL || process.env.ENFORCE_RENDER_MEMORY_GUARD === '1');
-const MAX_LIVE_HEAP_MB = Number(process.env.MAX_LIVE_HEAP_MB || (IS_RENDER_CONSTRAINED ? 205 : 1400));
-const MAX_LIVE_RSS_MB = Number(process.env.MAX_LIVE_RSS_MB || (IS_RENDER_CONSTRAINED ? 385 : 1800));
+const MAX_LIVE_HEAP_MB = Number(process.env.MAX_LIVE_HEAP_MB || (IS_RENDER_CONSTRAINED ? 180 : 1400));
+const MAX_LIVE_RSS_MB = Number(process.env.MAX_LIVE_RSS_MB || (IS_RENDER_CONSTRAINED ? 340 : 1800));
 let activeHeavyWorker = null; // 'aggregateFloorsheetData' | 'smartAlertScan' | 'postMarketAnalysis' | 'morningDigest'
 let isAggregatingFloorsheet = false;
 let isSmartAlertScanRunning = false;
@@ -289,7 +289,10 @@ export async function runFullUniversePrimePick() {
       const sym = String(cand.symbol || cand.scrip || '').toUpperCase().trim();
       if (!sym) continue;
 
-      if (candIdx > 0 && candIdx % 8 === 0) {
+      if (candIdx > 0 && candIdx % 2 === 0) {
+        if (global.gc && IS_RENDER_CONSTRAINED) {
+          try { global.gc(); } catch (_) {}
+        }
         if (!checkRenderMemoryBudget('PrimePickWorker').ok) {
           console.warn(`[PrimePickWorker] Stopping scan early at ${candIdx}/${candidatesToScan.length} to preserve Render 512MB RAM.`);
           break;

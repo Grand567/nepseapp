@@ -481,8 +481,12 @@ export function hasTradeDate(tradeDate) {
  * Self-heals poisoned partial/masked intraday rows and reconciles any corrupted
  * daily_stock_summary volumes against verified valid-broker floorsheet_contracts.
  */
-export function reconcileLedgerSessionsFromContracts(targetDb = db) {
+let _lastReconcileAt = 0;
+export function reconcileLedgerSessionsFromContracts(targetDb = db, { force = false } = {}) {
   if (!targetDb) return { quarantinedDates: [], reconciledDates: [] };
+  if (!force && targetDb === db && Date.now() - _lastReconcileAt < 30000) {
+    return { quarantinedDates: [], reconciledDates: [], skippedRecent: true };
+  }
   const quarantinedDates = [];
   const reconciledDates = [];
 
@@ -599,6 +603,7 @@ export function reconcileLedgerSessionsFromContracts(targetDb = db) {
     console.warn('[Drabyashree Ledger] Self-heal warning:', err.message);
   }
 
+  if (targetDb === db) _lastReconcileAt = Date.now();
   return { quarantinedDates, reconciledDates };
 }
 

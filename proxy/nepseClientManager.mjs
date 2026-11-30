@@ -84,9 +84,20 @@ function saveSnapshot(data) {
     const dir = path.dirname(SNAPSHOT_FILE);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     const existing = loadSnapshot() || {};
+    let inferredDate = data?.date || null;
+    if (!inferredDate && Array.isArray(data?.indices)) {
+      const nep = data.indices.find(x => x?.index === 'NEPSE Index' || x?.id === 58) || data.indices[0];
+      if (nep?.generatedTime && /^\d{4}-\d{2}-\d{2}/.test(String(nep.generatedTime))) {
+        inferredDate = String(nep.generatedTime).slice(0, 10);
+      }
+    }
+    if (!inferredDate && (data?.indices || data?.todayPrices || data?.summary)) {
+      inferredDate = new Date(Date.now() + (5 * 60 + 45) * 60 * 1000).toISOString().slice(0, 10);
+    }
     const merged = {
       ...existing,
       ...data,
+      ...(inferredDate ? { date: inferredDate } : {}),
       timestamp: Date.now(),
       savedAt: new Date().toISOString()
     };
