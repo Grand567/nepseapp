@@ -67,16 +67,7 @@ Invoke-Step "Stage, commit & push to origin main" {
     src/data/nepse_cumulative_broker_ledger.json `
     src/data/broker_holdings_alltime.json
 
-  $dbGz = Join-Path $RepoRoot "proxy\data\drabyashree_ledger.db.gz"
-  if (Test-Path $dbGz) {
-    $sizeBytes = (Get-Item $dbGz).Length
-    if ($sizeBytes -lt 100000000) {
-      git add proxy/data/drabyashree_ledger.db.gz
-    } else {
-      Write-Host "  [INFO] drabyashree_ledger.db.gz >= 100MB ($sizeBytes bytes); relying on Cloudflare R2 bootstrap." -ForegroundColor Yellow
-      git reset -- proxy/data/drabyashree_ledger.db.gz 2>$null
-    }
-  }
+  Write-Host "  [INFO] drabyashree_ledger.db.gz is hosted in Cloudflare R2 (excluded from Git)." -ForegroundColor Cyan
 
   git diff --cached --quiet
   if ($LASTEXITCODE -ne 0) {

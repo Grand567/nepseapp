@@ -96,7 +96,7 @@ jobs:
           node --test tests/todayDataSubfiles.test.mjs tests/floorsheetLiveTickAudit.test.mjs
           npm run audit:semantic
 
-      - name: Pack updated SQLite ledger snapshot (drabyashree_ledger.db.gz)
+      - name: Pack & upload SQLite ledger snapshot to R2 (drabyashree_ledger.db.gz)
         if: steps.session.outputs.should_run == 'true' && steps.verify.outputs.matrix_ready == 'true'
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
@@ -107,14 +107,7 @@ jobs:
         run: |
           node scripts/pack_ledger_gz.mjs
           SIZE_BYTES=$(stat -c%s proxy/data/drabyashree_ledger.db.gz)
-          echo "Packed drabyashree_ledger.db.gz size: $SIZE_BYTES bytes"
-          if [ "$SIZE_BYTES" -ge 100000000 ]; then
-            echo "::warning::drabyashree_ledger.db.gz reached >=100MB GitHub limit — skipping git add for .db.gz"
-            echo "include_db_gz=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "include_db_gz=true" >> "$GITHUB_OUTPUT"
-          fi
-        id: pack
+          echo "Packed drabyashree_ledger.db.gz size: $SIZE_BYTES bytes (stored in Cloudflare R2)"
 
       - name: Commit and push updated EOD data
         if: steps.session.outputs.should_run == 'true' && steps.verify.outputs.matrix_ready == 'true'
@@ -141,10 +134,6 @@ jobs:
             src/data/broker_matrices_historical.json \
             src/data/nepse_cumulative_broker_ledger.json \
             src/data/broker_holdings_alltime.json
-
-          if [ "${{ steps.pack.outputs.include_db_gz }}" = "true" ]; then
-            git add proxy/data/drabyashree_ledger.db.gz
-          fi
 
           if git diff --cached --quiet; then
             echo "No EOD data changes to commit for ${{ steps.session.outputs.target_date }}."

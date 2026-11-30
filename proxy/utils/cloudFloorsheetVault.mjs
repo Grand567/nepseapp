@@ -733,21 +733,33 @@ export async function downloadLedgerSnapshotFromR2(destGzPath, { onlyIfNewer = t
     }
 
     const t0 = Date.now();
-    const res = await r2Client.send(new GetObjectCommand({
-      Bucket: bucketName,
-      Key: R2_LEDGER_SNAPSHOT_KEY
-    }));
-    if (!res?.Body) {
-      return { success: false, reason: 'Empty R2 response body' };
-    }
-    const dir = path.dirname(destGzPath);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    let lastErr = null;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const res = await r2Client.send(new GetObjectCommand({
+          Bucket: bucketName,
+          Key: R2_LEDGER_SNAPSHOT_KEY
+        }));
+        if (!res?.Body) {
+          throw new Error('Empty R2 response body');
+        }
+        const dir = path.dirname(destGzPath);
+        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 
-    await pipeline(res.Body, fs.createWriteStream(tmpPath));
-    fs.renameSync(tmpPath, destGzPath);
-    const sizeMb = (fs.statSync(destGzPath).size / (1024 * 1024)).toFixed(2);
-    console.log(`[cloudFloorsheetVault] ☁️ Restored SQLite ledger snapshot from R2 (${sizeMb} MB) in ${Date.now() - t0}ms`);
-    return { success: true, restored: true, sizeBytes: remoteSize };
+        await pipeline(res.Body, fs.createWriteStream(tmpPath));
+        fs.renameSync(tmpPath, destGzPath);
+        const sizeMb = (fs.statSync(destGzPath).size / (1024 * 1024)).toFixed(2);
+        console.log(`[cloudFloorsheetVault] ☁️ Restored SQLite ledger snapshot from R2 (${sizeMb} MB) in ${Date.now() - t0}ms`);
+        return { success: true, restored: true, sizeBytes: remoteSize };
+      } catch (dlErr) {
+        lastErr = dlErr;
+        try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch (_) {}
+        if (attempt < 2) {
+          await new Promise(r => setTimeout(r, 1500));
+        }
+      }
+    }
+    throw lastErr || new Error('Failed to download R2 snapshot');
   } catch (err) {
     try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch (_) {}
     if (err?.name !== 'NotFound' && err?.$metadata?.httpStatusCode !== 404) {

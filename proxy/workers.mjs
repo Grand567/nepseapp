@@ -43,8 +43,8 @@ try {
 
 // ── Render 512 MB Memory & Concurrency Guards ────────────────────────────────
 const IS_RENDER_CONSTRAINED = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL || process.env.ENFORCE_RENDER_MEMORY_GUARD === '1');
-const MAX_LIVE_HEAP_MB = Number(process.env.MAX_LIVE_HEAP_MB || (IS_RENDER_CONSTRAINED ? 180 : 1400));
-const MAX_LIVE_RSS_MB = Number(process.env.MAX_LIVE_RSS_MB || (IS_RENDER_CONSTRAINED ? 340 : 1800));
+const MAX_LIVE_HEAP_MB = Number(process.env.MAX_LIVE_HEAP_MB || (IS_RENDER_CONSTRAINED ? 165 : 1400));
+const MAX_LIVE_RSS_MB = Number(process.env.MAX_LIVE_RSS_MB || (IS_RENDER_CONSTRAINED ? 300 : 1800));
 let activeHeavyWorker = null; // 'aggregateFloorsheetData' | 'smartAlertScan' | 'postMarketAnalysis' | 'morningDigest'
 let isAggregatingFloorsheet = false;
 let isSmartAlertScanRunning = false;
@@ -279,7 +279,7 @@ export async function runFullUniversePrimePick() {
         return Number(b.turnover || 0) - Number(a.turnover || 0);
       });
 
-    const candidatesToScan = candidates.slice(0, IS_RENDER_CONSTRAINED ? 18 : 45);
+    const candidatesToScan = candidates.slice(0, IS_RENDER_CONSTRAINED ? 10 : 45);
     console.log(`[PrimePickWorker] Scanning top ${candidatesToScan.length} liquid & breakout stocks through Entry/Exit Analyzer...`);
 
     // Step 3: Run generateEntryExitPlan on top liquid candidates with real history
