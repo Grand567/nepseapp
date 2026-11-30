@@ -39,7 +39,7 @@ function getCorsHeaders(request) {
   return {
     'Access-Control-Allow-Origin': allowOrigin,
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS, HEAD',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-portfolio-key, x-admin-key, x-cron-secret, If-None-Match, Cache-Control',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-api-key, x-openrouter-key, x-glm-key, x-no-compression, x-portfolio-key, x-admin-key, x-cron-secret, If-None-Match, If-Modified-Since, Cache-Control, Pragma, Expires, X-Requested-With, Accept, Origin',
     'Access-Control-Allow-Credentials': allowOrigin === '*' ? 'false' : 'true',
     'Access-Control-Max-Age': '86400'
   };
@@ -112,9 +112,15 @@ function buildOriginHeaders(request, url, targetOrigin, isPrivate) {
     'accept-encoding',
     'accept-language',
     'cache-control',
+    'pragma',
     'content-type',
     'if-none-match',
+    'if-modified-since',
     'authorization',
+    'x-api-key',
+    'x-openrouter-key',
+    'x-glm-key',
+    'x-no-compression',
     'x-portfolio-key',
     'x-admin-key',
     'x-cron-secret',
