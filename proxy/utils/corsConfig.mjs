@@ -82,6 +82,7 @@ export function createCorsOptions() {
       'x-cron-secret',
       'Cache-Control',
       'Pragma',
+      'Bypass-Tunnel-Reminder',
       'X-Requested-With',
       'Accept',
       'Origin'
