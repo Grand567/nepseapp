@@ -10,6 +10,8 @@
     "start": "node --max-old-space-size=2048 proxy/server.mjs",
     "dev": "concurrently \"vite\" \"npm run start --prefix proxy\"",
     "sync:today": "node scripts/syncTodayFloorsheet.mjs",
+    "eod:auto": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/autoDailyEod.ps1",
+    "automation:install": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setupDailyAutomation.ps1",
     "build": "vite build",
     "test": "node tests/runAll.mjs",
     "test:parity": "node tests/auditDataParity.mjs",

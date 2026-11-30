@@ -6,6 +6,8 @@ on:
     - cron: '50 9 * * 1-5'
     # Automatic catch-up retry: 16:20 NPT (10:35 UTC) Monday-Friday (if NEPSE unmasks brokers late)
     - cron: '35 10 * * 1-5'
+    # Late EOD safety catch-up: 17:05 NPT (11:20 UTC) Monday-Friday
+    - cron: '20 11 * * 1-5'
   workflow_dispatch:
     inputs:
       session_date:
@@ -143,3 +145,10 @@ jobs:
           git commit -m "chore(eod): auto-sync NEPSE session ${{ steps.session.outputs.target_date }}"
           git pull --rebase origin main
           git push origin main
+
+      - name: Warm Render & verify live CDN session health
+        if: steps.session.outputs.should_run == 'true' && steps.verify.outputs.matrix_ready == 'true'
+        run: |
+          echo "Waiting 120s for Render auto-deploy & R2 SQLite restore..."
+          sleep 120
+          node scripts/liveSessionCheck.mjs --url https://drabyashree-nepse-cdn.shreeksuwal.workers.dev || true

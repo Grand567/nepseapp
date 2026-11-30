@@ -16600,7 +16600,15 @@ const server = app.listen(PORT, '0.0.0.0', () => {
               const storedDates = getStoredDates(5);
               if (lastSettled && !storedDates.includes(lastSettled)) {
                 console.log(`[StartupCatchUp] ⚠️ Detected missing completed trading session (${lastSettled}). Triggering background catch-up sync...`);
-                downloadAndArchiveDailyFloorsheet(lastSettled).catch((e) => console.warn('[StartupCatchUp] Catch-up notice:', e.message));
+                downloadAndArchiveDailyFloorsheet(lastSettled)
+                  .then(async (res) => {
+                    if (res?.tradeCount >= 1000) {
+                      await rebuildHotCache().catch(() => {});
+                      try { compileHistoricalSubfiles(); } catch (_) {}
+                      try { compileTodayStaticAnalytics(); } catch (_) {}
+                    }
+                  })
+                  .catch((e) => console.warn('[StartupCatchUp] Catch-up notice:', e.message));
               }
             } catch (catchUpErr) {
               console.warn('[StartupCatchUp] Catch-up notice:', catchUpErr.message);

@@ -50,6 +50,7 @@ proxy/data/floorsheet-full-*.json
 /data/
 *.mp4
 qa/work/
+qa/logs/
 qa/screenshots/round2/
 dist-electron/
 *.exe
