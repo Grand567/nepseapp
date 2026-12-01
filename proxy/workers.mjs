@@ -12,6 +12,8 @@ import {
   run5StepSwingSelectionAndDispatch,
   dispatchScheduledDailySelectionGuide,
   hasSelectionGuideDispatchedForDate,
+  dispatchScheduledTwoPillarQuantAlert,
+  hasTwoPillarDispatchedForDate,
   hasSwingDispatchedForDate,
   markSwingDispatchedForDate,
   runBroker58RadarAndDispatch,
@@ -726,6 +728,9 @@ export async function runPostMarketCloseAnalysis(force = false) {
       await dispatchScheduledDailySelectionGuide({ targetDate, liveIndexQuote }).catch(e =>
         console.warn('[Post-Market Worker] Daily Stock Selection Guide dispatch notice:', e.message)
       );
+      await dispatchScheduledTwoPillarQuantAlert({ targetDate }).catch(e =>
+        console.warn('[Post-Market Worker] Two-Pillar Quant dispatch notice:', e.message)
+      );
     }
 
     // Run lightweight post-market prime-pick scan only if memory budget permits
@@ -1168,6 +1173,9 @@ export function startWorkers() {
           runPostMarketCloseAnalysis();
         } else if (!hasSelectionGuideDispatchedForDate(sessionDate)) {
           dispatchScheduledDailySelectionGuide({ targetDate: sessionDate }).catch(() => {});
+        }
+        if (!hasTwoPillarDispatchedForDate(sessionDate)) {
+          dispatchScheduledTwoPillarQuantAlert({ targetDate: sessionDate }).catch(() => {});
         }
       }
     } catch (_) {}

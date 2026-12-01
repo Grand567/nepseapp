@@ -310,7 +310,12 @@ export const StockInformationHubModal: React.FC<StockInformationHubModalProps> =
   useEffect(() => {
     const loadManifest = async () => {
       const base = getProxyBase();
-      for (const p of ['./data/subfiles/historical_subfiles_index.json', '/data/subfiles/historical_subfiles_index.json', `${base}/api/ledger/subfiles/index`]) {
+      const candidates = [
+        base ? `${base}/api/ledger/subfiles/index` : '/api/ledger/subfiles/index',
+        './data/subfiles/historical_subfiles_index.json',
+        '/data/subfiles/historical_subfiles_index.json',
+      ];
+      for (const p of candidates) {
         try {
           const r = await fetch(p);
           if (r.ok) {

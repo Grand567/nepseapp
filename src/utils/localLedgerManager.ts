@@ -723,15 +723,23 @@ export async function getHistoricalSubfileDirect(dateOrOffset: string | number):
         } catch (_) {}
       } else {
         try {
-          for (const cand of ['./data/subfiles/historical_subfiles_index.json', '/data/subfiles/historical_subfiles_index.json']) {
-            const r = await fetch(cand);
-            if (r.ok) {
-              manifest = await r.json();
-              if (manifest) {
-                _subfileMemoryCache.set('manifest', manifest);
-                break;
+          const base = getProxyBase();
+          const manifestCandidates = [
+            base ? `${base}/api/ledger/subfiles/index` : '/api/ledger/subfiles/index',
+            './data/subfiles/historical_subfiles_index.json',
+            '/data/subfiles/historical_subfiles_index.json',
+          ];
+          for (const cand of manifestCandidates) {
+            try {
+              const r = await fetch(cand);
+              if (r.ok) {
+                manifest = await r.json();
+                if (manifest) {
+                  _subfileMemoryCache.set('manifest', manifest);
+                  break;
+                }
               }
-            }
+            } catch (_) {}
           }
         } catch (_) {}
       }
@@ -1463,9 +1471,14 @@ export async function prewarmHistoricalSubfiles(): Promise<void> {
   const runWarmup = async () => {
     try {
       const base = getProxyBase();
-      // 1. Fetch manifest index (try local bundle first, then proxy)
+      // 1. Fetch manifest index Network-First from live proxy, falling back to bundled offline assets
       let manifest: any = null;
-      for (const p of ['./data/subfiles/historical_subfiles_index.json', '/data/subfiles/historical_subfiles_index.json', `${base}/api/ledger/subfiles/index`]) {
+      const manifestCandidates = [
+        base ? `${base}/api/ledger/subfiles/index` : '/api/ledger/subfiles/index',
+        './data/subfiles/historical_subfiles_index.json',
+        '/data/subfiles/historical_subfiles_index.json',
+      ];
+      for (const p of manifestCandidates) {
         try {
           const r = await fetch(p);
           if (r.ok) {

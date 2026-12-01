@@ -28,6 +28,7 @@ import { getBrokerName, aggregateFloorsheetRows, fetchShareSansarFloorsheet } fr
 import { getDetailedMarketStatus, formatNptDateIso, getNptMinutesOfDay } from '../src/utils/nepseCalendar.js';
 import { readTodayStaticAnalytics } from './utils/todayDataEngine.mjs';
 import { calculateStatutoryBreakevenPrice } from '../src/utils/calculations.js';
+import { isSuppressedLegacyStrategy } from './utils/twoPillarQuantEngine.mjs';
 import { areNewsArticlesDuplicates } from '../src/utils/newsImpactScorer.js';
 import { 
   sendTelegramSmartAlert, 
@@ -553,10 +554,13 @@ export function broadcastAlert(alertPayload) {
                    alertPayload.category === 'news' ||
                    alertPayload.category === 'corporate';
     const isIpo = alertPayload.type === 'IPO_ALERT' || alertPayload.category === 'ipo';
+    const isSuppressedLegacy = isSuppressedLegacyStrategy(alertPayload);
 
-    if (isNews || isIpo) {
-      // User Policy: Do NOT send any stock news, corporate announcements, or IPO alerts to Telegram.
-      // News and IPO updates remain in-app only.
+    if (isNews || isIpo || isSuppressedLegacy) {
+      // User Policy: Do NOT send stock news, corporate announcements, IPO alerts, or retired EARLY_IGNITION_3D alerts to Telegram.
+      if (isSuppressedLegacy) {
+        console.log(`[SmartAlertEngine] Suppressing retired EARLY_IGNITION_3D Telegram alert for ${alertPayload.symbol || 'UNKNOWN'}.`);
+      }
     } else if (alertPayload.type === 'PROFIT_BOOKING' || alertPayload.type === 'STOP_LOSS_WARNING') {
       sendTelegramExitAlert({
         symbol: alertPayload.symbol,

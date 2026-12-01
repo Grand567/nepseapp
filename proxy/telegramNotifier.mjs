@@ -50,6 +50,11 @@ import {
   evaluateDailySelectionGuide,
   formatDailySelectionGuideHtml
 } from './stockSelectionGuideEngine.mjs';
+import {
+  evaluateTwoPillarQuantScan,
+  formatTwoPillarTelegramHtml,
+  isSuppressedLegacyStrategy,
+} from './utils/twoPillarQuantEngine.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1106,6 +1111,11 @@ export function enrichPayloadWithFlowchartV2RallyMetrics(
  */
 export async function sendTelegramSmartAlert(alertItem) {
   if (!alertItem) return { success: false, reason: 'No alert payload provided' };
+
+  // Suppress legacy EARLY_IGNITION_3D alerts (empirically 34.8% win rate / -2.37% avg net under T+2 lockup)
+  if (isSuppressedLegacyStrategy(alertItem)) {
+    return { success: false, skipped: true, reason: 'suppressed_legacy_early_ignition_3d' };
+  }
 
   // Suppress News, Corporate Announcements, and IPO items on Telegram (in-app only)
   if (
@@ -3481,6 +3491,159 @@ export async function dispatchScheduledDailySelectionGuide({
   }
 }
 
+const TWO_PILLAR_STATE_FILE = path.join(DATA_DIR, 'two_pillar_dispatch_state.json');
+let inFlightTwoPillarDate = null;
+
+function readTwoPillarState() {
+  try {
+    if (fs.existsSync(TWO_PILLAR_STATE_FILE)) {
+      return JSON.parse(fs.readFileSync(TWO_PILLAR_STATE_FILE, 'utf8'));
+    }
+  } catch (_) {}
+  return { lastDispatchedDate: null, history: {} };
+}
+
+export function hasTwoPillarDispatchedForDate(sessionDate) {
+  if (!sessionDate) return false;
+  const target = String(sessionDate).slice(0, 10);
+  const state = readTwoPillarState();
+  return state.lastDispatchedDate === target || Boolean(state.history?.[target]);
+}
+
+export function markTwoPillarDispatchedForDate(sessionDate, summary = {}) {
+  if (!sessionDate) return;
+  const target = String(sessionDate).slice(0, 10);
+  const state = readTwoPillarState();
+  state.lastDispatchedDate = target;
+  state.updatedAt = new Date().toISOString();
+  state.history = state.history || {};
+  state.history[target] = {
+    dispatchedAt: state.updatedAt,
+    pillar1Count: Number(summary.pillar1Count || 0),
+    pillar2Count: Number(summary.pillar2Count || 0),
+    isMarketPanic2D: Boolean(summary.isMarketPanic2D),
+  };
+  const keys = Object.keys(state.history).sort();
+  while (keys.length > 30) {
+    const oldest = keys.shift();
+    delete state.history[oldest];
+  }
+  try {
+    fs.writeFileSync(TWO_PILLAR_STATE_FILE, JSON.stringify(state, null, 2), 'utf8');
+  } catch (err) {
+    console.warn('[TwoPillarQuant] Failed saving dispatch state file:', err.message);
+  }
+}
+
+/**
+ * Runs the verified Two-Pillar Mathematical Quant Scanner (Pillar 1 v2 Bear-Bounce + Pillar 2 v2 RS Leaders)
+ * and dispatches the formatted Telegram HTML report.
+ */
+export async function runTwoPillarQuantScanAndDispatch({
+  chatId = null,
+  targetDate = null,
+  dryRun = false,
+} = {}) {
+  if (!targetDate) {
+    await ensureTodaySessionIngested();
+  }
+  try {
+    const { db: ledgerDb, rebuildHotCache } = await import('./db/ledgerStore.js');
+    await rebuildHotCache();
+    const scanRes = evaluateTwoPillarQuantScan({ db: ledgerDb, targetDate });
+    const html = formatTwoPillarTelegramHtml(scanRes);
+    let telegramResult = null;
+    if (!dryRun) {
+      telegramResult = await sendTelegramMessage(html, { chatId });
+    }
+    return {
+      ...scanRes,
+      success: dryRun ? Boolean(scanRes?.success) : Boolean(telegramResult?.success),
+      html,
+      telegramResult,
+    };
+  } catch (err) {
+    console.error('[TwoPillarQuant] Fatal error:', err?.message || err);
+    return { success: false, error: err?.message || 'Unknown error', html: '', telegramResult: null };
+  }
+}
+
+/**
+ * Scheduled EOD dispatcher for the Two-Pillar Quant Engine with per-session deduplication.
+ * Only sends when at least one Pillar 1 v2 or Pillar 2 v2 candidate qualifies (zero noise).
+ */
+export async function dispatchScheduledTwoPillarQuantAlert({ targetDate = null } = {}) {
+  const status = getDetailedMarketStatus();
+  const effectiveDate = String(
+    targetDate || status?.lastClosedSessionDate || status?.targetSessionDate || formatNptDateIso(new Date())
+  ).slice(0, 10);
+
+  const isTestEnv = process.env.NODE_ENV === 'test' || process.env.SUPPRESS_TEST_ALERTS === 'true';
+  const telegramStatus = getTelegramStatus();
+  if (!telegramStatus.isConfigured && !isTestEnv) {
+    return { skipped: true, reason: 'telegram_not_configured', sessionDate: effectiveDate };
+  }
+  if (inFlightTwoPillarDate === effectiveDate) {
+    return { skipped: true, reason: 'in_flight', sessionDate: effectiveDate };
+  }
+  if (hasTwoPillarDispatchedForDate(effectiveDate)) {
+    return { skipped: true, reason: 'already_dispatched', sessionDate: effectiveDate };
+  }
+
+  inFlightTwoPillarDate = effectiveDate;
+  try {
+    const { db: ledgerDb } = await import('./db/ledgerStore.js');
+    const hasPrices = Boolean(
+      ledgerDb.prepare('SELECT 1 FROM daily_stock_summary WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0 LIMIT 1').get(effectiveDate)
+    );
+    const hasBroker = Boolean(
+      ledgerDb.prepare('SELECT 1 FROM daily_broker_ledger WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0 LIMIT 1').get(effectiveDate)
+    );
+    if (!hasPrices || !hasBroker) {
+      return { skipped: true, reason: 'awaiting_eod_data_ingestion', sessionDate: effectiveDate };
+    }
+
+    const scanRes = evaluateTwoPillarQuantScan({ db: ledgerDb, targetDate: effectiveDate });
+    const p1Count = scanRes.pillar1BearBounce?.length || 0;
+    const p2Count = scanRes.pillar2AllWeatherLeaders?.length || 0;
+
+    if (p1Count === 0 && p2Count === 0) {
+      markTwoPillarDispatchedForDate(effectiveDate, {
+        pillar1Count: 0,
+        pillar2Count: 0,
+        isMarketPanic2D: scanRes.marketBreadth?.isMarketPanic2D,
+      });
+      return { skipped: true, reason: 'no_qualifying_candidates', sessionDate: effectiveDate };
+    }
+
+    const html = formatTwoPillarTelegramHtml(scanRes);
+    const telegramResult = await sendTelegramMessage(html);
+    if (telegramResult?.success) {
+      markTwoPillarDispatchedForDate(scanRes.sessionDate || effectiveDate, {
+        pillar1Count: p1Count,
+        pillar2Count: p2Count,
+        isMarketPanic2D: scanRes.marketBreadth?.isMarketPanic2D,
+      });
+      return {
+        skipped: false,
+        dispatched: true,
+        sessionDate: scanRes.sessionDate || effectiveDate,
+        pillar1Count: p1Count,
+        pillar2Count: p2Count,
+        telegramResult,
+      };
+    }
+    return {
+      skipped: false,
+      dispatched: false,
+      sessionDate: effectiveDate,
+      reason: telegramResult?.reason || telegramResult?.error || 'dispatch_failed',
+    };
+  } finally {
+    inFlightTwoPillarDate = null;
+  }
+}
+
 export async function select5StepSwingPicks(opts = {}) {
   await ensureTodaySessionIngested();
   try {
@@ -3494,7 +3657,7 @@ export async function select5StepSwingPicks(opts = {}) {
     await rebuildHotCache();
 
     const openSignals = db
-      .prepare(`SELECT * FROM algorithmic_signal_ledger WHERE status = 'OPEN_ACTIVE' ORDER BY signal_date DESC`)
+      .prepare(`SELECT * FROM algorithmic_signal_ledger WHERE status = 'OPEN_ACTIVE' AND COALESCE(signal_type, '') != 'EARLY_IGNITION_3D' AND COALESCE(strategy, '') != 'EARLY_IGNITION_3D' ORDER BY signal_date DESC`)
       .all();
 
     // Augmented Discovery: Pull top multi-session institutional accumulators directly from 5-day ledger
@@ -5250,6 +5413,16 @@ export async function handleTelegramCommand(text, {
   ) {
     const guideRes = await runDailyStockSelectionGuideAndDispatch({ chatId });
     return guideRes.telegramResult || guideRes;
+  }
+
+  // 2.6.0 TWO-PILLAR MATHEMATICAL QUANT SCANNER (/pillars, /leaders, /bounce)
+  if (
+    lower === '/pillars' || lower === 'pillars' ||
+    lower === '/leaders' || lower === 'leaders' ||
+    lower === '/bounce' || lower === 'bounce'
+  ) {
+    const res = await runTwoPillarQuantScanAndDispatch({ chatId });
+    return res.telegramResult || res;
   }
 
   // 2.6.1 PLAYBOOK EDUCATIONAL MATRIX (/playbook)

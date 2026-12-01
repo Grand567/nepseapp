@@ -1389,16 +1389,23 @@ export default function ServicesHub({
   const [dateSubfile, setDateSubfile] = useState<any>(null);
 
   useEffect(() => {
-    // 1. Fetch available trading sessions from subfiles index (bundled first for APK offline, then proxy)
+    // 1. Fetch available trading sessions Network-First from live proxy, falling back to bundled subfiles offline
     const loadManifest = async () => {
       const base = getProxyBase();
-      for (const p of ['./data/subfiles/historical_subfiles_index.json', '/data/subfiles/historical_subfiles_index.json', `${base}/api/ledger/subfiles/index`]) {
+      const candidates = [
+        base ? `${base}/api/ledger/subfiles/index` : '/api/ledger/subfiles/index',
+        './data/subfiles/historical_subfiles_index.json',
+        '/data/subfiles/historical_subfiles_index.json',
+      ];
+      for (const p of candidates) {
         try {
           const res = await fetch(p);
           if (res.ok) {
             const manifest = await res.json();
             if (manifest?.available_sessions && Array.isArray(manifest.available_sessions) && manifest.available_sessions.length > 0) {
-              setAvailableTradingDates(manifest.available_sessions);
+              setAvailableTradingDates(prev =>
+                Array.from(new Set([...(prev || []), ...manifest.available_sessions])).sort((a, b) => b.localeCompare(a))
+              );
               return;
             }
           }
@@ -1407,10 +1414,12 @@ export default function ServicesHub({
     };
     loadManifest();
 
-    // 2. Also check available trading dates from legacy
+    // 2. Also merge available trading dates from legacy endpoint (sorted newest-first)
     fetchAvailableTradingDates().then(dates => {
       if (Array.isArray(dates) && dates.length > 0) {
-        setAvailableTradingDates(prev => Array.from(new Set([...(prev || []), ...dates])));
+        setAvailableTradingDates(prev =>
+          Array.from(new Set([...(prev || []), ...dates])).sort((a, b) => b.localeCompare(a))
+        );
       }
     }).catch(() => {});
   }, []);
