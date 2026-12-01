@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'crypto';
+import { isStaleFallbackFresh } from '../cloudflare/worker.js';
 
 test('1. HTTP Cache Headers - Live no-store vs Closed max-age', () => {
   function getEndpointCacheControl(isLiveSession, isHistorical = false) {
@@ -61,4 +62,46 @@ test('3. Cache Key Isolation - (Stock, Window, EndSession)', () => {
   assert.notStrictEqual(keyShivm5D, keyNabil5D);
   // Invariant 3: Session dates cannot collide
   assert.notStrictEqual(keyShivm5D, keyShivm5D_Next);
+});
+
+test('4. Cloudflare Worker Stale-Fallback Session Boundary Guard', () => {
+  const indicesUrl = new URL('https://drabyashree-nepse-cdn.shreeksuwal.workers.dev/api/indices');
+  const histUrl = new URL('https://drabyashree-nepse-cdn.shreeksuwal.workers.dev/api/history/NABIL');
+
+  // Pre-open Tuesday 2026-12-01 06:12 NPT (contains yesterday 2026-11-30 close)
+  const preOpenCachedAt = '2026-12-01T06:12:00+05:45';
+  const liveNowMs = Date.parse('2026-12-01T11:30:00+05:45');
+  const eveningNowMs = Date.parse('2026-12-01T22:15:00+05:45');
+
+  assert.strictEqual(
+    isStaleFallbackFresh(indicesUrl, preOpenCachedAt, liveNowMs),
+    false,
+    'Pre-open stale cache must be rejected after 10:30 NPT open'
+  );
+  assert.strictEqual(
+    isStaleFallbackFresh(indicesUrl, preOpenCachedAt, eveningNowMs),
+    false,
+    'Pre-open stale cache must be rejected in evening post-close'
+  );
+
+  // Midday cache (12:30 NPT) must be rejected after 15:30 NPT EOD settlement
+  const middayCachedAt = '2026-12-01T12:30:00+05:45';
+  assert.strictEqual(
+    isStaleFallbackFresh(indicesUrl, middayCachedAt, eveningNowMs),
+    false,
+    'Midday intraday cache must be rejected once EOD settlement window opens'
+  );
+
+  // Post-close cache (15:40 NPT) is fresh & valid at 22:15 NPT same trading day
+  const postCloseCachedAt = '2026-12-01T15:40:00+05:45';
+  assert.strictEqual(
+    isStaleFallbackFresh(indicesUrl, postCloseCachedAt, eveningNowMs),
+    true,
+    'Post-close EOD cache on same trading day should remain valid fallback'
+  );
+
+  // Previous NPT calendar day rejected for live routes, allowed for historical routes
+  const prevDayCachedAt = '2026-11-30T16:00:00+05:45';
+  assert.strictEqual(isStaleFallbackFresh(indicesUrl, prevDayCachedAt, eveningNowMs), false);
+  assert.strictEqual(isStaleFallbackFresh(histUrl, prevDayCachedAt, eveningNowMs), true);
 });

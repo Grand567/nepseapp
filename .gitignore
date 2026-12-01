@@ -122,3 +122,6 @@ qa/logs/
 
 # Heavy ledger DB (R2-only storage)
 proxy/data/drabyashree_ledger.db.gz
+
+# Wrangler build/cache artifacts
+cloudflare/.wrangler/

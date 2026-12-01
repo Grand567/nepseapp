@@ -45,14 +45,14 @@ function getCorsHeaders(request) {
   };
 }
 
-function getNptTimeInfo() {
-  const now = new Date();
+function getNptTimeInfo(nowMs = Date.now()) {
   const nptOffset = (5 * 60 + 45) * 60 * 1000;
-  const npt = new Date(now.getTime() + nptOffset);
+  const npt = new Date(nowMs + nptOffset);
   const day = npt.getUTCDay(); // 0: Sun, 1: Mon, ..., 5: Fri, 6: Sat
   const mins = npt.getUTCHours() * 60 + npt.getUTCMinutes();
   const secs = npt.getUTCSeconds();
-  return { day, mins, secs };
+  const dateIso = npt.toISOString().slice(0, 10);
+  return { day, mins, secs, dateIso };
 }
 
 function isNepseTradingHours() {
@@ -288,7 +288,44 @@ function buildStaleBackupKey(url) {
   });
 }
 
-export { isHealthOrPingRoute, buildOriginHeaders, prepareCacheHeaders, applyClientResponseHeaders };
+function isStaleFallbackFresh(url, cachedAtRaw, nowMs = Date.now()) {
+  const { day: nowDay, mins: nowMins, dateIso: todayNptIso } = getNptTimeInfo(nowMs);
+  const dateParam = String(url.searchParams.get('date') || '').trim();
+  const isHistoricalRoute = Boolean(
+    (dateParam && dateParam < todayNptIso) ||
+    url.searchParams.has('fromDate') ||
+    url.searchParams.has('toDate') ||
+    url.pathname.includes('/history') ||
+    url.pathname.includes('/dividends') ||
+    url.pathname.includes('/seasonality') ||
+    url.pathname.includes('/holidays')
+  );
+  if (isHistoricalRoute || !cachedAtRaw) return true;
+
+  const cachedMs = Date.parse(cachedAtRaw);
+  if (!Number.isFinite(cachedMs)) return true;
+
+  const { mins: cachedMins, dateIso: cachedNptIso } = getNptTimeInfo(cachedMs);
+  if (cachedNptIso !== todayNptIso) return false;
+
+  const isTradingWeekday = nowDay >= 1 && nowDay <= 5;
+  if (isTradingWeekday) {
+    // Reject pre-open cache (before 10:30 NPT) once today's session has opened: it holds yesterday's close
+    if (nowMins >= 630 && cachedMins < 630) return false;
+    // Reject midday/pre-close cache once today's EOD settlement window (15:30+ NPT) begins
+    if (nowMins >= 930 && cachedMins < 900) return false;
+    // Reject >30m old live-session stale fallback
+    if (nowMins >= 630 && nowMins <= 905 && (nowMs - cachedMs > 30 * 60 * 1000)) return false;
+  }
+
+  if ((url.pathname.includes('/market-status') || url.pathname.includes('/market/status')) && (nowMs - cachedMs > 15 * 60 * 1000)) {
+    return false;
+  }
+
+  return true;
+}
+
+export { isHealthOrPingRoute, buildOriginHeaders, prepareCacheHeaders, applyClientResponseHeaders, isStaleFallbackFresh };
 
 export default {
   async fetch(request, env, ctx) {
@@ -338,31 +375,9 @@ export default {
       if (staleKey) {
         const staleResp = await cache.match(staleKey);
         if (staleResp) {
-          // Never serve stale data from a previous NPT calendar day on current-session endpoints
-          const nowNpt = new Date(Date.now() + (5 * 60 + 45) * 60 * 1000);
-          const todayNptIso = nowNpt.toISOString().slice(0, 10);
           const cachedAtRaw = staleResp.headers.get('X-Data-Cached-At') || staleResp.headers.get('Date');
-          const dateParam = String(url.searchParams.get('date') || '').trim();
-          const isHistoricalRoute = Boolean(
-            (dateParam && dateParam < todayNptIso) ||
-            url.searchParams.has('fromDate') ||
-            url.searchParams.has('toDate') ||
-            url.pathname.includes('/history') ||
-            url.pathname.includes('/dividends') ||
-            url.pathname.includes('/seasonality') ||
-            url.pathname.includes('/holidays')
-          );
-          if (!isHistoricalRoute && cachedAtRaw) {
-            const cachedMs = Date.parse(cachedAtRaw);
-            if (Number.isFinite(cachedMs)) {
-              const cachedNptIso = new Date(cachedMs + (5 * 60 + 45) * 60 * 1000).toISOString().slice(0, 10);
-              if (cachedNptIso !== todayNptIso) {
-                return null;
-              }
-              if ((url.pathname.includes('/market-status') || url.pathname.includes('/market/status')) && (Date.now() - cachedMs > 15 * 60 * 1000)) {
-                return null;
-              }
-            }
+          if (!isStaleFallbackFresh(url, cachedAtRaw)) {
+            return null;
           }
           const staleHeaders = applyClientResponseHeaders(new Headers(staleResp.headers), request, corsHeaders);
           staleHeaders.set('X-Edge-Cache', 'STALE');
