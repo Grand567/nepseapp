@@ -72,11 +72,11 @@ test.describe('Drabyashree NEPSE - Predictor & Guru AI Audit', () => {
           const txt = document.body.innerText;
           return txt.includes('Empirical Dot Predictor') && txt.includes('Pure Equities Scanned');
         }, { timeout: 25000 });
-        for (const f of ['Developing Watchlist', 'Distribution Exit Warnings', 'Actionable Setups']) {
+        for (const f of ['Developing Watchlist', 'Distribution Exit Warnings', 'Tracked Positions', 'Actionable Setups']) {
           const fBtn = page.locator(`button:has-text("${f}")`).first();
           if (await fBtn.isVisible()) {
             await fBtn.click();
-            await page.waitForTimeout(300);
+            await page.waitForTimeout(350);
           }
         }
       }

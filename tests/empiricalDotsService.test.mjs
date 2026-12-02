@@ -9,6 +9,9 @@ import {
   buildEmpiricalDotsSnapshot,
   getEmpiricalDotForSymbol,
   exportEmpiricalDotsSnapshot,
+  reconcileEmpiricalDotSignals,
+  getEmpiricalDotTrackerSummary,
+  exportEmpiricalDotTrackerSnapshot,
   clearEmpiricalDotsCache,
 } from '../proxy/utils/empiricalDotsService.mjs';
 
@@ -260,6 +263,65 @@ test('exportEmpiricalDotsSnapshot writes compact atomic JSON file', () => {
     assert.equal(parsed.asOfDate, fx.latestDate);
     assert.ok(parsed.stocks.ACME);
     assert.equal(result.outputPath, fx.outSnapshotPath);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('reconcileEmpiricalDotSignals opens positions, respects T+2 lock, arms BE ratchet, closes on whale exit, and exports tracker JSON', () => {
+  clearEmpiricalDotsCache();
+  const fx = makeTempFixture();
+  try {
+    // Day 0: reconcile snapshot -> opens ACME
+    const r0 = reconcileEmpiricalDotSignals({
+      db: fx.db,
+      brokerAllTimeDir: fx.brokerDir,
+      dividendsPath: fx.divPath,
+      nepseBaselinePath: fx.nepseBaselinePath,
+      forceRefresh: true,
+    });
+    assert.ok(r0.opened.some((x) => x.symbol === 'ACME'), 'ACME should open as tracked signal');
+
+    const tracker0 = getEmpiricalDotTrackerSummary({ db: fx.db });
+    assert.equal(tracker0.summary.openCount, 1);
+    assert.equal(tracker0.openSignals[0].symbol, 'ACME');
+
+    // Simulate 3 trading days later with +9% rally -> arms BE ratchet, then pullback to +1.2% -> closes BE ratchet
+    const openRow = tracker0.openSignals[0];
+    const entryPx = Number(openRow.entry_price);
+    fx.db.prepare(`UPDATE empirical_dot_signals SET sessions_held = 3, peak_price = ? WHERE id = ?`).run(+(entryPx * 1.09).toFixed(2), openRow.id);
+
+    // Reconcile with synthetic snapshot where ACME pulled back to entry * 1.01
+    const syntheticSnap = {
+      asOfDate: '2026-12-08',
+      marketRegime: 'NEUTRAL',
+      topSignals: [],
+      stocks: {
+        ACME: {
+          symbol: 'ACME',
+          date: '2026-12-08',
+          ltp: +(entryPx * 1.01).toFixed(2),
+          stance: 'WATCH',
+          convictionTier: 'WATCH',
+          dotScore: 60,
+          matchedPatterns: [],
+          sector: 'Commercial Banks',
+          distributionExit: { shouldExit: false, reasons: [] },
+          broker: { whaleRetentionPct: 90 },
+          tradePlan: { entryPrice: entryPx, chaseCapPrice: entryPx * 1.04, breakevenArmPrice: entryPx * 1.075, breakevenStopPrice: entryPx * 1.015, useBreakevenRatchet: true, targetPrice: entryPx * 1.2, trailArmPrice: entryPx * 1.12, trailDropPct: 7, stopLossPrice: entryPx * 0.88, maxHoldDays: 90 },
+        },
+      },
+    };
+    const r1 = reconcileEmpiricalDotSignals({ db: fx.db, snapshot: syntheticSnap });
+    assert.equal(r1.closed.length, 1);
+    assert.equal(r1.closed[0].status, 'CLOSED_BE_RATCHET');
+    assert.ok(r1.closed[0].current_pnl_net_pct > 0, `Expected positive net PnL after BE ratchet, got ${r1.closed[0].current_pnl_net_pct}`);
+
+    const outTrackerPath = path.join(fx.tmpDir, 'empirical_dots_tracker.json');
+    const exp = exportEmpiricalDotTrackerSnapshot({ db: fx.db, outputPath: outTrackerPath });
+    assert.equal(fs.existsSync(outTrackerPath), true);
+    assert.equal(exp.closedCount, 1);
+    assert.equal(exp.liveWinRatePct, 100);
   } finally {
     fx.cleanup();
   }

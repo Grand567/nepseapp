@@ -658,6 +658,23 @@ export const fetchEmpiricalDotsForSymbol = async (symbol, forceRefresh = false) 
   return null;
 };
 
+export const fetchEmpiricalDotsTracker = async (forceRefresh = false) => {
+  const apiRes = await _proxyFetch('/api/signals/empirical-dots/tracker', {}, 120000, forceRefresh);
+  if (apiRes && apiRes.success !== false && (Array.isArray(apiRes.openSignals) || Array.isArray(apiRes.closedSignals))) {
+    return apiRes;
+  }
+  try {
+    const resp = await fetch('/data/empirical_dots_tracker.json', { signal: AbortSignal.timeout(8000) });
+    if (resp.ok) {
+      const staticJson = await resp.json();
+      if (staticJson && staticJson.success) {
+        return { ...staticJson, source: 'static_eod_tracker' };
+      }
+    }
+  } catch (_) {}
+  return null;
+};
+
 export const invalidateCache = (path) => { 
   for (const key of _cache.keys()) { 
     if (key.startsWith(path)) {

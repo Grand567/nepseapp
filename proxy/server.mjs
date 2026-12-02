@@ -40,7 +40,7 @@ import signalTrackRecordRouter from './routes/signalTrackRecordRoutes.mjs';
 import { dataFreshnessTracker } from './utils/dataFreshnessTracker.mjs';
 import { shouldWriteLatestBrokerMatrixSnapshot, readExistingSnapshotBusinessDate, atomicWriteFile, atomicWriteFileSync } from './utils/snapshotGuard.mjs';
 import { loadLocalNepseIndexHistory } from './utils/nepseIndexFallback.mjs';
-import { getEmpiricalDotsSnapshotWithFallback, getEmpiricalDotForSymbol } from './utils/empiricalDotsService.mjs';
+import { getEmpiricalDotsSnapshotWithFallback, getEmpiricalDotForSymbol, reconcileEmpiricalDotSignals, getEmpiricalDotTrackerSummary } from './utils/empiricalDotsService.mjs';
 import { isPureNepseEquity } from '../src/utils/nepseEquityFilter.js';
 import {
   seedFromDiskVault,
@@ -9342,6 +9342,43 @@ app.get('/api/signals/empirical-dots', async (req, res) => {
     return res.json(compactSnapshot);
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message, topSignals: [], watchList: [], distributionWarnings: [] });
+  }
+});
+
+app.get('/api/signals/empirical-dots/tracker', async (req, res) => {
+  const isLive = isMarketOpen();
+  res.setHeader('Cache-Control', isLive ? 'no-store, no-cache, must-revalidate' : 'public, max-age=120');
+  try {
+    let reconcileResult = null;
+    if (req.query.reconcile === 'true') {
+      reconcileResult = reconcileEmpiricalDotSignals({ forceRefresh: req.query.refresh === 'true' });
+      // Dispatch concise Telegram alerts for A+ entries and Whale Distribution exits if Telegram is configured
+      try {
+        const tg = getTelegramStatus();
+        if (tg?.isConfigured && tg?.enabled) {
+          for (const op of (reconcileResult.opened || []).filter(x => x.convictionTier === 'A+' || (x.matchedPatterns || []).includes('VCP_ALLWEATHER')).slice(0, 3)) {
+            sendTelegramMessage(`🧬 <b>Empirical Dot ${op.convictionTier} Entry: ${op.symbol}</b>\nEntry: Rs. ${op.entryPrice} | Patterns: ${(op.matchedPatterns || []).join(', ')} | Score: ${op.dotScore}/100`).catch(() => {});
+          }
+          for (const cl of (reconcileResult.closed || []).filter(x => x.status === 'CLOSED_WHALE_EXIT').slice(0, 3)) {
+            sendTelegramExitAlert({ symbol: cl.symbol, type: 'WHALE_DISTRIBUTION_EXIT', ltp: cl.exit_price, entryPrice: cl.entry_price, stopLoss: cl.exit_price, targetPrice: cl.peak_price, kitta: 10 }).catch(() => {});
+          }
+        }
+      } catch (_) {}
+    }
+
+    let tracker = getEmpiricalDotTrackerSummary();
+    if (tracker.summary.openCount === 0 && tracker.summary.closedCount === 0) {
+      const staticTrackerPath = path.join(__serverDir, '..', 'public', 'data', 'empirical_dots_tracker.json');
+      if (fs.existsSync(staticTrackerPath)) {
+        try {
+          const parsed = JSON.parse(fs.readFileSync(staticTrackerPath, 'utf8'));
+          if (parsed && parsed.success) tracker = { ...parsed, source: 'static_eod_tracker' };
+        } catch (_) {}
+      }
+    }
+    return res.json({ ...tracker, reconcileResult });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message, openSignals: [], closedSignals: [] });
   }
 });
 

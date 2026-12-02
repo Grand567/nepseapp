@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Target, ShieldAlert, CheckCircle2, AlertTriangle, TrendingUp, Activity, Ban } from 'lucide-react';
+import { Target, ShieldAlert, CheckCircle2, AlertTriangle, TrendingUp, Activity, Ban, Award } from 'lucide-react';
 import { fetchEmpiricalDotsForSymbol } from '../../utils/servicesApi.js';
 
 interface EmpiricalDotPredictorCardProps {
@@ -98,6 +98,7 @@ export function EmpiricalDotPredictorCard({ symbol }: EmpiricalDotPredictorCardP
   const price = pred.price || {};
   const plan = pred.tradePlan || {};
   const isExit = pred.stance === 'EXIT_DISTRIBUTION' || pred.distributionExit?.shouldExit;
+  const isAPlus = pred.convictionTier === 'A+';
 
   const dotChecks = [
     {
@@ -136,14 +137,34 @@ export function EmpiricalDotPredictorCard({ symbol }: EmpiricalDotPredictorCardP
       target: '<=12% · >=10%',
       pass: Number(price.range10Pct) <= 12 && Number(pred.pitYield2YPct) >= 10,
     },
+    {
+      label: 'VCP Dry-Up Coil',
+      value: `${price.isVcpDryUp ? 'ACTIVE' : 'Off'} (${fmtNum(price.volDryUpRatio, 'x', 2)})`,
+      target: 'R10<=0.75R20 · Vol<=0.88x',
+      pass: Boolean(price.isVcpDryUp),
+    },
+    {
+      label: 'Supply Vacuum (HHI)',
+      value: `${fmtNum(broker.buyerSellerHhiRatio, 'x', 2)} (${broker.netSellerCount ?? 0}S/${broker.netBuyerCount ?? 0}B)`,
+      target: 'HHI>=1.6x · Retail Sell',
+      pass: Boolean(broker.supplyVacuum),
+    },
+    {
+      label: 'EMA50 Slope / BookClose',
+      value: `${price.ema50Rising ? 'Rising' : 'Flat/Dn'} · ${pred.preBookClose?.isPreBookCloseWindow ? `${pred.preBookClose.daysToExpectedBookClose}d` : '—'}`,
+      target: 'EMA50↑ · 20-75d Window',
+      pass: Boolean(price.ema50Rising || pred.preBookClose?.isPreBookCloseWindow),
+    },
   ];
 
   return (
     <div style={{
       borderRadius: 18,
-      border: `1px solid ${stanceInfo.border}`,
+      border: `1px solid ${isAPlus ? 'rgba(245, 158, 11, 0.55)' : stanceInfo.border}`,
       background: isExit
         ? 'linear-gradient(135deg, rgba(244, 63, 94, 0.08) 0%, rgba(15, 23, 42, 0.96) 100%)'
+        : isAPlus
+        ? 'linear-gradient(135deg, rgba(245, 158, 11, 0.09) 0%, rgba(15, 23, 42, 0.96) 100%)'
         : 'linear-gradient(135deg, rgba(16, 185, 129, 0.06) 0%, rgba(15, 23, 42, 0.96) 100%)',
       padding: 14,
       boxShadow: '0 8px 24px rgba(0,0,0,0.28)',
@@ -153,7 +174,7 @@ export function EmpiricalDotPredictorCard({ symbol }: EmpiricalDotPredictorCardP
     }}>
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: 10 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <div style={{
             padding: '4px 8px',
             borderRadius: 8,
@@ -167,8 +188,13 @@ export function EmpiricalDotPredictorCard({ symbol }: EmpiricalDotPredictorCardP
             fontWeight: 800,
           }}>
             <Activity size={13} />
-            <span>Empirical Dot Footprint (6Y Calibrated)</span>
+            <span>Empirical Dot Footprint (6Y All-Weather)</span>
           </div>
+          {isAPlus && (
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, padding: '3px 8px', borderRadius: 8, background: 'rgba(245,158,11,0.2)', color: '#fbbf24', fontSize: 11.5, fontWeight: 900 }}>
+              <Award size={12} /> A+ CONVICTION
+            </span>
+          )}
           {payload?.asOfDate && (
             <span style={{ fontSize: 12, color: 'var(--text-muted, #94a3b8)' }}>
               as of {payload.asOfDate}
@@ -228,9 +254,9 @@ export function EmpiricalDotPredictorCard({ symbol }: EmpiricalDotPredictorCardP
               fontWeight: 700,
               padding: '3px 9px',
               borderRadius: 8,
-              background: 'rgba(16, 185, 129, 0.14)',
-              border: '1px solid rgba(16, 185, 129, 0.35)',
-              color: '#6ee7b7',
+              background: pat === 'A_PLUS_VCP_CORE' ? 'rgba(245, 158, 11, 0.18)' : 'rgba(16, 185, 129, 0.14)',
+              border: pat === 'A_PLUS_VCP_CORE' ? '1px solid rgba(245, 158, 11, 0.45)' : '1px solid rgba(16, 185, 129, 0.35)',
+              color: pat === 'A_PLUS_VCP_CORE' ? '#fcd34d' : '#6ee7b7',
               display: 'inline-flex',
               alignItems: 'center',
               gap: 4,
@@ -239,10 +265,15 @@ export function EmpiricalDotPredictorCard({ symbol }: EmpiricalDotPredictorCardP
               {pat}
             </span>
           ))}
+          {Number(pred.repeatDefyCount || 0) >= 2 && (
+            <span style={{ fontSize: 12, fontWeight: 700, padding: '3px 9px', borderRadius: 8, background: 'rgba(139,92,246,0.16)', color: '#c4b5fd' }}>
+              Repeat Market-Defier ({pred.repeatDefyCount}×)
+            </span>
+          )}
         </div>
       )}
 
-      {/* 6-Dot Verification Checklist */}
+      {/* 9-Dot Verification Checklist */}
       <div style={{
         display: 'grid',
         gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
@@ -272,25 +303,25 @@ export function EmpiricalDotPredictorCard({ symbol }: EmpiricalDotPredictorCardP
         ))}
       </div>
 
-      {/* Veto Reasons */}
+      {/* Veto Reasons (including Promoter Lock-In < 90d) */}
       {Array.isArray(pred.vetoReasons) && pred.vetoReasons.length > 0 && (
         <div style={{
           padding: '8px 10px',
           borderRadius: 10,
-          background: 'rgba(148, 163, 184, 0.1)',
-          border: '1px solid rgba(148, 163, 184, 0.25)',
+          background: 'rgba(244, 63, 94, 0.1)',
+          border: '1px solid rgba(244, 63, 94, 0.3)',
           fontSize: 12,
-          color: '#cbd5e1',
+          color: '#fda4af',
           display: 'flex',
           alignItems: 'center',
           gap: 6,
         }}>
-          <Ban size={14} style={{ flexShrink: 0, color: '#94a3b8' }} />
+          <Ban size={14} style={{ flexShrink: 0, color: '#fb7185' }} />
           <span>Vetoed: {pred.vetoReasons.join(' • ')}</span>
         </div>
       )}
 
-      {/* Empirical Execution Plan (for active setups) */}
+      {/* Adaptive Empirical Execution Plan */}
       {(pred.stance === 'STRONG_BUY' || pred.stance === 'BUY_SETUP' || pred.stance === 'WATCH') && Number(plan.entryPrice) > 0 && (
         <div style={{
           padding: '9px 12px',
@@ -299,19 +330,23 @@ export function EmpiricalDotPredictorCard({ symbol }: EmpiricalDotPredictorCardP
           border: '1px solid rgba(59, 130, 246, 0.22)',
           display: 'flex',
           flexWrap: 'wrap',
-          gap: 14,
+          gap: 12,
           alignItems: 'center',
           fontSize: 12,
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 800, color: '#93c5fd' }}>
             <Target size={13} />
-            <span>Backtest Execution Plan:</span>
+            <span>Adaptive Execution Plan:</span>
           </div>
           <span>Entry: <strong>Rs. {fmtNum(plan.entryPrice, '', 0)}</strong></span>
+          <span style={{ color: '#93c5fd' }}>Chase Cap (+4%): <strong>Rs. {fmtNum(plan.chaseCapPrice, '', 0)}</strong></span>
           <span style={{ color: '#34d399' }}>Target: <strong>Rs. {fmtNum(plan.targetPrice, '', 0)}</strong></span>
+          {plan.useBreakevenRatchet && (
+            <span style={{ color: '#fcd34d' }}>BE Ratchet: <strong>Rs. {fmtNum(plan.breakevenArmPrice, '', 0)}→{fmtNum(plan.breakevenStopPrice, '', 0)}</strong></span>
+          )}
           <span style={{ color: '#fbbf24' }}>Trail Arm: <strong>Rs. {fmtNum(plan.trailArmPrice, '', 0)}</strong> (-{fmtNum(plan.trailDropPct, '%', 1)})</span>
           <span style={{ color: '#fb7185' }}>Stop: <strong>Rs. {fmtNum(plan.stopLossPrice, '', 0)}</strong></span>
-          <span style={{ color: '#94a3b8' }}>Horizon: <strong>{plan.maxHoldDays || 120}d</strong></span>
+          <span style={{ color: '#94a3b8' }}>Max: <strong>{plan.maxHoldDays || 90}d</strong></span>
         </div>
       )}
     </div>

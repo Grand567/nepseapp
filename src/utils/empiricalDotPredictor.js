@@ -100,7 +100,11 @@ export function computeBrokerDotMetrics(dailyRollup = {}, asOfDate = null) {
     top1Share20Pct: 0,
     bcr3Net40Pct: 0,
     buyDom40: 1,
-    whaleRetentionPct: 0
+    whaleRetentionPct: 0,
+    buyerSellerHhiRatio: 1,
+    netBuyerCount: 0,
+    netSellerCount: 0,
+    supplyVacuum: false
   };
   if (!dailyRollup || typeof dailyRollup !== 'object') return empty;
 
@@ -137,6 +141,18 @@ export function computeBrokerDotMetrics(dailyRollup = {}, asOfDate = null) {
     }
   }
 
+  // Retail-to-Whale Supply Vacuum (20-session Buyer vs Seller HHI dispersion)
+  const buyers20 = Array.from(w20.netMap.values()).filter((v) => v > 0);
+  const sellers20 = Array.from(w20.netMap.values()).filter((v) => v < 0).map((v) => Math.abs(v));
+  const sumB20 = buyers20.reduce((a, b) => a + b, 0) || 1;
+  const sumS20 = sellers20.reduce((a, b) => a + b, 0) || 1;
+  const hhiB20 = buyers20.reduce((a, v) => a + Math.pow(v / sumB20, 2), 0);
+  const hhiS20 = sellers20.reduce((a, v) => a + Math.pow(v / sumS20, 2), 0) || 0.01;
+  const buyerSellerHhiRatio = +(hhiB20 / hhiS20).toFixed(2);
+  const netBuyerCount = buyers20.length;
+  const netSellerCount = sellers20.length;
+  const supplyVacuum = buyerSellerHhiRatio >= 1.6 && netSellerCount >= netBuyerCount * 1.25;
+
   return {
     hasSufficientHistory: n >= 20,
     sessionsAvailable: n,
@@ -149,7 +165,11 @@ export function computeBrokerDotMetrics(dailyRollup = {}, asOfDate = null) {
     top1Share20Pct: +w20.top1SharePct.toFixed(2),
     bcr3Net40Pct: +w40.bcr3NetPct.toFixed(2),
     buyDom40: +w40.buyDom.toFixed(2),
-    whaleRetentionPct: +whaleRetentionPct.toFixed(1)
+    whaleRetentionPct: +whaleRetentionPct.toFixed(1),
+    buyerSellerHhiRatio,
+    netBuyerCount,
+    netSellerCount,
+    supplyVacuum
   };
 }
 
@@ -174,6 +194,11 @@ export function computePriceStructureMetrics(candles = [], nepseCandles = []) {
     ema20: 0,
     ema50: 0,
     ema200: 0,
+    ema50Slope10Pct: 0,
+    ema50Rising: false,
+    volDryUpRatio: 1,
+    rangeContractionRatio: 1,
+    isVcpDryUp: false,
     isPullbackAtEma20: false
   };
   if (!Array.isArray(candles) || candles.length < 20) return invalid;
@@ -263,6 +288,22 @@ export function computePriceStructureMetrics(candles = [], nepseCandles = []) {
     Math.abs(curr.low - ema20) / Math.max(EPSILON, ema20) <= 0.025 &&
     curr.close > curr.open;
 
+  const range10Pct = +(safeDiv(h10 - l10, curr.close, 0) * 100).toFixed(2);
+  const range20Pct = +(safeDiv(h20 - l20, curr.close, 0) * 100).toFixed(2);
+  const vol5 = sorted.slice(-5).reduce((a, b) => a + b.volume, 0) / Math.min(5, n);
+  const vol20 = sorted.slice(-20).reduce((a, b) => a + b.volume, 0) / Math.min(20, n);
+  const volDryUpRatio = +(vol20 > 0 ? vol5 / vol20 : 1).toFixed(2);
+  const rangeContractionRatio = +(range20Pct > 0 ? range10Pct / range20Pct : 1).toFixed(2);
+  const ema50Prev10 = n >= 15 ? Number(ema50Arr[n - 11] || ema50) : ema50;
+  const ema50Slope10Pct = +(safeDiv(ema50 - ema50Prev10, ema50Prev10, 0) * 100).toFixed(2);
+  const ema50Rising = curr.close > ema50 && ema50Slope10Pct > 0;
+  const isVcpDryUp =
+    range10Pct <= 11 &&
+    range20Pct > 0 &&
+    range10Pct <= range20Pct * 0.75 &&
+    vol20 > 0 &&
+    vol5 <= vol20 * 0.88;
+
   return {
     isValid: true,
     date: curr.date,
@@ -272,14 +313,19 @@ export function computePriceStructureMetrics(candles = [], nepseCandles = []) {
     ret20Pct: +ret20Pct.toFixed(2),
     vwap60: +vwap60.toFixed(2),
     distVwap60Pct: +(safeDiv(curr.close - vwap60, vwap60, 0) * 100).toFixed(2),
-    range10Pct: +(safeDiv(h10 - l10, curr.close, 0) * 100).toFixed(2),
-    range20Pct: +(safeDiv(h20 - l20, curr.close, 0) * 100).toFixed(2),
+    range10Pct,
+    range20Pct,
     pos52wPct: +(h252 > l252 ? safeDiv(curr.close - l252, h252 - l252, 0.5) * 100 : 50).toFixed(1),
     upDnVolRatio20: +(dnVol > 0 ? upVol / dnVol : upVol > 0 ? 2.5 : 1).toFixed(2),
     decoupleRatePct: +decoupleRatePct.toFixed(1),
     ema20: +ema20.toFixed(2),
     ema50: +ema50.toFixed(2),
     ema200: +ema200.toFixed(2),
+    ema50Slope10Pct,
+    ema50Rising,
+    volDryUpRatio,
+    rangeContractionRatio,
+    isVcpDryUp,
     isPullbackAtEma20
   };
 }
@@ -319,6 +365,37 @@ function computeTrailing2YDividendYield(corporateActions = [], asOfDate) {
   return +(sum / recent.length).toFixed(2);
 }
 
+function computePreBookCloseWindow(corporateActions = [], asOfDate) {
+  if (!Array.isArray(corporateActions) || corporateActions.length === 0 || !asOfDate) {
+    return { isPreBookCloseWindow: false, daysToExpectedBookClose: null };
+  }
+  const eligible = corporateActions
+    .map((a) => ({
+      date: String(a.date || a.bookClosure || '').slice(0, 10),
+      totalYield: Number(a.totalYield ?? ((Number(a.bonusPercent || a.bonusShare || 0)) + (Number(a.cashDividendPercent || a.cashDividend || 0))))
+    }))
+    .filter((a) => /^\d{4}-\d{2}-\d{2}$/.test(a.date) && a.date < asOfDate && a.totalYield >= 10)
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  const prev = eligible[eligible.length - 1];
+  if (!prev) return { isPreBookCloseWindow: false, daysToExpectedBookClose: null };
+
+  const prevMD = prev.date.slice(5);
+  const curYear = Number(asOfDate.slice(0, 4));
+  const curMs = new Date(`${asOfDate}T00:00:00Z`).getTime();
+  let bestDiff = null;
+  for (const y of [curYear, curYear + 1]) {
+    const expMs = new Date(`${y}-${prevMD}T00:00:00Z`).getTime();
+    if (!Number.isFinite(expMs)) continue;
+    const diffDays = Math.round((expMs - curMs) / 86400000);
+    if (diffDays >= 0 && (bestDiff === null || diffDays < bestDiff)) bestDiff = diffDays;
+  }
+  return {
+    isPreBookCloseWindow: bestDiff !== null && bestDiff >= 20 && bestDiff <= 75,
+    daysToExpectedBookClose: bestDiff
+  };
+}
+
 /**
  * Evaluates a stock using the unified empirical mathematical prediction engine.
  */
@@ -330,12 +407,15 @@ export function evaluateEmpiricalStockPrediction({
   corporateActions = [],
   fundamentals = {},
   sectorAlpha20Pct = 0,
-  marketRegime = 'NEUTRAL'
+  marketRegime = 'NEUTRAL',
+  promoterLockIn = null,
+  repeatDefyCount = 0
 } = {}) {
   const sym = String(symbol || '').toUpperCase().trim();
   const price = computePriceStructureMetrics(candles, nepseCandles);
   const broker = computeBrokerDotMetrics(dailyRollup, price.date);
   const pitYield2Y = computeTrailing2YDividendYield(corporateActions, price.date);
+  const preBookClose = computePreBookCloseWindow(corporateActions, price.date);
   const exitCheck = evaluateDistributionExit(broker);
 
   const vetoReasons = [];
@@ -346,6 +426,12 @@ export function evaluateEmpiricalStockPrediction({
   if (!broker.hasSufficientHistory) vetoReasons.push('Insufficient broker floorsheet history (< 20 sessions)');
   if (fundamentals?.npl !== undefined && fundamentals?.npl !== null && Number(fundamentals.npl) > 5.0) {
     vetoReasons.push(`BFI NPL ${Number(fundamentals.npl).toFixed(2)}% exceeds 5.0% ceiling`);
+  }
+  const daysToUnlock = promoterLockIn?.daysToUnlock !== undefined && promoterLockIn?.daysToUnlock !== null
+    ? Number(promoterLockIn.daysToUnlock)
+    : null;
+  if (daysToUnlock !== null && Number.isFinite(daysToUnlock) && daysToUnlock >= 0 && daysToUnlock <= 90) {
+    vetoReasons.push(`Promoter/Local lock-in unlock in ${Math.round(daysToUnlock)}d (<= 90d supply risk)`);
   }
 
   // Pattern classifiers
@@ -358,6 +444,21 @@ export function evaluateEmpiricalStockPrediction({
     price.range10Pct <= 12 &&
     price.distVwap60Pct <= 10 &&
     pitYield2Y >= 10;
+
+  const isAPlusVcpCore =
+    isM1Core &&
+    price.isVcpDryUp &&
+    broker.whaleRetentionPct >= 90;
+
+  const isVcpAllWeather =
+    vetoReasons.length === 0 &&
+    price.isVcpDryUp &&
+    broker.bcr3Net40Pct >= 10 &&
+    broker.buyDom40 >= 1.4 &&
+    broker.crossRatio10Pct <= 25 &&
+    broker.whaleRetentionPct >= 95 &&
+    price.upDnVolRatio20 >= 1.2 &&
+    price.distVwap60Pct <= 9;
 
   const isN1Pullback =
     vetoReasons.length === 0 &&
@@ -375,33 +476,47 @@ export function evaluateEmpiricalStockPrediction({
     (sectorAlpha20Pct >= 0 || price.ret20Pct >= 3);
 
   const matchedPatterns = [];
+  if (isAPlusVcpCore) matchedPatterns.push('A_PLUS_VCP_CORE');
   if (isM1Core) matchedPatterns.push('M1_CORE_DOTS');
+  if (isVcpAllWeather) matchedPatterns.push('VCP_ALLWEATHER');
   if (isN1Pullback) matchedPatterns.push('N1_PULLBACK');
   if (isP4Leader) matchedPatterns.push('P4_LEADER_BREAKOUT');
 
   // Continuous 0..100 Empirical Dot Score weighted by observed effect sizes
-  const antiChurnPts = clamp(((35 - broker.crossRatio10Pct) / 15) * 25, 0, 25);
-  const accumPts = clamp((broker.bcr3Net40Pct / 15) * 14, 0, 14) + (broker.buyDom40 >= 1.4 ? 6 : broker.buyDom40 >= 1.15 ? 3 : 0);
-  const retainPts = broker.whaleRetentionPct >= 110 ? 15 : broker.whaleRetentionPct >= 80 ? 10 : broker.whaleRetentionPct >= 60 ? 5 : 0;
-  const persistPts = clamp((broker.posDays10 / 8) * 15, 0, 15);
-  const coilPts = (price.range10Pct <= 12 ? 8 : price.range10Pct <= 16 ? 4 : 0) + (price.distVwap60Pct >= -5 && price.distVwap60Pct <= 10 ? 7 : 0);
-  const cushionPts = (pitYield2Y >= 10 ? 5 : pitYield2Y >= 5 ? 2 : 0) + (price.decoupleRatePct >= 33 ? 5 : price.decoupleRatePct >= 20 ? 2 : 0);
+  const antiChurnPts = clamp(((35 - broker.crossRatio10Pct) / 15) * 20, 0, 20);
+  const accumPts = clamp((broker.bcr3Net40Pct / 15) * 12, 0, 12) + (broker.buyDom40 >= 1.4 ? 6 : broker.buyDom40 >= 1.15 ? 3 : 0);
+  const retainPts = broker.whaleRetentionPct >= 110 ? 14 : broker.whaleRetentionPct >= 80 ? 10 : broker.whaleRetentionPct >= 60 ? 5 : 0;
+  const persistPts = clamp((broker.posDays10 / 8) * 12, 0, 12);
+  const coilPts = (price.range10Pct <= 12 ? 7 : price.range10Pct <= 16 ? 3 : 0) + (price.distVwap60Pct >= -5 && price.distVwap60Pct <= 10 ? 6 : 0);
+  const cushionPts = (pitYield2Y >= 10 ? 5 : pitYield2Y >= 5 ? 2 : 0) + (preBookClose.isPreBookCloseWindow ? 4 : 0);
+  const regimeProofPts =
+    (price.upDnVolRatio20 >= 1.3 ? 5 : price.upDnVolRatio20 >= 1.15 ? 2 : 0) +
+    (broker.supplyVacuum ? 5 : 0) +
+    (price.isVcpDryUp ? 5 : 0) +
+    (price.ema50Rising ? 3 : 0) +
+    (Number(repeatDefyCount) >= 2 ? 3 : 0);
 
   const dotScore = vetoReasons.length > 0
     ? Math.round(clamp(antiChurnPts * 0.5, 0, 35))
-    : Math.round(clamp(antiChurnPts + accumPts + retainPts + persistPts + coilPts + cushionPts, 0, 100));
+    : Math.round(clamp(antiChurnPts + accumPts + retainPts + persistPts + coilPts + cushionPts + regimeProofPts, 0, 100));
 
   let historicalWinRatePct = 51.3;
   let expectedMeanPct = -0.6;
-  let planParams = { tpPct: 0.20, trailArmPct: 0.12, trailDropPct: 0.07, stopPct: 0.12, maxHoldDays: 120 };
+  let planParams = { tpPct: 0.20, trailArmPct: 0.12, trailDropPct: 0.07, stopPct: 0.12, maxHoldDays: 90 };
 
-  if (isM1Core) {
+  if (isAPlusVcpCore) {
+    historicalWinRatePct = 90.9;
+    expectedMeanPct = 9.3;
+  } else if (isM1Core) {
     historicalWinRatePct = 79.3;
     expectedMeanPct = 5.7;
+  } else if (isVcpAllWeather) {
+    historicalWinRatePct = 76.9;
+    expectedMeanPct = 7.0;
   } else if (isN1Pullback) {
     historicalWinRatePct = marketRegime === 'BULL' ? 70.5 : 80.7;
     expectedMeanPct = marketRegime === 'BULL' ? 1.8 : 4.8;
-    planParams = { tpPct: 0.15, trailArmPct: 0.10, trailDropPct: 0.06, stopPct: 0.10, maxHoldDays: 120 };
+    planParams = { tpPct: 0.15, trailArmPct: 0.10, trailDropPct: 0.06, stopPct: 0.10, maxHoldDays: 90 };
   } else if (isP4Leader) {
     historicalWinRatePct = 52.0;
     expectedMeanPct = 2.5;
@@ -409,35 +524,60 @@ export function evaluateEmpiricalStockPrediction({
   }
 
   let stance = 'AVOID';
+  let convictionTier = 'VETO';
   if (vetoReasons.length > 0) {
     stance = 'AVOID';
+    convictionTier = 'VETO';
   } else if (exitCheck.shouldExit) {
     stance = 'EXIT_DISTRIBUTION';
-  } else if ((isM1Core || isN1Pullback) && broker.whaleRetentionPct >= 80 && dotScore >= 75) {
+    convictionTier = 'EXIT';
+  } else if (isAPlusVcpCore) {
     stance = 'STRONG_BUY';
+    convictionTier = 'A+';
+  } else if ((isM1Core || isVcpAllWeather || isN1Pullback) && broker.whaleRetentionPct >= 80 && dotScore >= 75) {
+    stance = 'STRONG_BUY';
+    convictionTier = 'A';
   } else if (matchedPatterns.length > 0) {
     stance = 'BUY_SETUP';
+    convictionTier = 'B';
   } else if (dotScore >= 52) {
     stance = 'WATCH';
+    convictionTier = 'WATCH';
   }
 
+  const epsVal = Number(fundamentals?.eps);
+  const roeVal = Number(fundamentals?.roe);
+  const earningsBadge = Number.isFinite(epsVal) && epsVal > 0
+    ? (epsVal >= 20 && Number.isFinite(roeVal) && roeVal >= 12 ? 'STRONG_EARNINGS' : 'PROFITABLE')
+    : (Number.isFinite(epsVal) && epsVal < 0 ? 'LOSS_MAKING' : null);
+
   const ltp = price.rawLtp || price.ltp;
+  const useBreakevenRatchet = marketRegime !== 'BULL';
+
   return {
     symbol: sym,
     date: price.date,
     ltp,
     stance,
+    convictionTier,
     dotScore,
     matchedPatterns,
     historicalWinRatePct,
     expectedMeanPct,
     pitYield2YPct: pitYield2Y,
+    preBookClose,
+    repeatDefyCount: Number(repeatDefyCount || 0),
+    earningsBadge,
     vetoReasons,
     distributionExit: exitCheck,
     broker,
     price,
     tradePlan: {
       entryPrice: ltp,
+      chaseCapPrice: +(ltp * 1.04).toFixed(2),
+      breakevenArmPrice: +(ltp * 1.075).toFixed(2),
+      breakevenStopPrice: +(ltp * 1.015).toFixed(2),
+      useBreakevenRatchet,
       targetPrice: +(ltp * (1 + planParams.tpPct)).toFixed(2),
       trailArmPrice: +(ltp * (1 + planParams.trailArmPct)).toFixed(2),
       trailDropPct: +(planParams.trailDropPct * 100).toFixed(1),

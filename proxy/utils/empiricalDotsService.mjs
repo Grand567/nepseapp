@@ -9,6 +9,7 @@ import { fileURLToPath } from 'url';
 import { db as defaultDb } from '../db/ledgerStore.js';
 import { loadLocalNepseIndexHistory } from './nepseIndexFallback.mjs';
 import { atomicWriteFileSync } from './snapshotGuard.mjs';
+import { getEvaluatedPromoterLockinList } from './promoterLockinEngine.mjs';
 import { isPureNepseEquity } from '../../src/utils/nepseEquityFilter.js';
 import { adjustPricesForCorporateActions } from '../../src/utils/priceAdjustment.js';
 import { bsToAd } from '../../src/utils/bikramSambat.js';
@@ -23,6 +24,8 @@ const DEFAULT_BROKER_ALLTIME_DIR = path.join(ROOT_DIR, 'proxy', 'data', 'broker_
 const DEFAULT_DIVIDENDS_PATH = path.join(ROOT_DIR, 'proxy', 'data', 'nepse_all_dividends.json');
 const DEFAULT_NEPSE_BASELINE_PATH = path.join(ROOT_DIR, 'src', 'data', 'nepse_index_baseline.json');
 const DEFAULT_SNAPSHOT_PATH = path.join(ROOT_DIR, 'public', 'data', 'empirical_dots_latest.json');
+const DEFAULT_TRACKER_PATH = path.join(ROOT_DIR, 'public', 'data', 'empirical_dots_tracker.json');
+const ROUND_TRIP_FEE_PCT = 0.85;
 
 const SNAPSHOT_TTL_MS = 10 * 60 * 1000;
 let _snapshotCache = { key: '', expiresAt: 0, data: null };
@@ -368,10 +371,30 @@ export function buildEmpiricalDotsSnapshot(options = {}) {
   // Keep only actively trading equities whose latest quote is within 14 calendar days of maxSessionDate
   const staleCutoffMs = maxSessionDate ? new Date(`${maxSessionDate}T00:00:00Z`).getTime() - (14 * 86400 * 1000) : 0;
 
+  // Build Promoter Lock-In map once per snapshot (0 file reads inside per-symbol loop)
+  const lockinMap = new Map();
+  try {
+    const lockinList = getEvaluatedPromoterLockinList(asOfDate || undefined);
+    for (const item of lockinList) {
+      const sym = sanitizeSymbol(item?.symbol);
+      if (sym && item?.isThreat && Number.isFinite(Number(item.daysRemaining)) && Number(item.daysRemaining) > 0) {
+        lockinMap.set(sym, {
+          daysToUnlock: Number(item.daysRemaining),
+          unlockSharesPct: Number(item.unlockSupplyRatio || 0),
+          status: item.riskCategory || 'EXPIRING_SOON',
+        });
+      }
+    }
+  } catch (_) {}
+
+  // Build NEPSE close map for historical repeatDefyCount calculation
+  const nepseCloseMap = new Map(nepse.candles.map((c) => [c.date, c.close]));
+
   const allPredictions = [];
   const stocksMap = {};
   const counts = {
     scannedCount: 0,
+    aPlusCount: 0,
     strongBuyCount: 0,
     buySetupCount: 0,
     watchCount: 0,
@@ -383,6 +406,23 @@ export function buildEmpiricalDotsSnapshot(options = {}) {
     const lastDate = item.adjusted[item.adjusted.length - 1].date;
     if (staleCutoffMs > 0 && new Date(`${lastDate}T00:00:00Z`).getTime() < staleCutoffMs) {
       continue;
+    }
+
+    // Count non-overlapping +20% 60d runs while NEPSE <= +2% within loaded window
+    let repeatDefyCount = 0;
+    let lastDefyIdx = -999;
+    const adj = item.adjusted;
+    for (let k = 0; k < adj.length - 60; k++) {
+      if (k - lastDefyIdx < 50) continue;
+      const n0 = nepseCloseMap.get(adj[k].date);
+      const n60 = nepseCloseMap.get(adj[k + 60].date);
+      if (!n0 || !n60 || adj[k].close <= 0) continue;
+      const stRet = ((adj[k + 60].close - adj[k].close) / adj[k].close) * 100;
+      const idxRet = ((n60 - n0) / n0) * 100;
+      if (stRet >= 20 && idxRet <= 2 && adj[k].turnover >= 1500000) {
+        repeatDefyCount += 1;
+        lastDefyIdx = k;
+      }
     }
 
     const dailyRollup = loadRecentDailyRollup(item.sym, brokerAllTimeDir, db, brokerLookbackDates, asOfDate);
@@ -400,6 +440,8 @@ export function buildEmpiricalDotsSnapshot(options = {}) {
       },
       sectorAlpha20Pct: sectorAlphaMap[item.sector] ?? 0,
       marketRegime: nepse.marketRegime,
+      promoterLockIn: lockinMap.get(item.sym) || null,
+      repeatDefyCount,
     });
 
     const record = {
@@ -409,6 +451,7 @@ export function buildEmpiricalDotsSnapshot(options = {}) {
     };
 
     counts.scannedCount += 1;
+    if (record.convictionTier === 'A+') counts.aPlusCount += 1;
     if (record.stance === 'STRONG_BUY') counts.strongBuyCount += 1;
     else if (record.stance === 'BUY_SETUP') counts.buySetupCount += 1;
     else if (record.stance === 'WATCH') counts.watchCount += 1;
@@ -419,7 +462,10 @@ export function buildEmpiricalDotsSnapshot(options = {}) {
     allPredictions.push(record);
   }
 
-  allPredictions.sort((a, b) => (STANCE_RANK[b.stance] - STANCE_RANK[a.stance]) || (b.dotScore - a.dotScore));
+  allPredictions.sort((a, b) => {
+    const aPlusDiff = (b.convictionTier === 'A+' ? 1 : 0) - (a.convictionTier === 'A+' ? 1 : 0);
+    return aPlusDiff || (STANCE_RANK[b.stance] - STANCE_RANK[a.stance]) || (b.dotScore - a.dotScore);
+  });
 
   const topSignals = allPredictions.filter((p) => p.stance === 'STRONG_BUY' || p.stance === 'BUY_SETUP');
   const watchList = allPredictions.filter((p) => p.stance === 'WATCH' && p.dotScore >= 60).slice(0, 15);
@@ -498,5 +544,206 @@ export function exportEmpiricalDotsSnapshot(options = {}) {
     scannedCount: snapshot.summary.scannedCount,
     actionableCount: snapshot.topSignals.length,
     exitWarningsCount: snapshot.distributionWarnings.length,
+  };
+}
+
+function ensureEmpiricalDotSignalsTable(activeDb) {
+  activeDb.exec(`
+    CREATE TABLE IF NOT EXISTS empirical_dot_signals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      symbol TEXT NOT NULL,
+      entry_date TEXT NOT NULL,
+      entry_price REAL NOT NULL,
+      chase_cap_price REAL DEFAULT 0,
+      matched_patterns TEXT DEFAULT '[]',
+      conviction_tier TEXT DEFAULT 'A',
+      market_regime TEXT DEFAULT 'NEUTRAL',
+      dot_score INTEGER DEFAULT 0,
+      sector TEXT DEFAULT 'Other',
+      status TEXT NOT NULL DEFAULT 'OPEN',
+      peak_price REAL DEFAULT 0,
+      current_price REAL DEFAULT 0,
+      current_pnl_net_pct REAL DEFAULT 0,
+      sessions_held INTEGER DEFAULT 0,
+      be_ratchet_armed INTEGER DEFAULT 0,
+      trail_armed INTEGER DEFAULT 0,
+      exit_date TEXT,
+      exit_price REAL,
+      exit_reason TEXT,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_emp_dot_signals_status_sym ON empirical_dot_signals (status, symbol);
+  `);
+}
+
+/**
+ * Daily state-machine reconciler for Empirical Dot Predictor positions:
+ *  - Opens new OPEN positions for A+ / STRONG_BUY / VCP_ALLWEATHER setups
+ *  - Respects NEPSE T+2 Demat lock (no exits before sessions_held >= 3)
+ *  - Applies adaptive +7.5% -> +1.5% BE ratchet (Bear/Neutral), +12%/-7% trail, +20% TP, -12% SL, & live EXIT_DISTRIBUTION
+ */
+export function reconcileEmpiricalDotSignals(options = {}) {
+  const activeDb = options.db || defaultDb;
+  ensureEmpiricalDotSignalsTable(activeDb);
+
+  const snapshot = options.snapshot || buildEmpiricalDotsSnapshot(options);
+  const asOfDate = snapshot?.asOfDate || new Date().toISOString().slice(0, 10);
+  const nowIso = new Date().toISOString();
+  const opened = [];
+  const closed = [];
+  const ratchetArmedEvents = [];
+
+  // 1. Reconcile existing OPEN signals
+  const openRows = activeDb.prepare(`SELECT * FROM empirical_dot_signals WHERE status = 'OPEN'`).all();
+  const openSymbolSet = new Set(openRows.map((r) => r.symbol));
+
+  const stmtUpdateOpen = activeDb.prepare(`
+    UPDATE empirical_dot_signals
+    SET peak_price = ?, current_price = ?, current_pnl_net_pct = ?, sessions_held = ?,
+        be_ratchet_armed = ?, trail_armed = ?, updated_at = ?
+    WHERE id = ?
+  `);
+  const stmtClose = activeDb.prepare(`
+    UPDATE empirical_dot_signals
+    SET status = ?, peak_price = ?, current_price = ?, current_pnl_net_pct = ?, sessions_held = ?,
+        be_ratchet_armed = ?, trail_armed = ?, exit_date = ?, exit_price = ?, exit_reason = ?, updated_at = ?
+    WHERE id = ?
+  `);
+
+  for (const row of openRows) {
+    const pred = snapshot?.stocks?.[row.symbol];
+    if (!pred || !Number.isFinite(Number(pred.ltp)) || Number(pred.ltp) <= 0) continue;
+
+    const ltp = Number(pred.ltp);
+    const entry = Number(row.entry_price);
+    const peak = Math.max(Number(row.peak_price || entry), ltp);
+    const sessionsHeld = asOfDate > row.entry_date ? Math.max(Number(row.sessions_held || 0) + (row.updated_at?.slice(0, 10) !== asOfDate ? 1 : 0), Number(row.sessions_held || 0)) : Number(row.sessions_held || 0);
+    const useRatchet = row.market_regime !== 'BULL';
+
+    let beArmed = Number(row.be_ratchet_armed || 0);
+    if (useRatchet && !beArmed && peak >= entry * 1.075) {
+      beArmed = 1;
+      ratchetArmedEvents.push({ symbol: row.symbol, entryPrice: entry, peakPrice: peak, breakevenStop: +(entry * 1.015).toFixed(2) });
+    }
+    const trailArmed = Number(row.trail_armed || 0) || (peak >= entry * 1.12 ? 1 : 0);
+    const netPnlPct = +((((ltp - entry) / entry) * 100) - ROUND_TRIP_FEE_PCT).toFixed(2);
+
+    let closeStatus = null;
+    let closeReason = null;
+
+    // Enforce NEPSE T+2 Demat Settlement Lock before allowing any sell exit
+    if (sessionsHeld >= 3) {
+      if (ltp >= entry * 1.20) {
+        closeStatus = 'CLOSED_TP';
+        closeReason = 'Target Profit (+20%) reached';
+      } else if (trailArmed && ltp <= peak * 0.93) {
+        closeStatus = 'CLOSED_TRAIL';
+        closeReason = `Trailing stop (-7% from peak Rs. ${peak.toFixed(1)}) triggered`;
+      } else if (beArmed && ltp <= entry * 1.015) {
+        closeStatus = 'CLOSED_BE_RATCHET';
+        closeReason = `Breakeven Ratchet (+1.5% lock after +7.5% peak) triggered`;
+      } else if (ltp <= entry * 0.88) {
+        closeStatus = 'CLOSED_SL';
+        closeReason = 'Hard Stop-Loss (-12%) triggered';
+      } else if (pred.distributionExit?.shouldExit) {
+        closeStatus = 'CLOSED_WHALE_EXIT';
+        closeReason = (pred.distributionExit.reasons || ['Institutional whale distribution detected']).join(' • ');
+      } else if (sessionsHeld >= 90) {
+        closeStatus = 'CLOSED_TIMEOUT';
+        closeReason = '90-session maximum hold horizon reached';
+      }
+    }
+
+    if (closeStatus) {
+      stmtClose.run(closeStatus, peak, ltp, netPnlPct, sessionsHeld, beArmed, trailArmed, asOfDate, ltp, closeReason, nowIso, row.id);
+      closed.push({ ...row, status: closeStatus, peak_price: peak, current_price: ltp, current_pnl_net_pct: netPnlPct, exit_date: asOfDate, exit_price: ltp, exit_reason: closeReason });
+      openSymbolSet.delete(row.symbol);
+    } else {
+      stmtUpdateOpen.run(peak, ltp, netPnlPct, sessionsHeld, beArmed, trailArmed, nowIso, row.id);
+    }
+  }
+
+  // 2. Open new positions for A+ / STRONG_BUY / VCP_ALLWEATHER signals not currently open
+  const stmtInsert = activeDb.prepare(`
+    INSERT INTO empirical_dot_signals (
+      symbol, entry_date, entry_price, chase_cap_price, matched_patterns, conviction_tier,
+      market_regime, dot_score, sector, status, peak_price, current_price, current_pnl_net_pct,
+      sessions_held, be_ratchet_armed, trail_armed, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, 0, 0, 0, ?)
+  `);
+
+  const candidates = (snapshot?.topSignals || []).filter((s) =>
+    s.stance === 'STRONG_BUY' || s.convictionTier === 'A+' || (Array.isArray(s.matchedPatterns) && s.matchedPatterns.includes('VCP_ALLWEATHER'))
+  );
+
+  for (const sig of candidates) {
+    if (!sig?.symbol || openSymbolSet.has(sig.symbol) || !Number(sig.ltp)) continue;
+    const entryPx = Number(sig.ltp);
+    const chaseCap = Number(sig.tradePlan?.chaseCapPrice || +(entryPx * 1.04).toFixed(2));
+    const patternsJson = JSON.stringify(sig.matchedPatterns || []);
+    const tier = sig.convictionTier || 'A';
+    stmtInsert.run(
+      sig.symbol, asOfDate, entryPx, chaseCap, patternsJson, tier,
+      snapshot.marketRegime || 'NEUTRAL', Number(sig.dotScore || 0), sig.sector || 'Other',
+      entryPx, entryPx, -ROUND_TRIP_FEE_PCT, nowIso
+    );
+    openSymbolSet.add(sig.symbol);
+    opened.push({ symbol: sig.symbol, entryDate: asOfDate, entryPrice: entryPx, convictionTier: tier, matchedPatterns: sig.matchedPatterns || [], dotScore: sig.dotScore });
+  }
+
+  return { asOfDate, opened, closed, ratchetArmedEvents };
+}
+
+export function getEmpiricalDotTrackerSummary(options = {}) {
+  const activeDb = options.db || defaultDb;
+  ensureEmpiricalDotSignalsTable(activeDb);
+
+  const openRows = activeDb.prepare(`SELECT * FROM empirical_dot_signals WHERE status = 'OPEN' ORDER BY dot_score DESC, entry_date DESC`).all();
+  const closedRows = activeDb.prepare(`SELECT * FROM empirical_dot_signals WHERE status != 'OPEN' ORDER BY exit_date DESC, id DESC LIMIT 100`).all();
+
+  const parseRow = (r) => {
+    let patterns = [];
+    try { patterns = JSON.parse(r.matched_patterns || '[]'); } catch (_) {}
+    return {
+      ...r,
+      matchedPatterns: patterns,
+      beRatchetArmed: Boolean(r.be_ratchet_armed),
+      trailArmed: Boolean(r.trail_armed),
+    };
+  };
+
+  const openSignals = openRows.map(parseRow);
+  const closedSignals = closedRows.map(parseRow);
+  const wins = closedSignals.filter((c) => Number(c.current_pnl_net_pct) > 0).length;
+  const liveWinRatePct = closedSignals.length > 0 ? +((wins / closedSignals.length) * 100).toFixed(1) : null;
+  const avgNetPnlPct = closedSignals.length > 0
+    ? +(closedSignals.reduce((a, b) => a + Number(b.current_pnl_net_pct || 0), 0) / closedSignals.length).toFixed(2)
+    : null;
+
+  return {
+    success: true,
+    generatedAt: new Date().toISOString(),
+    summary: {
+      openCount: openSignals.length,
+      closedCount: closedSignals.length,
+      winsCount: wins,
+      liveWinRatePct,
+      avgNetPnlPct,
+    },
+    openSignals,
+    closedSignals,
+  };
+}
+
+export function exportEmpiricalDotTrackerSnapshot(options = {}) {
+  const outputPath = options.outputPath || DEFAULT_TRACKER_PATH;
+  const tracker = getEmpiricalDotTrackerSummary(options);
+  fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+  atomicWriteFileSync(outputPath, JSON.stringify(tracker));
+  return {
+    outputPath,
+    openCount: tracker.summary.openCount,
+    closedCount: tracker.summary.closedCount,
+    liveWinRatePct: tracker.summary.liveWinRatePct,
   };
 }

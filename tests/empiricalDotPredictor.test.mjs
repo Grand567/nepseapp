@@ -174,3 +174,94 @@ test('evaluateEmpiricalStockPrediction detects N1_PULLBACK and EXIT_DISTRIBUTION
   assert.equal(exitPred.stance, 'EXIT_DISTRIBUTION');
   assert.equal(exitPred.distributionExit.shouldExit, true);
 });
+
+test('computeBrokerDotMetrics detects Retail-to-Whale Supply Vacuum HHI', () => {
+  const candles = makeSyntheticCandles(60, 400, 0.0005);
+  const rollup = {};
+  for (const c of candles.slice(-40)) {
+    rollup[c.date] = {
+      '58': [24000, 0, 24000 * c.close, 0, 30],
+      '49': [12000, 0, 12000 * c.close, 0, 15],
+      '10': [0, 4500, 0, 4500 * c.close, 0],
+      '11': [0, 4500, 0, 4500 * c.close, 0],
+      '12': [0, 4500, 0, 4500 * c.close, 0],
+      '13': [0, 4500, 0, 4500 * c.close, 0],
+      '14': [0, 4500, 0, 4500 * c.close, 0],
+      '15': [0, 4500, 0, 4500 * c.close, 0],
+      '16': [0, 4500, 0, 4500 * c.close, 0],
+      '17': [0, 4500, 0, 4500 * c.close, 0],
+    };
+  }
+  const metrics = computeBrokerDotMetrics(rollup, candles[candles.length - 1].date);
+  assert.ok(metrics.buyerSellerHhiRatio >= 1.6, `Expected buyerSellerHhiRatio >= 1.6, got ${metrics.buyerSellerHhiRatio}`);
+  assert.equal(metrics.supplyVacuum, true);
+});
+
+test('evaluateEmpiricalStockPrediction detects VCP_ALLWEATHER (no dividend), A_PLUS_VCP_CORE, Pre-Book-Close, and Adaptive Ratchet', () => {
+  const candles = makeSyntheticCandles(260, 500, 0.0008);
+  // Make days -20..-11 wider volatile swing with high volume, and last 10 days tight coil + volume dry-up
+  const n = candles.length;
+  for (let i = n - 20; i < n - 10; i++) {
+    candles[i].high = +(candles[i].close * 1.09).toFixed(2);
+    candles[i].low = +(candles[i].close * 0.93).toFixed(2);
+    const isUp = i === 0 || candles[i].close >= candles[i - 1].close;
+    candles[i].volume = isUp ? 60000 : 35000;
+    candles[i].turnover = candles[i].volume * candles[i].close;
+  }
+  for (let i = n - 10; i < n; i++) {
+    candles[i].high = +(candles[i].close * 1.015).toFixed(2);
+    candles[i].low = +(candles[i].close * 0.99).toFixed(2);
+    const isUp = i === 0 || candles[i].close >= candles[i - 1].close;
+    candles[i].volume = i >= n - 5 ? (isUp ? 18000 : 12000) : (isUp ? 25000 : 18000);
+    candles[i].turnover = candles[i].volume * candles[i].close;
+  }
+  const rollup = makeBullishBrokerRollup(candles);
+
+  // 1. Non-dividend stock should trigger VCP_ALLWEATHER
+  const nonDivPred = evaluateEmpiricalStockPrediction({
+    symbol: 'NHDL',
+    candles,
+    dailyRollup: rollup,
+    corporateActions: [],
+    marketRegime: 'BEAR',
+    repeatDefyCount: 8,
+  });
+  assert.equal(nonDivPred.price.isVcpDryUp, true);
+  assert.equal(nonDivPred.price.ema50Rising, true);
+  assert.equal(nonDivPred.matchedPatterns.includes('VCP_ALLWEATHER'), true);
+  assert.ok(['STRONG_BUY', 'BUY_SETUP'].includes(nonDivPred.stance));
+  assert.equal(nonDivPred.tradePlan.useBreakevenRatchet, true);
+  assert.ok(nonDivPred.tradePlan.chaseCapPrice > nonDivPred.ltp);
+  assert.ok(nonDivPred.tradePlan.breakevenArmPrice > nonDivPred.ltp);
+  assert.ok(nonDivPred.tradePlan.breakevenStopPrice > nonDivPred.ltp);
+
+  // 2. With 2Y dividend >= 10% + Pre-Book-Close window (45 days ahead) -> A_PLUS_VCP_CORE
+  const lastDate = new Date(`${candles[n - 1].date}T00:00:00Z`);
+  const prevYearBookClose = new Date(lastDate.getTime() - (365 - 45) * 86400000).toISOString().slice(0, 10);
+  const aPlusPred = evaluateEmpiricalStockPrediction({
+    symbol: 'NTC',
+    candles,
+    dailyRollup: rollup,
+    corporateActions: [{ date: prevYearBookClose, bonusPercent: 15, cashDividendPercent: 15, totalYield: 30 }],
+    marketRegime: 'BULL',
+  });
+  assert.equal(aPlusPred.matchedPatterns.includes('A_PLUS_VCP_CORE'), true);
+  assert.equal(aPlusPred.convictionTier, 'A+');
+  assert.equal(aPlusPred.historicalWinRatePct, 90.9);
+  assert.equal(aPlusPred.preBookClose.isPreBookCloseWindow, true);
+  assert.equal(aPlusPred.tradePlan.useBreakevenRatchet, false, 'Bull regime should keep wide trail without tight BE ratchet');
+});
+
+test('evaluateEmpiricalStockPrediction vetoes stocks with Promoter Lock-In unlock within 90 days', () => {
+  const candles = makeSyntheticCandles(260, 500, 0.0005, { tightLast10: true });
+  const rollup = makeBullishBrokerRollup(candles);
+  const pred = evaluateEmpiricalStockPrediction({
+    symbol: 'LOCKX',
+    candles,
+    dailyRollup: rollup,
+    corporateActions: [{ date: candles[candles.length - 40].date, bonusPercent: 15, cashDividendPercent: 5, totalYield: 20 }],
+    promoterLockIn: { daysToUnlock: 42, unlockSharesPct: 30 },
+  });
+  assert.equal(pred.stance, 'AVOID');
+  assert.ok(pred.vetoReasons.some((r) => /lock-in/i.test(r)));
+});

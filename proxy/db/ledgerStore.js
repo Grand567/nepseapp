@@ -337,6 +337,32 @@ db.exec(`
     source TEXT NOT NULL,
     imported_at TEXT NOT NULL
   );
+
+  -- 7. Empirical Dot Predictor Live Signal & Position Tracker
+  CREATE TABLE IF NOT EXISTS empirical_dot_signals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    symbol TEXT NOT NULL,
+    entry_date TEXT NOT NULL,
+    entry_price REAL NOT NULL,
+    chase_cap_price REAL DEFAULT 0,
+    matched_patterns TEXT DEFAULT '[]',
+    conviction_tier TEXT DEFAULT 'A',
+    market_regime TEXT DEFAULT 'NEUTRAL',
+    dot_score INTEGER DEFAULT 0,
+    sector TEXT DEFAULT 'Other',
+    status TEXT NOT NULL DEFAULT 'OPEN',
+    peak_price REAL DEFAULT 0,
+    current_price REAL DEFAULT 0,
+    current_pnl_net_pct REAL DEFAULT 0,
+    sessions_held INTEGER DEFAULT 0,
+    be_ratchet_armed INTEGER DEFAULT 0,
+    trail_armed INTEGER DEFAULT 0,
+    exit_date TEXT,
+    exit_price REAL,
+    exit_reason TEXT,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_emp_dot_signals_status_sym ON empirical_dot_signals (status, symbol);
 `);
 
 // Backward-compatible schema migration for databases restored from older gz snapshots
