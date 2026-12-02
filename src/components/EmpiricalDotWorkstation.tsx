@@ -6,7 +6,7 @@ interface EmpiricalDotWorkstationProps {
   onSelectSymbol?: (symbol: string) => void;
 }
 
-type FilterMode = 'actionable' | 'watch' | 'exits' | 'tracker';
+type FilterMode = 'actionable' | 'radar' | 'watch' | 'exits' | 'traps' | 'tracker';
 
 function fmt(n: unknown, digits = 1, suffix = ''): string {
   const num = Number(n);
@@ -59,8 +59,10 @@ export function EmpiricalDotWorkstation({ onSelectSymbol }: EmpiricalDotWorkstat
 
   const summary = snapshot?.summary || {};
   const topSignals: any[] = Array.isArray(snapshot?.topSignals) ? snapshot.topSignals : [];
+  const stealthRadar: any[] = Array.isArray(snapshot?.stealthRadar) ? snapshot.stealthRadar : [];
   const watchList: any[] = Array.isArray(snapshot?.watchList) ? snapshot.watchList : [];
   const distributionWarnings: any[] = Array.isArray(snapshot?.distributionWarnings) ? snapshot.distributionWarnings : [];
+  const trapWarnings: any[] = Array.isArray(snapshot?.trapWarnings) ? snapshot.trapWarnings : [];
   const openSignals: any[] = Array.isArray(tracker?.openSignals) ? tracker.openSignals : [];
   const closedSignals: any[] = Array.isArray(tracker?.closedSignals) ? tracker.closedSignals : [];
   const trackerSummary = tracker?.summary || {};
@@ -75,7 +77,9 @@ export function EmpiricalDotWorkstation({ onSelectSymbol }: EmpiricalDotWorkstat
 
   const activeRows =
     filterMode === 'actionable' ? topSignals :
+    filterMode === 'radar' ? stealthRadar :
     filterMode === 'watch' ? watchList :
+    filterMode === 'traps' ? trapWarnings :
     distributionWarnings;
 
   return (
@@ -111,7 +115,7 @@ export function EmpiricalDotWorkstation({ onSelectSymbol }: EmpiricalDotWorkstat
                 Empirical Dot Predictor (6-Year All-Weather Engine)
               </div>
               <div style={{ fontSize: 12, color: 'var(--text-muted, #94a3b8)' }}>
-                VCP Dry-Up + Low-Churn Whale Accumulation + Supply Vacuum HHI + Adaptive Ratchet • as of{' '}
+                Combo B3/A1 + 3d Anti-Churn + H2 Stealth Radar + Peak-MFE Trail • as of{' '}
                 <strong>{snapshot?.asOfDate || 'Latest'}</strong> ({snapshot?.marketRegime || 'NEUTRAL'} regime)
               </div>
             </div>
@@ -147,7 +151,7 @@ export function EmpiricalDotWorkstation({ onSelectSymbol }: EmpiricalDotWorkstat
             <div style={{ fontSize: 18, fontWeight: 900, color: 'var(--text-primary, #f8fafc)' }}>{summary.scannedCount ?? 0}</div>
           </div>
           <div style={{ padding: '10px 12px', borderRadius: 12, background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.4)' }}>
-            <div style={{ fontSize: 11.5, color: '#fcd34d' }}>A+ Tier (M1+VCP)</div>
+            <div style={{ fontSize: 11.5, color: '#fcd34d' }}>A+ Tier (Combo B3)</div>
             <div style={{ fontSize: 18, fontWeight: 900, color: '#fbbf24' }}>{summary.aPlusCount ?? 0}</div>
           </div>
           <div style={{ padding: '10px 12px', borderRadius: 12, background: 'rgba(16,185,129,0.09)', border: '1px solid rgba(16,185,129,0.3)' }}>
@@ -157,6 +161,10 @@ export function EmpiricalDotWorkstation({ onSelectSymbol }: EmpiricalDotWorkstat
           <div style={{ padding: '10px 12px', borderRadius: 12, background: 'rgba(59,130,246,0.09)', border: '1px solid rgba(59,130,246,0.3)' }}>
             <div style={{ fontSize: 11.5, color: '#93c5fd' }}>Buy Setup</div>
             <div style={{ fontSize: 18, fontWeight: 900, color: '#60a5fa' }}>{summary.buySetupCount ?? 0}</div>
+          </div>
+          <div style={{ padding: '10px 12px', borderRadius: 12, background: 'rgba(139,92,246,0.09)', border: '1px solid rgba(139,92,246,0.3)' }}>
+            <div style={{ fontSize: 11.5, color: '#ddd6fe' }}>Stealth Radar (H2)</div>
+            <div style={{ fontSize: 18, fontWeight: 900, color: '#c4b5fd' }}>{summary.stealthRadarCount ?? stealthRadar.length}</div>
           </div>
           <div style={{ padding: '10px 12px', borderRadius: 12, background: 'rgba(244,63,94,0.09)', border: '1px solid rgba(244,63,94,0.3)' }}>
             <div style={{ fontSize: 11.5, color: '#fda4af' }}>Distribution Warnings</div>
@@ -210,8 +218,10 @@ export function EmpiricalDotWorkstation({ onSelectSymbol }: EmpiricalDotWorkstat
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
         {[
           { id: 'actionable' as FilterMode, label: `Actionable Setups (${topSignals.length})`, icon: TrendingUp },
+          { id: 'radar' as FilterMode, label: `Stealth Radar (${stealthRadar.length})`, icon: Activity },
           { id: 'watch' as FilterMode, label: `Developing Watchlist (${watchList.length})`, icon: CheckCircle2 },
           { id: 'exits' as FilterMode, label: `Distribution Exit Warnings (${distributionWarnings.length})`, icon: ShieldAlert },
+          { id: 'traps' as FilterMode, label: `Trap Spikes (${trapWarnings.length})`, icon: AlertTriangle },
           { id: 'tracker' as FilterMode, label: `Tracked Positions (${openSignals.length} Open)`, icon: Layers },
         ].map((btn) => {
           const Icon = btn.icon;
@@ -316,7 +326,7 @@ export function EmpiricalDotWorkstation({ onSelectSymbol }: EmpiricalDotWorkstat
                     )}
                     {sig.trailArmed && (
                       <span style={{ padding: '2px 7px', borderRadius: 6, background: 'rgba(245,158,11,0.18)', color: '#fcd34d', fontWeight: 700 }}>
-                        Trail Armed (-7%)
+                        Trail Armed (-{fmt(sig.trail_drop_pct || 4.5, 1, '%')})
                       </span>
                     )}
                   </div>
@@ -410,6 +420,16 @@ export function EmpiricalDotWorkstation({ onSelectSymbol }: EmpiricalDotWorkstat
                           <Award size={11} /> A+ TIER
                         </span>
                       )}
+                      {row.isStealthRadar && !isAPlus && (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 11, fontWeight: 800, padding: '2px 6px', borderRadius: 6, background: 'rgba(139,92,246,0.22)', color: '#ddd6fe' }}>
+                          STEALTH H2
+                        </span>
+                      )}
+                      {row.isTrapSpike && (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 11, fontWeight: 800, padding: '2px 6px', borderRadius: 6, background: 'rgba(244,63,94,0.22)', color: '#fda4af' }}>
+                          TRAP SPIKE
+                        </span>
+                      )}
                       <span style={{ fontSize: 11.5, color: 'var(--text-muted, #94a3b8)' }}>
                         Rs. {fmt(row.ltp, 0)}
                       </span>
@@ -439,8 +459,16 @@ export function EmpiricalDotWorkstation({ onSelectSymbol }: EmpiricalDotWorkstat
                       fontWeight: 700,
                       padding: '2px 7px',
                       borderRadius: 6,
-                      background: p === 'A_PLUS_VCP_CORE' ? 'rgba(245,158,11,0.2)' : 'rgba(16, 185, 129, 0.14)',
-                      color: p === 'A_PLUS_VCP_CORE' ? '#fcd34d' : '#6ee7b7',
+                      background: (p === 'A_PLUS_VCP_CORE' || p === 'D5_RESILIENT_LEADER')
+                        ? 'rgba(245,158,11,0.2)'
+                        : p === 'H2_REPEAT_WHALE'
+                        ? 'rgba(139,92,246,0.2)'
+                        : 'rgba(16, 185, 129, 0.14)',
+                      color: (p === 'A_PLUS_VCP_CORE' || p === 'D5_RESILIENT_LEADER')
+                        ? '#fcd34d'
+                        : p === 'H2_REPEAT_WHALE'
+                        ? '#ddd6fe'
+                        : '#6ee7b7',
                     }}>
                       {p} · {fmt(row.historicalWinRatePct, 1, '%')} win
                     </span>
@@ -467,7 +495,7 @@ export function EmpiricalDotWorkstation({ onSelectSymbol }: EmpiricalDotWorkstat
                   )}
                 </div>
 
-                {/* Exit Warning Reason */}
+                {/* Exit Warning / Trap / Rotation Reason */}
                 {isExit && Array.isArray(row.distributionExit?.reasons) && row.distributionExit.reasons.length > 0 && (
                   <div style={{
                     fontSize: 11.5,
@@ -483,22 +511,47 @@ export function EmpiricalDotWorkstation({ onSelectSymbol }: EmpiricalDotWorkstat
                     <span>{row.distributionExit.reasons[0]}</span>
                   </div>
                 )}
+                {row.isTrapSpike && (
+                  <div style={{
+                    fontSize: 11.5,
+                    color: '#fda4af',
+                    background: 'rgba(244,63,94,0.1)',
+                    padding: '6px 8px',
+                    borderRadius: 8,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                  }}>
+                    <AlertTriangle size={13} style={{ flexShrink: 0 }} />
+                    <span>
+                      Unbacked +{fmt(price.dayRetPct, 1, '%')} spike (1d Top-3: {fmt(broker.bcr3Net1Pct, 1, '%')} · Churn: {fmt(broker.crossRatio1Pct, 1, '%')})
+                    </span>
+                  </div>
+                )}
 
                 {/* Metrics Grid */}
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6, fontSize: 11.5 }}>
                   <div style={{ padding: '5px 7px', borderRadius: 8, background: 'rgba(255,255,255,0.03)' }}>
-                    <div style={{ color: 'var(--text-muted, #64748b)' }}>Churn 10d</div>
-                    <div style={{ fontWeight: 800 }}>{fmt(broker.crossRatio10Pct, 1, '%')}</div>
+                    <div style={{ color: 'var(--text-muted, #64748b)' }}>3d Flow · Churn</div>
+                    <div style={{ fontWeight: 800, color: Number(broker.bcr3Net3Pct) >= 3 && Number(broker.crossRatio3Pct) <= 22 ? '#34d399' : '#e2e8f0' }}>
+                      {Number(broker.bcr3Net3Pct) > 0 ? '+' : ''}{fmt(broker.bcr3Net3Pct, 1, '%')} · {fmt(broker.crossRatio3Pct, 0, '%')}
+                    </div>
                   </div>
                   <div style={{ padding: '5px 7px', borderRadius: 8, background: 'rgba(255,255,255,0.03)' }}>
-                    <div style={{ color: 'var(--text-muted, #64748b)' }}>40d Net</div>
-                    <div style={{ fontWeight: 800, color: Number(broker.bcr3Net40Pct) >= 10 ? '#34d399' : '#e2e8f0' }}>
-                      {Number(broker.bcr3Net40Pct) > 0 ? '+' : ''}{fmt(broker.bcr3Net40Pct, 1, '%')}
+                    <div style={{ color: 'var(--text-muted, #64748b)' }}>S/B3 · Rpt5</div>
+                    <div style={{ fontWeight: 800, color: Number(broker.sbRatio3) >= 1.25 || Number(broker.repeatTop1Count5) >= 2 ? '#34d399' : '#e2e8f0' }}>
+                      {fmt(broker.sbRatio3, 2, 'x')} · {Number.isFinite(Number(broker.repeatTop1Count5)) ? broker.repeatTop1Count5 : 0}d
                     </div>
                   </div>
                   <div style={{ padding: '5px 7px', borderRadius: 8, background: 'rgba(255,255,255,0.03)' }}>
                     <div style={{ color: 'var(--text-muted, #64748b)' }}>Whale Ret</div>
                     <div style={{ fontWeight: 800 }}>{fmt(broker.whaleRetentionPct, 0, '%')}</div>
+                  </div>
+                  <div style={{ padding: '5px 7px', borderRadius: 8, background: 'rgba(255,255,255,0.03)' }}>
+                    <div style={{ color: 'var(--text-muted, #64748b)' }}>Decouple · Coil</div>
+                    <div style={{ fontWeight: 800, color: Number(price.decoupleRatePct) >= 20 ? '#34d399' : '#e2e8f0' }}>
+                      {fmt(price.decoupleRatePct, 0, '%')} · {fmt(price.range10Pct, 1, '%')}
+                    </div>
                   </div>
                   <div style={{ padding: '5px 7px', borderRadius: 8, background: 'rgba(255,255,255,0.03)' }}>
                     <div style={{ color: 'var(--text-muted, #64748b)' }}>VCP Coil</div>
@@ -507,12 +560,10 @@ export function EmpiricalDotWorkstation({ onSelectSymbol }: EmpiricalDotWorkstat
                     </div>
                   </div>
                   <div style={{ padding: '5px 7px', borderRadius: 8, background: 'rgba(255,255,255,0.03)' }}>
-                    <div style={{ color: 'var(--text-muted, #64748b)' }}>HHI Vacuum</div>
-                    <div style={{ fontWeight: 800 }}>{fmt(broker.buyerSellerHhiRatio, 1, 'x')}</div>
-                  </div>
-                  <div style={{ padding: '5px 7px', borderRadius: 8, background: 'rgba(255,255,255,0.03)' }}>
-                    <div style={{ color: 'var(--text-muted, #64748b)' }}>2Y Div</div>
-                    <div style={{ fontWeight: 800 }}>{fmt(row.pitYield2YPct, 0, '%')}</div>
+                    <div style={{ color: 'var(--text-muted, #64748b)' }}>40d Net · HHI</div>
+                    <div style={{ fontWeight: 800 }}>
+                      {Number(broker.bcr3Net40Pct) > 0 ? '+' : ''}{fmt(broker.bcr3Net40Pct, 0, '%')} · {fmt(broker.buyerSellerHhiRatio, 1, 'x')}
+                    </div>
                   </div>
                 </div>
 

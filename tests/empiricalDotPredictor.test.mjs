@@ -49,11 +49,16 @@ function makeBullishBrokerRollup(candles, { churnHigh = false, whaleDump = false
         '1': [3000, 3300, 1500000, 1650000, 15]
       };
     } else if (whaleDump && !isPrior20) {
-      // Prior whales #58 and #45 dump heavily in latest 20 sessions
+      // Prior whales #58 and #45 dump heavily into fragmented retail buyers (net negative 10d BCR3 <= -8%)
       rollup[c.date] = {
-        '58': [500, 14000, 250000, 7000000, 2],
-        '45': [500, 10000, 250000, 5000000, 2],
-        '10': [24000, 1000, 12000000, 500000, 40]
+        '58': [200, 14000, 100000, 7000000, 2],
+        '45': [200, 10000, 100000, 5000000, 2],
+        '10': [4000, 0, 2000000, 0, 20],
+        '11': [4000, 0, 2000000, 0, 20],
+        '12': [4000, 0, 2000000, 0, 20],
+        '13': [4000, 0, 2000000, 0, 20],
+        '14': [4000, 0, 2000000, 0, 20],
+        '15': [4600, 0, 2300000, 0, 20],
       };
     } else {
       // Low churn directional accumulation by #58, #45, #49 against fragmented retail sellers
@@ -230,7 +235,7 @@ test('evaluateEmpiricalStockPrediction detects VCP_ALLWEATHER (no dividend), A_P
   assert.equal(nonDivPred.price.ema50Rising, true);
   assert.equal(nonDivPred.matchedPatterns.includes('VCP_ALLWEATHER'), true);
   assert.ok(['STRONG_BUY', 'BUY_SETUP'].includes(nonDivPred.stance));
-  assert.equal(nonDivPred.tradePlan.useBreakevenRatchet, true);
+  assert.equal(nonDivPred.tradePlan.useBreakevenRatchet, false, 'Combo B3/A1 omits tight BE ratchet that shakes out winners');
   assert.ok(nonDivPred.tradePlan.chaseCapPrice > nonDivPred.ltp);
   assert.ok(nonDivPred.tradePlan.breakevenArmPrice > nonDivPred.ltp);
   assert.ok(nonDivPred.tradePlan.breakevenStopPrice > nonDivPred.ltp);
@@ -249,7 +254,109 @@ test('evaluateEmpiricalStockPrediction detects VCP_ALLWEATHER (no dividend), A_P
   assert.equal(aPlusPred.convictionTier, 'A+');
   assert.equal(aPlusPred.historicalWinRatePct, 90.9);
   assert.equal(aPlusPred.preBookClose.isPreBookCloseWindow, true);
-  assert.equal(aPlusPred.tradePlan.useBreakevenRatchet, false, 'Bull regime should keep wide trail without tight BE ratchet');
+  assert.equal(aPlusPred.tradePlan.useBreakevenRatchet, false, 'Combo B3 should keep wide trail without tight BE shakeout');
+});
+
+test('Upgraded Combo B3/A1 rejects Stage-4 VCP, catches H2_REPEAT_WHALE stealth radar, avoids false rotation exits, and flags Trap Spikes', () => {
+  // 1. Stage-4 downtrend (below EMA200) must NOT match VCP_ALLWEATHER even with dry-up
+  const downtrendCandles = makeSyntheticCandles(260, 1000, -0.0025);
+  const dn = downtrendCandles.length;
+  for (let i = dn - 20; i < dn - 10; i++) {
+    downtrendCandles[i].high = +(downtrendCandles[i].close * 1.09).toFixed(2);
+    downtrendCandles[i].low = +(downtrendCandles[i].close * 0.93).toFixed(2);
+    downtrendCandles[i].volume = 50000;
+    downtrendCandles[i].turnover = downtrendCandles[i].volume * downtrendCandles[i].close;
+  }
+  for (let i = dn - 10; i < dn; i++) {
+    downtrendCandles[i].high = +(downtrendCandles[i].close * 1.012).toFixed(2);
+    downtrendCandles[i].low = +(downtrendCandles[i].close * 0.99).toFixed(2);
+    downtrendCandles[i].volume = i >= dn - 5 ? 16000 : 25000;
+    downtrendCandles[i].turnover = downtrendCandles[i].volume * downtrendCandles[i].close;
+  }
+  const stage4Pred = evaluateEmpiricalStockPrediction({
+    symbol: 'NRM_DN',
+    candles: downtrendCandles,
+    dailyRollup: makeBullishBrokerRollup(downtrendCandles),
+  });
+  assert.equal(stage4Pred.matchedPatterns.includes('VCP_ALLWEATHER'), false, 'Stage-4 below EMA200 must not trigger VCP_ALLWEATHER');
+
+  // 2. Fresh institutional rotation (old whales exited >20d ago, NEW whales swept +20% over 10d & 3d) must NOT falsely trigger EXIT_DISTRIBUTION
+  const upCandles = makeSyntheticCandles(260, 400, 0.0012, { tightLast10: true });
+  const rotRollup = {};
+  const last40 = upCandles.slice(-40);
+  last40.forEach((c, idx) => {
+    if (idx < 20) {
+      rotRollup[c.date] = { '10': [20000, 0, 1e7, 0, 20], '11': [0, 10000, 0, 5e6, 10], '12': [0, 10000, 0, 5e6, 10] };
+    } else {
+      rotRollup[c.date] = {
+        '58': [15000, 0, 8e6, 0, 15], '49': [5000, 0, 3e6, 0, 8], '10': [0, 5000, 0, 2e6, 5],
+        '21': [0, 3000, 0, 1.5e6, 6], '22': [0, 3000, 0, 1.5e6, 6], '23': [0, 3000, 0, 1.5e6, 6],
+        '24': [0, 3000, 0, 1.5e6, 6], '25': [0, 3000, 0, 1.5e6, 6],
+      };
+    }
+  });
+  const rotPred = evaluateEmpiricalStockPrediction({
+    symbol: 'RFPL_ROT',
+    candles: upCandles,
+    dailyRollup: rotRollup,
+    marketRegime: 'BEAR',
+  });
+  assert.notEqual(rotPred.stance, 'EXIT_DISTRIBUTION', 'Fresh whale rotation must not be vetoed by old whale exit lag');
+  assert.equal(rotPred.broker.bcr3Net3Pct > 10, true);
+  assert.equal(rotPred.matchedPatterns.includes('H2_REPEAT_WHALE'), true);
+  assert.equal(rotPred.isStealthRadar, true);
+
+  // 3. Trap Spike (+6% jump on 50% churn / negative BCR3) must be flagged as Trap Spike
+  const spikeCandles = makeSyntheticCandles(260, 400, 0.0005, { tightLast10: true });
+  spikeCandles[spikeCandles.length - 1].close = +(spikeCandles[spikeCandles.length - 2].close * 1.07).toFixed(2);
+  spikeCandles[spikeCandles.length - 1].high = spikeCandles[spikeCandles.length - 1].close;
+  const trapRollup = makeBullishBrokerRollup(spikeCandles, { churnHigh: true });
+  const trapPred = evaluateEmpiricalStockPrediction({
+    symbol: 'CREST_TRP',
+    candles: spikeCandles,
+    dailyRollup: trapRollup,
+  });
+  assert.equal(trapPred.isTrapSpike, true);
+
+  // 4. Stale 40d accumulation (whales stopped buying in last 3d -> bcr3Net3Pct < 0) must NOT get STRONG_BUY
+  const staleCandles = makeSyntheticCandles(260, 500, 0.0005, { tightLast10: true });
+  const staleRollup = makeBullishBrokerRollup(staleCandles);
+  for (const c of staleCandles.slice(-4)) {
+    staleRollup[c.date] = {
+      '58': [200, 8000, 1e5, 4e6, 2], '45': [200, 6000, 1e5, 3e6, 2],
+      '11': [3500, 0, 1.7e6, 0, 15], '12': [3500, 0, 1.7e6, 0, 15], '13': [3500, 0, 1.7e6, 0, 15], '14': [3900, 0, 1.9e6, 0, 15],
+    };
+  }
+  const stalePred = evaluateEmpiricalStockPrediction({
+    symbol: 'STALE40',
+    candles: staleCandles,
+    dailyRollup: staleRollup,
+    corporateActions: [{ date: '2025-05-01', bonusPercent: 15, cashDividendPercent: 5, totalYield: 20 }],
+  });
+  assert.notEqual(stalePred.stance, 'STRONG_BUY', 'Stale 40d setup with negative 3d flow must downgrade from STRONG_BUY');
+
+  // 5. Combo B3 Tier A+ uses +15% TP / +8.5% trail (-4.5%) / -9% SL without tight BE
+  const b3Candles = makeSyntheticCandles(260, 500, 0.0008, { tightLast10: true });
+  const nepseDown = makeSyntheticCandles(260, 2600, -0.001, { tightLast10: false }).map((x, idx) => ({
+    date: b3Candles[idx].date,
+    close: idx >= 240 ? +(2600 - (idx - 240) * 15).toFixed(2) : x.close,
+  }));
+  const b3Pred = evaluateEmpiricalStockPrediction({
+    symbol: 'TRH_B3',
+    candles: b3Candles,
+    dailyRollup: makeBullishBrokerRollup(b3Candles),
+    nepseCandles: nepseDown,
+    corporateActions: [{ date: '2025-05-01', bonusPercent: 15, cashDividendPercent: 5, totalYield: 20 }],
+    marketRegime: 'BEAR',
+  });
+  assert.equal(b3Pred.stance, 'STRONG_BUY');
+  assert.equal(b3Pred.convictionTier, 'A+');
+  assert.equal(b3Pred.matchedPatterns.includes('D5_RESILIENT_LEADER'), true);
+  assert.equal(b3Pred.tradePlan.useBreakevenRatchet, false);
+  assert.equal(b3Pred.tradePlan.targetPrice, +(b3Pred.ltp * 1.15).toFixed(2));
+  assert.equal(b3Pred.tradePlan.trailArmPrice, +(b3Pred.ltp * 1.085).toFixed(2));
+  assert.equal(b3Pred.tradePlan.trailDropPct, 4.5);
+  assert.equal(b3Pred.tradePlan.stopLossPrice, +(b3Pred.ltp * 0.91).toFixed(2));
 });
 
 test('evaluateEmpiricalStockPrediction vetoes stocks with Promoter Lock-In unlock within 90 days', () => {

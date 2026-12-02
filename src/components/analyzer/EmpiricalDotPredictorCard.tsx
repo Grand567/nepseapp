@@ -102,22 +102,22 @@ export function EmpiricalDotPredictorCard({ symbol }: EmpiricalDotPredictorCardP
 
   const dotChecks = [
     {
-      label: 'Anti-Churn (10d)',
-      value: fmtNum(broker.crossRatio10Pct, '%', 1),
-      target: '<= 28%',
-      pass: Number(broker.crossRatio10Pct) <= 28,
+      label: 'Fresh Flow (3d)',
+      value: `${Number(broker.bcr3Net3Pct) > 0 ? '+' : ''}${fmtNum(broker.bcr3Net3Pct, '%', 1)} · ${fmtNum(broker.crossRatio3Pct, '%', 1)}`,
+      target: '>= +3% · Churn <= 22%',
+      pass: Number(broker.bcr3Net3Pct) >= 3 && Number(broker.crossRatio3Pct) <= 22,
     },
     {
-      label: 'Top-3 Net Flow (40d)',
-      value: `${Number(broker.bcr3Net40Pct) > 0 ? '+' : ''}${fmtNum(broker.bcr3Net40Pct, '%', 1)}`,
-      target: '>= +10%',
-      pass: Number(broker.bcr3Net40Pct) >= 10,
+      label: 'Dispersion (3d) · Rpt5',
+      value: `${fmtNum(broker.sbRatio3, 'x', 2)} · ${Number.isFinite(Number(broker.repeatTop1Count5)) ? broker.repeatTop1Count5 : 0}/5d`,
+      target: 'S/B>=1.25x or Rpt>=2',
+      pass: Number(broker.sbRatio3) >= 1.25 || Number(broker.repeatTop1Count5) >= 2,
     },
     {
-      label: 'Buy Dominance (40d)',
-      value: fmtNum(broker.buyDom40, 'x', 2),
-      target: '>= 1.40x',
-      pass: Number(broker.buyDom40) >= 1.4,
+      label: 'Top-3 Flow (40d / 10d)',
+      value: `${Number(broker.bcr3Net40Pct) > 0 ? '+' : ''}${fmtNum(broker.bcr3Net40Pct, '%', 1)} / ${Number(broker.bcr3Net10Pct) > 0 ? '+' : ''}${fmtNum(broker.bcr3Net10Pct, '%', 1)}`,
+      target: '>= +10% (40d) · +7% (10d)',
+      pass: Number(broker.bcr3Net40Pct) >= 10 || Number(broker.bcr3Net10Pct) >= 7,
     },
     {
       label: 'Whale Retention',
@@ -126,16 +126,16 @@ export function EmpiricalDotPredictorCard({ symbol }: EmpiricalDotPredictorCardP
       pass: Number(broker.whaleRetentionPct) >= 80,
     },
     {
-      label: 'Flow Persistence',
-      value: `${Number.isFinite(Number(broker.posDays10)) ? broker.posDays10 : 0}/10d`,
-      target: '>= 6/10d',
-      pass: Number(broker.posDays10) >= 6,
+      label: 'Persistence & Dom (40d)',
+      value: `${Number.isFinite(Number(broker.posDays10)) ? broker.posDays10 : 0}/10d · ${fmtNum(broker.buyDom40, 'x', 2)}`,
+      target: '>= 6/10d · >= 1.40x',
+      pass: Number(broker.posDays10) >= 6 && Number(broker.buyDom40) >= 1.3,
     },
     {
-      label: 'Coil & 2Y Div',
-      value: `${fmtNum(price.range10Pct, '%', 1)} · ${fmtNum(pred.pitYield2YPct, '%', 0)}`,
-      target: '<=12% · >=10%',
-      pass: Number(price.range10Pct) <= 12 && Number(pred.pitYield2YPct) >= 10,
+      label: 'Decouple & EMA20 Dist',
+      value: `${fmtNum(price.decoupleRatePct, '%', 0)} · ${Number(price.distEma20Pct) > 0 ? '+' : ''}${fmtNum(price.distEma20Pct, '%', 1)}`,
+      target: '>= 20% · <= +7%',
+      pass: (!price.hasIndexData || Number(price.decoupleRatePct) >= 20) && Number(price.distEma20Pct) <= 7,
     },
     {
       label: 'VCP Dry-Up Coil',
@@ -150,10 +150,10 @@ export function EmpiricalDotPredictorCard({ symbol }: EmpiricalDotPredictorCardP
       pass: Boolean(broker.supplyVacuum),
     },
     {
-      label: 'EMA50 Slope / BookClose',
-      value: `${price.ema50Rising ? 'Rising' : 'Flat/Dn'} · ${pred.preBookClose?.isPreBookCloseWindow ? `${pred.preBookClose.daysToExpectedBookClose}d` : '—'}`,
-      target: 'EMA50↑ · 20-75d Window',
-      pass: Boolean(price.ema50Rising || pred.preBookClose?.isPreBookCloseWindow),
+      label: 'Stage-2 Trend & 2Y Div',
+      value: `${price.emaAligned ? 'EMA20>50>200' : price.ema50Rising ? 'EMA50↑' : 'Base/Dn'} · ${fmtNum(pred.pitYield2YPct, '%', 0)}`,
+      target: 'Uptrend · >=10% or Window',
+      pass: Boolean(price.emaAligned || price.ema50Rising || pred.preBookClose?.isPreBookCloseWindow),
     },
   ];
 
@@ -192,7 +192,17 @@ export function EmpiricalDotPredictorCard({ symbol }: EmpiricalDotPredictorCardP
           </div>
           {isAPlus && (
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, padding: '3px 8px', borderRadius: 8, background: 'rgba(245,158,11,0.2)', color: '#fbbf24', fontSize: 11.5, fontWeight: 900 }}>
-              <Award size={12} /> A+ CONVICTION
+              <Award size={12} /> A+ CONVICTION (COMBO B3)
+            </span>
+          )}
+          {pred.isStealthRadar && !isAPlus && (
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, padding: '3px 8px', borderRadius: 8, background: 'rgba(139,92,246,0.2)', color: '#c4b5fd', fontSize: 11.5, fontWeight: 800 }}>
+              STEALTH RADAR (H2)
+            </span>
+          )}
+          {pred.isTrapSpike && (
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, padding: '3px 8px', borderRadius: 8, background: 'rgba(244,63,94,0.2)', color: '#fda4af', fontSize: 11.5, fontWeight: 800 }}>
+              TRAP SPIKE RISK
             </span>
           )}
           {payload?.asOfDate && (
@@ -245,6 +255,28 @@ export function EmpiricalDotPredictorCard({ symbol }: EmpiricalDotPredictorCardP
         </div>
       )}
 
+      {/* Trap Spike or Soft Rotation Warning */}
+      {(pred.isTrapSpike || (!isExit && Array.isArray(pred.distributionExit?.softWarnings) && pred.distributionExit.softWarnings.length > 0)) && (
+        <div style={{
+          padding: '8px 12px',
+          borderRadius: 10,
+          background: pred.isTrapSpike ? 'rgba(244, 63, 94, 0.12)' : 'rgba(245, 158, 11, 0.12)',
+          border: pred.isTrapSpike ? '1px solid rgba(244, 63, 94, 0.35)' : '1px solid rgba(245, 158, 11, 0.35)',
+          fontSize: 12,
+          color: pred.isTrapSpike ? '#fda4af' : '#fcd34d',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 7,
+        }}>
+          <AlertTriangle size={14} style={{ flexShrink: 0 }} />
+          <span>
+            {pred.isTrapSpike
+              ? `Unbacked Trap Spike (+${fmtNum(price.dayRetPct, '%', 1)} with Top-3 1d flow ${fmtNum(broker.bcr3Net1Pct, '%', 1)} & churn ${fmtNum(broker.crossRatio1Pct, '%', 1)})`
+              : `Rotation Watch: ${pred.distributionExit.softWarnings.join(' • ')}`}
+          </span>
+        </div>
+      )}
+
       {/* Matched Pattern Pills */}
       {Array.isArray(pred.matchedPatterns) && pred.matchedPatterns.length > 0 && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
@@ -254,9 +286,21 @@ export function EmpiricalDotPredictorCard({ symbol }: EmpiricalDotPredictorCardP
               fontWeight: 700,
               padding: '3px 9px',
               borderRadius: 8,
-              background: pat === 'A_PLUS_VCP_CORE' ? 'rgba(245, 158, 11, 0.18)' : 'rgba(16, 185, 129, 0.14)',
-              border: pat === 'A_PLUS_VCP_CORE' ? '1px solid rgba(245, 158, 11, 0.45)' : '1px solid rgba(16, 185, 129, 0.35)',
-              color: pat === 'A_PLUS_VCP_CORE' ? '#fcd34d' : '#6ee7b7',
+              background: (pat === 'A_PLUS_VCP_CORE' || pat === 'D5_RESILIENT_LEADER')
+                ? 'rgba(245, 158, 11, 0.18)'
+                : pat === 'H2_REPEAT_WHALE'
+                ? 'rgba(139, 92, 246, 0.18)'
+                : 'rgba(16, 185, 129, 0.14)',
+              border: (pat === 'A_PLUS_VCP_CORE' || pat === 'D5_RESILIENT_LEADER')
+                ? '1px solid rgba(245, 158, 11, 0.45)'
+                : pat === 'H2_REPEAT_WHALE'
+                ? '1px solid rgba(139, 92, 246, 0.45)'
+                : '1px solid rgba(16, 185, 129, 0.35)',
+              color: (pat === 'A_PLUS_VCP_CORE' || pat === 'D5_RESILIENT_LEADER')
+                ? '#fcd34d'
+                : pat === 'H2_REPEAT_WHALE'
+                ? '#ddd6fe'
+                : '#6ee7b7',
               display: 'inline-flex',
               alignItems: 'center',
               gap: 4,

@@ -12,6 +12,7 @@ import {
   reconcileEmpiricalDotSignals,
   getEmpiricalDotTrackerSummary,
   exportEmpiricalDotTrackerSnapshot,
+  dispatchEmpiricalDotTelegramAlerts,
   clearEmpiricalDotsCache,
 } from '../proxy/utils/empiricalDotsService.mjs';
 
@@ -325,4 +326,177 @@ test('reconcileEmpiricalDotSignals opens positions, respects T+2 lock, arms BE r
   } finally {
     fx.cleanup();
   }
+});
+
+test('Service handles production buy_trades SQLite schema, 6Y gzip NEPSE index fallback, stealthRadar, and 5.0% CGT Combo B3 exits', async () => {
+  clearEmpiricalDotsCache();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'emp-dots-v2-'));
+  const dbPath = path.join(tmpDir, 'ledger.db');
+  const brokerDir = path.join(tmpDir, 'broker_alltime');
+  const divPath = path.join(tmpDir, 'divs.json');
+  const nepseBaselinePath = path.join(tmpDir, 'baseline.json');
+  const historyGzPath = path.join(tmpDir, 'nepse-6year.json.gz');
+  fs.mkdirSync(brokerDir, { recursive: true });
+
+  const db = new Database(dbPath);
+  try {
+    // Production SQLite schema uses buy_trades / sell_trades (NOT trades_count) and 0 NEPSE rows
+    db.exec(`
+      CREATE TABLE daily_stock_summary (
+        trade_date TEXT NOT NULL, symbol TEXT NOT NULL, open_price REAL, high_price REAL,
+        low_price REAL, close_price REAL, total_volume REAL, total_turnover REAL,
+        is_quarantined INTEGER DEFAULT 0, PRIMARY KEY (trade_date, symbol)
+      );
+      CREATE TABLE daily_broker_ledger (
+        trade_date TEXT NOT NULL, symbol TEXT NOT NULL, broker_id TEXT NOT NULL,
+        buy_vol REAL DEFAULT 0, sell_vol REAL DEFAULT 0, buy_amt REAL DEFAULT 0,
+        sell_amt REAL DEFAULT 0, buy_trades INTEGER DEFAULT 0, sell_trades INTEGER DEFAULT 0,
+        PRIMARY KEY (trade_date, symbol, broker_id)
+      );
+    `);
+    const dates = [];
+    const cur = new Date('2026-08-10T00:00:00Z');
+    while (dates.length < 75) {
+      const dw = cur.getUTCDay();
+      if (dw !== 5 && dw !== 6) dates.push(cur.toISOString().slice(0, 10));
+      cur.setUTCDate(cur.getUTCDate() + 1);
+    }
+    const insSum = db.prepare(`INSERT INTO daily_stock_summary VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`);
+    const insBrk = db.prepare(`INSERT INTO daily_broker_ledger VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    const gzNepse = [];
+    for (let i = 0; i < dates.length; i++) {
+      const d = dates[i];
+      const idx = 2700 - i * 12; // Meaningful market pullback (-0.45% to -0.65%/day <= -0.35%)
+      if (i < dates.length - 1) gzNepse.push({ d, o: idx, h: idx + 5, l: idx - 5, c: idx });
+      const px = 400 + i * 1.5; // +0.3%+ steady decoupling climb
+      insSum.run(d, 'DEFIER', px - 1, px + 3, px - 2, px, 25000, 25000 * px);
+      if (i >= 30) {
+        insBrk.run(d, 'DEFIER', '58', 15000, 0, 15000 * px, 0, 10, 0);
+        insBrk.run(d, 'DEFIER', '49', 5000, 0, 5000 * px, 0, 6, 0);
+        insBrk.run(d, 'DEFIER', '11', 0, 5000, 0, 5000 * px, 0, 15);
+        insBrk.run(d, 'DEFIER', '12', 0, 5000, 0, 5000 * px, 0, 15);
+        insBrk.run(d, 'DEFIER', '13', 0, 5000, 0, 5000 * px, 0, 15);
+        insBrk.run(d, 'DEFIER', '14', 0, 5000, 0, 5000 * px, 0, 15);
+      }
+    }
+    const zlib = await import('zlib');
+    fs.writeFileSync(historyGzPath, zlib.gzipSync(JSON.stringify({ stocks: { NEPSE: gzNepse } })));
+    fs.writeFileSync(nepseBaselinePath, JSON.stringify([{ date: dates[0], close: 2700 }]));
+    fs.writeFileSync(divPath, JSON.stringify({}));
+
+    const snap = buildEmpiricalDotsSnapshot({
+      db,
+      brokerAllTimeDir: brokerDir,
+      dividendsPath: divPath,
+      nepseBaselinePath,
+      historyArchivePath: historyGzPath,
+      lastKnownMarketPath: path.join(tmpDir, 'none.json'),
+      forceRefresh: true,
+    });
+    assert.ok(snap.stocks.DEFIER, 'DEFIER must load broker history from buy_trades schema cleanly');
+    assert.ok(snap.stocks.DEFIER.price.decoupleRatePct > 50, `Expected live decoupling > 50% via gzip/proxy index, got ${snap.stocks.DEFIER.price.decoupleRatePct}`);
+    assert.ok(Array.isArray(snap.stealthRadar), 'Snapshot should expose stealthRadar array');
+    assert.ok(Array.isArray(snap.trapWarnings), 'Snapshot should expose trapWarnings array');
+
+    // Verify reconcileEmpiricalDotSignals applies 5.0% statutory ST CGT on profitable +15% TP exit and prevents double session count on same date
+    const openSnap = {
+      asOfDate: dates[dates.length - 1],
+      marketRegime: 'BEAR',
+      topSignals: [
+        {
+          symbol: 'B3WIN',
+          date: dates[dates.length - 1],
+          ltp: 500,
+          stance: 'STRONG_BUY',
+          convictionTier: 'A+',
+          dotScore: 88,
+          matchedPatterns: ['D5_RESILIENT_LEADER'],
+          sector: 'Hydropower',
+          tradePlan: {
+            entryPrice: 500,
+            chaseCapPrice: 520,
+            useBreakevenRatchet: false,
+            targetPrice: 575, // +15%
+            trailArmPrice: 542.5, // +8.5%
+            trailDropPct: 4.5,
+            stopLossPrice: 455, // -9%
+            maxHoldDays: 45,
+          },
+        },
+      ],
+      stocks: {
+        B3WIN: {
+          symbol: 'B3WIN',
+          ltp: 500,
+          stance: 'STRONG_BUY',
+          convictionTier: 'A+',
+          distributionExit: { shouldExit: false, reasons: [] },
+        },
+      },
+    };
+    const r0 = reconcileEmpiricalDotSignals({ db, snapshot: openSnap });
+    assert.equal(r0.opened.length, 1);
+    db.prepare(`UPDATE empirical_dot_signals SET sessions_held = 4 WHERE symbol = 'B3WIN'`).run();
+
+    // Hit +15.2% target (Rs. 576 >= Rs. 575)
+    const tpSnap = {
+      asOfDate: '2026-12-08',
+      marketRegime: 'BEAR',
+      topSignals: [],
+      stocks: {
+        B3WIN: {
+          symbol: 'B3WIN',
+          ltp: 576,
+          stance: 'WATCH',
+          distributionExit: { shouldExit: false, reasons: [] },
+          tradePlan: openSnap.topSignals[0].tradePlan,
+        },
+      },
+    };
+    const r1 = reconcileEmpiricalDotSignals({ db, snapshot: tpSnap });
+    assert.equal(r1.closed.length, 1);
+    assert.equal(r1.closed[0].status, 'CLOSED_TP');
+    // Gross is +15.2%, after ~0.85% fees and 5.0% statutory ST CGT (~0.72%) net must be strictly between 13.0% and 14.2%
+    assert.ok(r1.closed[0].current_pnl_net_pct < 14.2 && r1.closed[0].current_pnl_net_pct > 13.0, `Expected 5.0% CGT applied (13.0-14.2%), got ${r1.closed[0].current_pnl_net_pct}`);
+    // Verify idempotent sessions_held when same date reconciled twice
+    const openRowCheck = reconcileEmpiricalDotSignals({ db, snapshot: tpSnap });
+    assert.equal(openRowCheck.closed.length, 0);
+  } finally {
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('dispatchEmpiricalDotTelegramAlerts safely handles empty, unconfigured, and mocked dispatch without hitting network', async () => {
+  const emptyRes = await dispatchEmpiricalDotTelegramAlerts(null);
+  assert.equal(emptyRes.sent, 0);
+
+  const disabledRes = await dispatchEmpiricalDotTelegramAlerts(
+    { opened: [{ symbol: 'TRH', convictionTier: 'A+' }] },
+    { getStatus: () => ({ isConfigured: false, enabled: false }) }
+  );
+  assert.equal(disabledRes.sent, 0);
+
+  const sentMsgs = [];
+  const sentExits = [];
+  const sampleRes = await dispatchEmpiricalDotTelegramAlerts(
+    {
+      opened: [
+        { symbol: 'TRH', convictionTier: 'A+', entryPrice: 700, matchedPatterns: ['D5_RESILIENT_LEADER'], dotScore: 86 },
+        { symbol: 'NTC', convictionTier: 'A', entryPrice: 880, matchedPatterns: ['VCP_ALLWEATHER'], dotScore: 78 },
+        { symbol: 'PCBL', convictionTier: 'B', entryPrice: 280, matchedPatterns: ['P4_LEADER_BREAKOUT'], dotScore: 71 },
+      ],
+      closed: [
+        { symbol: 'OLD', status: 'CLOSED_TP', entry_price: 500, exit_price: 575, peak_price: 580 },
+      ],
+    },
+    {
+      getStatus: () => ({ isConfigured: true, enabled: true }),
+      sendMessage: async (msg) => { sentMsgs.push(msg); },
+      sendExitAlert: async (evt) => { sentExits.push(evt); },
+    }
+  );
+  assert.equal(sampleRes.sent, 3);
+  assert.equal(sentMsgs.length, 2);
+  assert.equal(sentExits.length, 1);
 });
