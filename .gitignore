@@ -122,6 +122,8 @@ qa/logs/
 
 # Heavy ledger DB (R2-only storage)
 proxy/data/drabyashree_ledger.db.gz
+proxy/data/nepse-6year-market-history.json.gz
+proxy/data/nepse-alltime-broker-rollup.json.gz
 
 # Wrangler build/cache artifacts
 cloudflare/.wrangler/

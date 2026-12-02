@@ -1,0 +1,47 @@
+name: Sync 6-Year OHLCV & Broker Vault to GitHub Releases
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Collection mode (all | ohlcv-only | floorsheets-only)'
+        required: false
+        default: 'all'
+
+permissions:
+  contents: write
+
+jobs:
+  sync-6year-vault:
+    name: Build & Upload 6-Year Archives to GitHub Releases
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Collect 6-year OHLCV + hydrate equities floorsheets & upload release assets
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPO: ${{ github.repository }}
+          GITHUB_RELEASE_TAG: floorsheets-2026
+        run: |
+          if [ "${{ github.event.inputs.mode }}" = "ohlcv-only" ]; then
+            node scripts/build6YearHistoricalArchive.mjs --ohlcv-only
+          elif [ "${{ github.event.inputs.mode }}" = "floorsheets-only" ]; then
+            node scripts/build6YearHistoricalArchive.mjs --floorsheets-only --equities-only
+          else
+            node scripts/build6YearHistoricalArchive.mjs --equities-only
+          fi
