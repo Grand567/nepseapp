@@ -66,6 +66,7 @@ import { EvidencePanel } from './analyzer/EvidencePanel';
 import { WhatNextPanel } from './analyzer/WhatNextPanel';
 import { DataQualityPanel } from './analyzer/DataQualityPanel';
 import { SmartMoneyBrokerFlowCard } from './analyzer/SmartMoneyBrokerFlowCard';
+import { EmpiricalDotPredictorCard } from './analyzer/EmpiricalDotPredictorCard';
 
 /**
  * Races an optional enrichment promise against a strict timeout so slow offline
@@ -923,6 +924,11 @@ export function EntryExitAnalyzer({
                 quantMetrics={plan.quantMetrics}
                 pChange={pChange}
                 ltp={livePrice}
+              />
+
+              <EmpiricalDotPredictorCard
+                symbol={plan.symbol || symbol}
+                currentLtp={livePrice}
               />
 
               <FestivalSeasonalityCard

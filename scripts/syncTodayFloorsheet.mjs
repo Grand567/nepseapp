@@ -11,6 +11,7 @@ import { compileHistoricalSubfiles } from '../proxy/utils/historicalSubfilesEngi
 import { compileTodayStaticAnalytics, initTodayTickStream } from '../proxy/utils/todayDataEngine.mjs';
 import { build5DayHistoricalLedger } from '../proxy/utils/rollingLedgerEngine.mjs';
 import { exportCumulativeBrokerLedger, syncBrokerAllTimeAndVaultFiles } from '../proxy/utils/dailyFloorsheetCollector.mjs';
+import { exportEmpiricalDotsSnapshot } from '../proxy/utils/empiricalDotsService.mjs';
 import { db } from '../proxy/db/ledgerStore.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -120,6 +121,15 @@ async function syncToday() {
     console.log(`[SyncEngine] ✅ Synced today_tick_by_tick.json session_date to ${targetDate}`);
   } catch (err) {
     console.error('[SyncEngine] Tick stream init error:', err.message);
+    hasErrors = true;
+  }
+
+  // 7. Export Empirical Dot Predictor Snapshot (public/data/empirical_dots_latest.json)
+  try {
+    const empStats = exportEmpiricalDotsSnapshot();
+    console.log(`[SyncEngine] ✅ Exported empirical_dots_latest.json (${empStats.scannedCount} equities, ${empStats.actionableCount} signals, ${empStats.exitWarningsCount} exit warnings, asOf ${empStats.asOfDate})`);
+  } catch (err) {
+    console.error('[SyncEngine] Empirical Dots export error:', err.message);
     hasErrors = true;
   }
 

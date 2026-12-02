@@ -49,6 +49,7 @@ import { triggerHaptic } from '../utils/haptics';
 import LoadingShimmerBar from './LoadingShimmerBar';
 import ShortTermProfitPlan from './ShortTermProfitPlan';
 import { Master100ProfitWorkstation } from './Master100ProfitWorkstation';
+import { EmpiricalDotWorkstation } from './EmpiricalDotWorkstation';
 import { ErrorBoundary } from './ErrorBoundary';
 import NepseAgentDashboard from './NepseAgentDashboard';
 import ProGate from './ProGate';
@@ -1356,6 +1357,7 @@ export default function PredictorHub({
           {[
             { id: 'nepse_agent', label: '🤖 NEPSE Agent (3.1 Pro)', icon: Sparkles },
             { id: 'master_100_profit', label: '👑 100% Master Guide', icon: Crown },
+            { id: 'empirical_dots', label: '🧬 Empirical Dots (6Y)', icon: Activity },
             { id: 'nepse', label: 'Index Predictor', icon: Target },
             { id: 'short_term_plan', label: '⚡ 1–2W Profit Plan', icon: Zap, isPro: true },
             { id: 'stocks', label: 'Stock Screener', icon: Flame, badge: scoredStocks.length, isPro: true },
@@ -1460,6 +1462,25 @@ export default function PredictorHub({
               stocks={stocks}
               indices={indices}
               onSelectStock={onSelectStock}
+            />
+          </ErrorBoundary>
+        )}
+
+        {/* ══════════════════════════════════════════════════════════
+            VIEW 0b: EMPIRICAL DOT PREDICTOR (6-YEAR MULTI-FACTOR)
+           ══════════════════════════════════════════════════════════ */}
+        {activeTab === 'empirical_dots' && (
+          <ErrorBoundary moduleName="Empirical Dot Predictor (6Y)" activeTab={activeTab}>
+            <EmpiricalDotWorkstation
+              onSelectSymbol={(sym) => {
+                const clean = String(sym || '').toUpperCase().trim();
+                if (!clean) return;
+                setSelectedForAnalysis(clean);
+                try {
+                  localStorage.setItem('selected_entry_exit_symbol', clean);
+                } catch (_) {}
+                setActiveTab('entry_exit');
+              }}
             />
           </ErrorBoundary>
         )}

@@ -619,26 +619,82 @@ export async function getMacroFeatures() {
 }
 
 /**
- * Manually-flagged political/event days
+ * Political & regulatory event detection:
+ * Uses Postgres `political_event_flags` when available, falling back cleanly to
+ * SQLite `political_event_flags` (if defined), live newsCache, or `last_known_news.json`.
  */
-export async function getPoliticalEventFlag(date = formatNptDateIso(new Date())) {
+export async function getPoliticalEventFlag(date = formatNptDateIso(new Date()), options = {}) {
   const defaultEvent = {
     flagged: false,
     severity: 0,
-    description: []
+    description: [],
+    source: 'baseline_clear'
   };
-  if (!pool) return defaultEvent;
-  try {
-    const { rows } = await pool.query(
-      `SELECT severity, description FROM political_event_flags WHERE event_date = $1`,
-      [date]
-    );
-    if (rows.length === 0) return defaultEvent;
-    const maxSeverity = Math.max(...rows.map((r) => Number(r.severity)));
-    return { flagged: true, severity: maxSeverity, description: rows.map((r) => r.description) };
-  } catch (_) {
-    return defaultEvent;
+
+  if (pool && !options.skipPool) {
+    try {
+      const { rows } = await pool.query(
+        `SELECT severity, description FROM political_event_flags WHERE event_date = $1`,
+        [date]
+      );
+      if (rows.length > 0) {
+        const maxSeverity = Math.max(...rows.map((r) => Number(r.severity)));
+        return { flagged: true, severity: maxSeverity, description: rows.map((r) => r.description), source: 'postgres' };
+      }
+    } catch (_) {}
   }
+
+  const activeDb = options.sqliteDb || db;
+  if (activeDb) {
+    try {
+      const hasTable = activeDb.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='political_event_flags'`).get();
+      if (hasTable) {
+        const rows = activeDb.prepare(`SELECT severity, description FROM political_event_flags WHERE event_date = ?`).all(date);
+        if (rows.length > 0) {
+          const maxSeverity = Math.max(...rows.map((r) => Number(r.severity || 1)));
+          return { flagged: true, severity: maxSeverity, description: rows.map((r) => r.description), source: 'sqlite' };
+        }
+      }
+    } catch (_) {}
+  }
+
+  // Fallback to real news cache / persisted last_known_news.json regulatory/political signals
+  let newsItems = Array.isArray(options.newsItems) ? options.newsItems : (hasNewsCache() ? getNewsCache(40) : []);
+  if (newsItems.length === 0) {
+    try {
+      const fsMod = await import('fs');
+      const pathMod = await import('path');
+      const newsFile = options.newsPath || pathMod.default.resolve(process.cwd(), 'proxy/data/last_known_news.json');
+      if (fsMod.default.existsSync(newsFile)) {
+        const parsed = JSON.parse(fsMod.default.readFileSync(newsFile, 'utf8'));
+        newsItems = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.news) ? parsed.news : []);
+      }
+    } catch (_) {}
+  }
+
+  if (Array.isArray(newsItems) && newsItems.length > 0) {
+    const POLICY_EVENT_RE = /\b(nrb|monetary policy|sebon|budget|election|strike|bandh|tax|cabinet|circular|repo rate|bank rate|cd ratio)\b/i;
+    const matches = newsItems.filter((item) => {
+      const cat = String(item?.category || '').toLowerCase();
+      const title = String(item?.headline || item?.title || '');
+      return cat === 'nrb_policy' || cat === 'political' || POLICY_EVENT_RE.test(title);
+    });
+    if (matches.length > 0) {
+      const severity = matches.length >= 4 ? 2 : 1;
+      const descriptions = matches
+        .slice(0, 3)
+        .map((m) => String(m.headline || m.title || '').trim())
+        .filter(Boolean);
+      return {
+        flagged: true,
+        severity,
+        description: descriptions,
+        source: 'news_policy_monitor',
+      };
+    }
+  }
+
+  return defaultEvent;
 }
 
 /**
@@ -730,11 +786,11 @@ export async function computeIndexFeatures(options = {}) {
   };
 }
 
-async function loadRecentSymbolBars(sym, lookback = 60, targetDate = '') {
+async function loadRecentSymbolBars(sym, lookback = 60, targetDate = '', sqliteDb = db) {
   const safeTarget = /^\d{4}-\d{2}-\d{2}$/.test(String(targetDate || '').trim()) ? String(targetDate).trim() : '';
   const limit = Math.max(parseInt(lookback, 10) || 60, 1);
 
-  if (pool) {
+  if (pool && sqliteDb === db) {
     try {
       const sql = safeTarget
         ? `SELECT d.close_price, d.total_volume AS volume, d.traded_date AS trade_date
@@ -755,7 +811,8 @@ async function loadRecentSymbolBars(sym, lookback = 60, targetDate = '') {
     } catch (_) {}
   }
 
-  if (db) {
+  const activeDb = sqliteDb || db;
+  if (activeDb) {
     try {
       const sql = safeTarget
         ? `SELECT close_price, total_volume AS volume, trade_date
@@ -769,7 +826,7 @@ async function loadRecentSymbolBars(sym, lookback = 60, targetDate = '') {
            ORDER BY trade_date DESC
            LIMIT ?`;
       const params = safeTarget ? [sym, safeTarget, limit] : [sym, limit];
-      const rows = db.prepare(sql).all(...params);
+      const rows = activeDb.prepare(sql).all(...params);
       if (rows && rows.length > 0) return rows.reverse();
     } catch (_) {}
   }
@@ -784,6 +841,7 @@ export async function computeStockFeatures(symbol, days = 30, stockData = null, 
   if (!symbol) return null;
   const sym = String(symbol).toUpperCase().trim();
   const targetDate = String(options?.targetDate || '').trim();
+  const sqliteDb = options?.sqliteDb || db;
 
   // If stockData object passed directly from live trading cache
   if (stockData && stockData.ltp) {
@@ -792,7 +850,7 @@ export async function computeStockFeatures(symbol, days = 30, stockData = null, 
     const volume = Number(stockData.volume || stockData.totalTradedQuantity || 0);
 
     // Retrieve authentic historical closes from DB (clamped to targetDate when replaying history)
-    const histRows = await loadRecentSymbolBars(sym, Math.max(days, 60), targetDate);
+    const histRows = await loadRecentSymbolBars(sym, Math.max(days, 60), targetDate, sqliteDb);
     const histCloses = histRows.map(r => Number(r.close_price));
     const histVolumes = histRows.map(r => Number(r.volume || 0));
 
@@ -857,7 +915,7 @@ export async function computeStockFeatures(symbol, days = 30, stockData = null, 
   }
 
   // Standalone query: reuse shared Postgres + SQLite loader with targetDate cutoff
-  const ordered = await loadRecentSymbolBars(sym, Math.max(days, 60), targetDate);
+  const ordered = await loadRecentSymbolBars(sym, Math.max(days, 60), targetDate, sqliteDb);
   if (ordered.length < 5) return null;
 
   try {
@@ -887,13 +945,27 @@ export async function computeStockFeatures(symbol, days = 30, stockData = null, 
     const isAbove50EMA = ema50 > 0 ? (closes[closes.length - 1] >= ema50) : null;
 
     let corporateAction = null;
-    try {
-      const { rows: caRows } = await pool.query(
-        `SELECT action_type FROM corporate_actions WHERE symbol = $1 ORDER BY announced_date DESC LIMIT 1`,
-        [sym]
-      );
-      if (caRows.length > 0) corporateAction = caRows[0].action_type;
-    } catch (_) {}
+    if (pool && sqliteDb === db) {
+      try {
+        const { rows: caRows } = await pool.query(
+          `SELECT action_type FROM corporate_actions WHERE symbol = $1 ORDER BY announced_date DESC LIMIT 1`,
+          [sym]
+        );
+        if (caRows.length > 0) corporateAction = caRows[0].action_type;
+      } catch (_) {}
+    }
+    if (!corporateAction && sqliteDb) {
+      try {
+        const row = sqliteDb.prepare(
+          `SELECT bonus_share_pct, cash_dividend_pct, right_share_ratio FROM scrip_corporate_actions
+           WHERE symbol = ? AND (bonus_share_pct > 0 OR cash_dividend_pct > 0 OR right_share_ratio IS NOT NULL)
+           ORDER BY book_close_date DESC LIMIT 1`
+        ).get(sym);
+        if (row) {
+          corporateAction = Number(row.bonus_share_pct || 0) > 0 ? 'bonus_dividend' : (row.right_share_ratio ? 'right_share' : 'cash_dividend');
+        }
+      } catch (_) {}
+    }
 
     return {
       symbol: sym,

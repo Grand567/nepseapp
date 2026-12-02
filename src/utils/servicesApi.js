@@ -621,6 +621,43 @@ export const fetchTechnicalRatingsScanner = () => _proxyFetch('/api/scanner/tech
 export const fetchCompanyQuarterlyReports = (symbol) => _proxyFetch('/api/company/' + encodeURIComponent(symbol) + '/quarterly-reports', {}, 3600000);
 export const fetchCompanyIndustryComparison = (symbol) => _proxyFetch('/api/company/' + encodeURIComponent(symbol) + '/industry-comparison', {}, 3600000);
 
+export const fetchEmpiricalDotsSnapshot = async (forceRefresh = false) => {
+  const apiRes = await _proxyFetch('/api/signals/empirical-dots', {}, 120000, forceRefresh);
+  if (apiRes && apiRes.success !== false && (Array.isArray(apiRes.topSignals) || Array.isArray(apiRes.distributionWarnings))) {
+    return apiRes;
+  }
+  try {
+    const resp = await fetch('/data/empirical_dots_latest.json', { signal: AbortSignal.timeout(8000) });
+    if (resp.ok) {
+      const staticJson = await resp.json();
+      if (staticJson && staticJson.success) {
+        return { ...staticJson, source: 'static_eod_snapshot' };
+      }
+    }
+  } catch (_) {}
+  return null;
+};
+
+export const fetchEmpiricalDotsForSymbol = async (symbol, forceRefresh = false) => {
+  const cleanSym = String(symbol || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!cleanSym) return null;
+  const apiRes = await _proxyFetch('/api/signals/empirical-dots/' + encodeURIComponent(cleanSym), {}, 120000, forceRefresh);
+  if (apiRes && apiRes.prediction) return apiRes;
+  const snap = await fetchEmpiricalDotsSnapshot(false);
+  if (snap && snap.stocks && snap.stocks[cleanSym]) {
+    return {
+      success: true,
+      found: true,
+      symbol: cleanSym,
+      asOfDate: snap.asOfDate,
+      marketRegime: snap.marketRegime,
+      prediction: snap.stocks[cleanSym],
+      source: snap.source || 'static_eod_snapshot',
+    };
+  }
+  return null;
+};
+
 export const invalidateCache = (path) => { 
   for (const key of _cache.keys()) { 
     if (key.startsWith(path)) {

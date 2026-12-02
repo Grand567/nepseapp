@@ -43,6 +43,7 @@ test.describe('Drabyashree NEPSE - Predictor & Guru AI Audit', () => {
     const PREDICTOR_SUBTABS = [
       { id: 'nepse_agent', label: 'NEPSE Agent' },
       { id: 'master_100_profit', label: '100% Master Guide' },
+      { id: 'empirical_dots', label: 'Empirical Dots' },
       { id: 'nepse', label: 'Index Predictor' },
       { id: 'short_term_plan', label: 'Profit Plan' },
       { id: 'stocks', label: 'Stock Screener' },
@@ -64,6 +65,20 @@ test.describe('Drabyashree NEPSE - Predictor & Guru AI Audit', () => {
           window.dispatchEvent(new CustomEvent('switch_predictor_tab', { detail: { tab: tabId } }));
         }, sub.id);
         await page.waitForTimeout(600);
+      }
+
+      if (sub.id === 'empirical_dots') {
+        await page.waitForFunction(() => {
+          const txt = document.body.innerText;
+          return txt.includes('Empirical Dot Predictor') && txt.includes('Pure Equities Scanned');
+        }, { timeout: 25000 });
+        for (const f of ['Developing Watchlist', 'Distribution Exit Warnings', 'Actionable Setups']) {
+          const fBtn = page.locator(`button:has-text("${f}")`).first();
+          if (await fBtn.isVisible()) {
+            await fBtn.click();
+            await page.waitForTimeout(300);
+          }
+        }
       }
 
       // Check sub-filters or buttons inside active view

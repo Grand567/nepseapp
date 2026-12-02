@@ -40,6 +40,8 @@ import signalTrackRecordRouter from './routes/signalTrackRecordRoutes.mjs';
 import { dataFreshnessTracker } from './utils/dataFreshnessTracker.mjs';
 import { shouldWriteLatestBrokerMatrixSnapshot, readExistingSnapshotBusinessDate, atomicWriteFile, atomicWriteFileSync } from './utils/snapshotGuard.mjs';
 import { loadLocalNepseIndexHistory } from './utils/nepseIndexFallback.mjs';
+import { getEmpiricalDotsSnapshotWithFallback, getEmpiricalDotForSymbol } from './utils/empiricalDotsService.mjs';
+import { isPureNepseEquity } from '../src/utils/nepseEquityFilter.js';
 import {
   seedFromDiskVault,
   rebuildHotCache,
@@ -1150,6 +1152,7 @@ export async function enrichStocksWithBrokerSummary(stocks, days = 1, targetDate
           adSignal: bData.adSignal || 'Neutral',
           adStrength: bData.adStrength || '0%',
           adRatio: bData.adRatio ?? 0,
+          smartMoneyNetFlowPct: bData.smartMoneyNetFlowPct ?? (bData.adRatio ? +(bData.adRatio * 100).toFixed(2) : 0),
           topBuyers,
           topSellers,
           topNetBuyers,
@@ -1173,6 +1176,7 @@ export async function enrichStocksWithBrokerSummary(stocks, days = 1, targetDate
           adSignal: lightAnalysis.adSignal,
           adStrength: lightAnalysis.adStrength,
           adRatio: lightAnalysis.adRatio,
+          smartMoneyNetFlowPct: lightAnalysis.smartMoneyNetFlowPct,
           topBuyers,
           topSellers,
           topNetBuyers,
@@ -9324,6 +9328,45 @@ app.get('/api/smart-money/distribution', async (req, res) => {
   }
 });
 
+app.get('/api/signals/empirical-dots', async (req, res) => {
+  const isLive = isMarketOpen();
+  res.setHeader('Cache-Control', isLive ? 'no-store, no-cache, must-revalidate' : 'public, max-age=120');
+  try {
+    const forceRefresh = req.query.refresh === 'true';
+    const includeStocks = req.query.includeStocks === 'true';
+    const snapshot = getEmpiricalDotsSnapshotWithFallback({ forceRefresh });
+    if (includeStocks) {
+      return res.json(snapshot);
+    }
+    const { stocks: _omitStocks, ...compactSnapshot } = snapshot;
+    return res.json(compactSnapshot);
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message, topSignals: [], watchList: [], distributionWarnings: [] });
+  }
+});
+
+app.get('/api/signals/empirical-dots/:symbol', async (req, res) => {
+  const isLive = isMarketOpen();
+  res.setHeader('Cache-Control', isLive ? 'no-store, no-cache, must-revalidate' : 'public, max-age=120');
+  try {
+    const symbol = sanitizeSymbol(req.params.symbol);
+    if (!symbol) {
+      return res.status(400).json({ success: false, found: false, error: 'Invalid stock symbol', prediction: null });
+    }
+    const forceRefresh = req.query.refresh === 'true';
+    const result = getEmpiricalDotForSymbol(symbol, {
+      forceRefresh,
+      staticFallbackPath: path.join(__serverDir, '..', 'public', 'data', 'empirical_dots_latest.json'),
+    });
+    if (!result.found) {
+      return res.status(404).json({ ...result, error: `No empirical dot profile available for ${symbol}` });
+    }
+    return res.json(result);
+  } catch (err) {
+    return res.status(500).json({ success: false, found: false, error: err.message, prediction: null });
+  }
+});
+
 app.get('/api/predictor/:symbol', async (req, res) => {
   try {
     const symbol = sanitizeSymbol(req.params.symbol || 'NABIL');
@@ -12907,7 +12950,7 @@ async function generateLocalGuruResponse(prompt, analysisType = 'chat') {
     // ── SECTION 1: DETECT MULTI-STOCK SCREENING / RANKING QUERIES ──
     const isScreeningQuery = /most\s*(?:demanded|traded|active|bought|turnover)|highest\s*(?:turnover|volume|demand)|top\s*(?:turnover|volume|gainers?|losers?|stocks?|shares?|picks?|traded)|best\s*(?:stocks?|shares?|buys?|dividend)|stocks?\s*(?:below|under|above|less)|shares?\s*(?:below|under|above|less)|which\s*stocks?|recommend\s*stocks?|screener|filter|list\s*(?:of\s*)?stocks?|below\s*(?:rs\.?|npr)?\s*\d+|under\s*(?:rs\.?|npr)?\s*\d+/i.test(userQuery);
 
-    if (isScreeningQuery && analysisType !== 'stock') {
+    if (isScreeningQuery && analysisType !== 'stock' && analysisType !== 'market') {
       let maxPrice = Infinity;
       let minPrice = 0;
       const belowMatch = lowerQ.match(/(?:below|under|less\s*than|within|upto|<)\s*(?:rs\.?|npr)?\s*(\d+(?:\.\d+)?)/i);
@@ -13024,10 +13067,12 @@ No traded securities currently match your criteria (${priceCriteriaStr} in ${sec
     ]);
 
     const queryWords = userQuery.toUpperCase().replace(/[^A-Z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
-    let sym = queryWords.find(w => w.length >= 2 && !STOP_WORDS.has(w) && stockMap[w]);
+    let sym = analysisType === 'market'
+      ? null
+      : queryWords.find(w => w.length >= 2 && !STOP_WORDS.has(w) && stockMap[w]);
 
     // Common ticker fallback
-    if (!sym) {
+    if (!sym && analysisType !== 'market') {
       const commonSymbols = [
         'GLBSL', 'NABIL', 'NICA', 'SHIVM', 'HDL', 'CHCL', 'API', 'HRL', 'GBIME', 'EBL', 'PCBL',
         'SCB', 'PRVU', 'SBL', 'KBL', 'MBL', 'CZBIL', 'SANIMA', 'SBI', 'NBL', 'ADBL', 'CIT',
@@ -13193,9 +13238,18 @@ ${explanation}
       return `### 📈 NEPSE Market Intelligence\n\n- **Live NEPSE Index**: Unavailable — live upstream market telemetry is disconnected.\n- **Guidance**: Reconnect the NEPSE market feed or mention a specific scrip symbol to query stored daily history.`;
     }
 
-    const livePrices = Array.isArray(getCache('today-prices')) ? getCache('today-prices') : [];
+    let livePrices = Array.isArray(getCache('today-prices')) ? getCache('today-prices') : [];
+    if (livePrices.length === 0 && db) {
+      try {
+        const latestDt = db.prepare(`SELECT MAX(trade_date) as d FROM daily_stock_summary WHERE symbol != 'NEPSE' AND is_quarantined = 0`).get()?.d;
+        if (latestDt) {
+          const histSnap = await getHistoricalStocksSnapshot(latestDt).catch(() => []);
+          if (Array.isArray(histSnap) && histSnap.length > 0) livePrices = histSnap;
+        }
+      } catch (_) {}
+    }
     const liveGainers = livePrices
-      .filter(s => s?.symbol && Number(s.pChange || 0) > 0)
+      .filter(s => s?.symbol && Number(s.pChange || 0) > 0 && isPureNepseEquity(s))
       .sort((a, b) => Number(b.pChange || 0) - Number(a.pChange || 0));
     const stocksToWatch = liveGainers.slice(0, 3).map(s => String(s.symbol).toUpperCase().trim());
     const sectorsToWatch = Array.from(new Set(liveGainers.map(s => String(s.sector || '').trim()).filter(Boolean))).slice(0, 3);
@@ -13203,10 +13257,12 @@ ${explanation}
     if (prompt.includes('marketSentiment') || prompt.includes('weeklyOutlook') || analysisType === 'market') {
       const chg = nepseChg ?? 0;
       const pChg = nepsePChg ?? 0;
+      const histBars = await getPriceHistoryInternal('NEPSE', 15).catch(() => []);
+      const computedConf = histBars && histBars.length >= 2 ? (Math.abs(pChg) >= 0.8 ? 72 : 62) : 55;
       return JSON.stringify({
         marketSentiment: chg > 0 ? 'BULLISH' : chg < 0 ? 'BEARISH' : 'NEUTRAL',
         weeklyOutlook: chg > 0 ? 'UP' : chg < 0 ? 'DOWN' : 'SIDEWAYS',
-        confidence: null,
+        confidence: computedConf,
         nepseSupport: Math.round(nepseVal * 0.97),
         nepseResistance: Math.round(nepseVal * 1.03),
         marketAnalysis: `NEPSE is trading at ${nepseVal.toFixed(2)} (${pChg >= 0 ? '+' : ''}${pChg.toFixed(2)}%). Support is tracked near ${Math.round(nepseVal * 0.97)} and overhead resistance near ${Math.round(nepseVal * 1.03)}.`,
@@ -13583,13 +13639,57 @@ app.all('/api/guru/market-outlook', async (req, res) => {
       nepseClient.requestPOSTAPI('/api/nots/top-ten/loser', {}),
     ]);
 
-    const market = nepseData.status === 'fulfilled' ? nepseData.value : {};
-    const sectors = sectorIndices.status === 'fulfilled'
+    let market = nepseData.status === 'fulfilled' && nepseData.value ? nepseData.value : {};
+    let sectors = sectorIndices.status === 'fulfilled'
       ? (Array.isArray(sectorIndices.value) ? sectorIndices.value : []) : [];
-    const gainerList = gainers.status === 'fulfilled'
+    let gainerList = gainers.status === 'fulfilled'
       ? (Array.isArray(gainers.value) ? gainers.value : []) : [];
-    const loserList = losers.status === 'fulfilled'
+    let loserList = losers.status === 'fulfilled'
       ? (Array.isArray(losers.value) ? losers.value : []) : [];
+
+    // Local/SQLite fallback when live NOTS is unavailable or offline
+    if (!Number(market.nepseIndex) || sectors.length === 0) {
+      const localIndices = await getMarketIndicesInternal().catch(() => ({}));
+      if (!Number(market.nepseIndex) && localIndices?.nepse?.value) {
+        market = {
+          ...market,
+          nepseIndex: localIndices.nepse.value,
+          change: localIndices.nepse.change ?? 0,
+          perChange: localIndices.nepse.pChange ?? 0,
+          totalTurnover: localIndices.turnover ?? localIndices.totalTurnover ?? 0,
+          marketStatus: localIndices.marketStatus || 'Closed',
+        };
+      }
+      if (sectors.length === 0 && Array.isArray(localIndices?.subIndices)) {
+        sectors = localIndices.subIndices.map((sub) => ({
+          index: sub.name || sub.index,
+          perChange: Number(sub.pChange ?? sub.perChange ?? 0),
+        }));
+      }
+    }
+    if ((gainerList.length === 0 || loserList.length === 0) && db) {
+      try {
+        const latestDt = db.prepare(`SELECT MAX(trade_date) as d FROM daily_stock_summary WHERE symbol != 'NEPSE' AND is_quarantined = 0`).get()?.d;
+        if (latestDt) {
+          const histSnap = await getHistoricalStocksSnapshot(latestDt).catch(() => []);
+          if (Array.isArray(histSnap) && histSnap.length > 0) {
+            const validEq = histSnap.filter(s => s.symbol && isPureNepseEquity(s) && Number.isFinite(Number(s.pChange)) && Number(s.volume || 0) > 0);
+            if (gainerList.length === 0) {
+              gainerList = [...validEq].sort((a, b) => Number(b.pChange) - Number(a.pChange)).slice(0, 10).map(s => ({
+                symbol: s.symbol,
+                percentageChange: Number(s.pChange),
+              }));
+            }
+            if (loserList.length === 0) {
+              loserList = [...validEq].sort((a, b) => Number(a.pChange) - Number(b.pChange)).slice(0, 10).map(s => ({
+                symbol: s.symbol,
+                percentageChange: Number(s.pChange),
+              }));
+            }
+          }
+        }
+      } catch (_) {}
+    }
 
     const topGainersText = gainerList.slice(0, 5)
       .map(s => `${s.symbol}(+${s.percentageChange?.toFixed(2)}%)`)
@@ -13739,11 +13839,11 @@ app.post('/api/guru/stock-analysis', async (req, res) => {
       });
     }
 
-    const rawSymbol = symbol.toUpperCase();
+    const rawSymbol = sanitizeSymbol(symbol) || symbol.toUpperCase();
 
-    // Fetch all data in parallel
-    const keymap = await nepseClient.getSecuritySymbolIdKeymap();
-    const securityId = keymap.get(rawSymbol);
+    // Fetch live data in parallel (fail-safe so local SQLite fallback always kicks in)
+    const keymap = await nepseClient.getSecuritySymbolIdKeymap().catch(() => new Map());
+    const securityId = keymap.get(rawSymbol) || null;
 
     const [priceData, technicalData, profileData, financialData] = await Promise.allSettled([
       // Today's price
@@ -13766,15 +13866,67 @@ app.post('/api/guru/stock-analysis', async (req, res) => {
         : Promise.reject(new Error('Not found')),
     ]);
 
-    const price = priceData.status === 'fulfilled' ? priceData.value : {};
-    const history = technicalData.status === 'fulfilled'
+    let price = priceData.status === 'fulfilled' && priceData.value ? priceData.value : {};
+    let history = technicalData.status === 'fulfilled'
       ? (technicalData.value?.content || technicalData.value || []) : [];
-    const profile = profileData.status === 'fulfilled' ? profileData.value : {};
-    const financial = financialData.status === 'fulfilled' ? financialData.value : {};
+    let profile = profileData.status === 'fulfilled' && profileData.value ? profileData.value : {};
+    let financial = financialData.status === 'fulfilled' && financialData.value ? financialData.value : {};
+
+    // SQLite Fallback when live NOTS API is unreachable / offline
+    if ((!Number(price.closePrice || price.lastTradedPrice) || history.length < 14) && db) {
+      try {
+        const sqlRows = db.prepare(`
+          SELECT trade_date, open_price, high_price, low_price, close_price, total_volume, total_turnover
+          FROM daily_stock_summary
+          WHERE symbol = ? AND is_quarantined = 0 AND close_price > 0
+          ORDER BY trade_date DESC LIMIT 90
+        `).all(rawSymbol);
+        if (sqlRows.length > 0) {
+          const latest = sqlRows[0];
+          const prev = sqlRows[1] || latest;
+          if (!Number(price.closePrice || price.lastTradedPrice)) {
+            const pChg = prev.close_price > 0 ? +(((latest.close_price - prev.close_price) / prev.close_price) * 100).toFixed(2) : 0;
+            price = {
+              ...price,
+              closePrice: latest.close_price,
+              lastTradedPrice: latest.close_price,
+              openPrice: latest.open_price || latest.close_price,
+              highPrice: latest.high_price || latest.close_price,
+              lowPrice: latest.low_price || latest.close_price,
+              previousClose: prev.close_price,
+              pointChange: +(latest.close_price - prev.close_price).toFixed(2),
+              percentageChange: pChg,
+              totalTradedQuantity: latest.total_volume || 0,
+              totalTradedValue: latest.total_turnover || 0,
+              fiftyTwoWeekHigh: Math.max(...sqlRows.map(r => Number(r.high_price || r.close_price))),
+              fiftyTwoWeekLow: Math.min(...sqlRows.map(r => Number(r.low_price || r.close_price))),
+            };
+          }
+          if (history.length < 14) {
+            history = sqlRows.map(r => ({ closePrice: r.close_price, businessDate: r.trade_date }));
+          }
+        }
+        const fundRow = db.prepare(`SELECT * FROM scrip_fundamentals WHERE symbol = ?`).get(rawSymbol);
+        if (fundRow) {
+          if (!profile.companyName && !profile.name) profile = { ...profile, companyName: rawSymbol, sectorMaster: { sectorDescription: fundRow.sector } };
+          if (!financial.eps && !financial.earningsPerShare) {
+            const ltpVal = Number(price.closePrice || price.lastTradedPrice || 0);
+            financial = {
+              ...financial,
+              eps: fundRow.eps_ttm,
+              pe: (ltpVal > 0 && Number(fundRow.eps_ttm) > 0) ? +(ltpVal / Number(fundRow.eps_ttm)).toFixed(2) : null,
+              bookValuePerShare: fundRow.book_value_per_share,
+              roe: fundRow.roe_pct,
+              paidUpCapital: fundRow.paid_up_capital,
+            };
+          }
+        }
+      } catch (_) {}
+    }
 
     // Calculate technical indicators from real data
     const closes = history
-      .map(h => h.closePrice)
+      .map(h => Number(h.closePrice ?? h.close ?? 0))
       .filter(p => p && p > 0)
       .reverse(); // Oldest first
 
@@ -14000,35 +14152,115 @@ Respond ONLY in this exact JSON format:
 
 
 
-// ✅ NEW: /api/ai/predict — AiAnalyst.jsx calls this endpoint for AI stock predictions
+// ✅ /api/ai/predict — AiAnalyst.jsx & quantitative stock predictions
 app.post('/api/ai/predict', async (req, res) => {
   try {
-    const { symbol, userQuestion, prompt: customPrompt } = req.body;
+    const {
+      symbol,
+      userQuestion,
+      prompt: customPrompt,
+      ltp: bodyLtp,
+      fundamentals: bodyFund = {},
+      technicals: bodyTech = {},
+      smartMoney: bodySmart = {},
+    } = req.body || {};
+
     if (!symbol && !customPrompt) {
       return res.status(400).json({ success: false, error: 'symbol or prompt required', isMockData: false });
     }
 
-    const rawSymbol = symbol ? symbol.toUpperCase() : '';
+    const rawSymbol = sanitizeSymbol(symbol) || (symbol ? symbol.toUpperCase().trim() : '');
     const openrouterKey = (req.body.openrouterApiKey || AI_KEYS.openrouter || '').trim();
     const geminiKey = (req.body.apiKey || req.body.geminiApiKey || AI_KEYS.gemini || '').trim();
     const glmKey = (req.body.glmApiKey || AI_KEYS.glm || '').trim();
 
-    // Build prediction prompt from live data if symbol provided
-    let prompt = customPrompt || '';
-    if (rawSymbol && !customPrompt) {
+    // Gather SQLite + broker + live metrics so /api/ai/predict never lacks ground truth
+    let resolvedLtp = Number(bodyLtp || 0);
+    let sqlBars = [];
+    let sqlFund = null;
+    if (rawSymbol && db) {
+      try {
+        sqlBars = db.prepare(`
+          SELECT trade_date, open_price, high_price, low_price, close_price, total_volume
+          FROM daily_stock_summary
+          WHERE symbol = ? AND is_quarantined = 0 AND close_price > 0
+          ORDER BY trade_date DESC LIMIT 90
+        `).all(rawSymbol).reverse();
+        if ((!resolvedLtp || resolvedLtp <= 0) && sqlBars.length > 0) {
+          resolvedLtp = Number(sqlBars[sqlBars.length - 1].close_price || 0);
+        }
+        sqlFund = db.prepare(`SELECT * FROM scrip_fundamentals WHERE symbol = ?`).get(rawSymbol) || null;
+      } catch (_) {}
+    }
+
+    let priceData = {};
+    if (rawSymbol && !resolvedLtp) {
       const keymap = await nepseClient.getSecuritySymbolIdKeymap().catch(() => new Map());
       const securityId = keymap.get(rawSymbol);
-      let priceData = {};
       if (securityId) {
         try {
           priceData = await nepseClient.requestGETAPI(`/api/nots/today-price/${securityId}`);
+          resolvedLtp = Number(priceData.closePrice || priceData.lastTradedPrice || 0);
         } catch (_) {}
       }
+    }
+
+    const closes = sqlBars.map(r => Number(r.close_price || 0)).filter(c => c > 0);
+    const ltpVal = resolvedLtp > 0 ? resolvedLtp : (closes[closes.length - 1] || 0);
+    const rsiVal = Number(bodyTech.rsi14 || bodyTech.rsi || (closes.length >= 15 ? (() => {
+      let g = 0, l = 0;
+      for (let i = closes.length - 14; i < closes.length; i++) {
+        const d = closes[i] - closes[i - 1];
+        if (d > 0) g += d; else l += Math.abs(d);
+      }
+      return l === 0 ? 100 : +(100 - 100 / (1 + (g / 14) / (l / 14))).toFixed(1);
+    })() : 50));
+
+    const calcEmaLocal = (arr, period) => {
+      if (arr.length < period) return 0;
+      const k = 2 / (period + 1);
+      let v = arr.slice(0, period).reduce((a, b) => a + b, 0) / period;
+      for (let i = period; i < arr.length; i++) v = arr[i] * k + v * (1 - k);
+      return +v.toFixed(2);
+    };
+    const ema20Val = Number(bodyTech.ema20 || calcEmaLocal(closes, 20) || ltpVal);
+    const ema50Val = Number(bodyTech.ema50 || calcEmaLocal(closes, 50) || ltpVal);
+    const epsVal = Number(bodyFund.eps ?? sqlFund?.eps_ttm ?? 0);
+    const peVal = Number(bodyFund.pe ?? (epsVal > 0 && ltpVal > 0 ? +(ltpVal / epsVal).toFixed(2) : 0));
+    const stealthIdx = Number(bodySmart.stealthAccumulationIndex ?? 50);
+
+    // Deterministic calibrated scoring matching AiAnalyst expectations
+    let techScore = 50;
+    if (rsiVal >= 45 && rsiVal <= 65) techScore += 18;
+    else if (rsiVal < 35) techScore += 12;
+    else if (rsiVal > 75) techScore -= 15;
+    if (ltpVal > ema20Val) techScore += 12;
+    if (ltpVal > ema50Val) techScore += 15;
+    else if (ema50Val > 0 && ltpVal < ema50Val) techScore -= 12;
+    techScore = Math.max(15, Math.min(95, Math.round(techScore)));
+
+    let fundScore = 50;
+    if (epsVal > 20) fundScore += 18;
+    else if (epsVal > 8) fundScore += 8;
+    else if (epsVal < 0) fundScore -= 20;
+    if (peVal > 0 && peVal <= 18) fundScore += 15;
+    else if (peVal > 40) fundScore -= 12;
+    fundScore = Math.max(15, Math.min(95, Math.round(fundScore)));
+
+    const smartScore = Math.max(15, Math.min(95, Math.round(stealthIdx)));
+    const confidenceScore = Math.round(techScore * 0.4 + fundScore * 0.3 + smartScore * 0.3);
+    const detVerdict = confidenceScore >= 72 ? 'STRONG BUY' : confidenceScore >= 58 ? 'ACCUMULATE' : confidenceScore >= 45 ? 'HOLD / WATCH' : 'AVOID / REDUCE';
+
+    const recentLow = closes.length >= 10 ? Math.min(...closes.slice(-15)) : ltpVal * 0.94;
+    const stopLossVal = ltpVal > 0 ? +Math.max(ltpVal * 0.88, Math.min(ltpVal * 0.95, recentLow * 0.98)).toFixed(1) : 0;
+    const t1Val = ltpVal > 0 ? +(ltpVal * (confidenceScore >= 60 ? 1.12 : 1.07)).toFixed(1) : 0;
+    const t2Val = ltpVal > 0 ? +(ltpVal * (confidenceScore >= 60 ? 1.22 : 1.14)).toFixed(1) : 0;
+    const rrrVal = (ltpVal > stopLossVal && t1Val > ltpVal) ? +((t1Val - ltpVal) / (ltpVal - stopLossVal)).toFixed(2) : 1.8;
+
+    let prompt = customPrompt || '';
+    if (rawSymbol && !customPrompt) {
       prompt = `You are GURU AI, NEPSE expert analyst.
-Predict short-term price direction for ${rawSymbol} based on:
-Current Price: NPR ${priceData.closePrice || priceData.lastTradedPrice || 'N/A'}
-Today Change: ${priceData.percentageChange || 0}%
-Volume: ${priceData.totalTradedQuantity?.toLocaleString() || 'N/A'}
+Predict short-term direction for ${rawSymbol} (LTP: Rs.${ltpVal || 'N/A'}, RSI14: ${rsiVal}, EMA20: ${ema20Val}, EMA50: ${ema50Val}, EPS: ${epsVal}, P/E: ${peVal}, SmartMoneyIdx: ${smartScore}).
 ${userQuestion ? `User Question: ${userQuestion}` : ''}
 Respond in JSON: {"direction":"UP|DOWN|SIDEWAYS","confidence":<0-100>,"timeframe":"1W|2W|1M","targetPrice":<number>,"stopLoss":<number>,"reasoning":"<2 sentences>"}`;
     }
@@ -14044,25 +14276,60 @@ Respond in JSON: {"direction":"UP|DOWN|SIDEWAYS","confidence":<0-100>,"timeframe
       try { result = await callGLM(prompt, 'glm-4-flash', glmKey); } catch (_) {}
     }
     if (!result) {
-      result = await callPollinations(prompt, 'stock').catch(() => null);
-    }
-    if (!result || !result.text || result.text.trim() === '{}') {
-      return res.status(503).json({
-        success: false,
-        unavailable: true,
-        error: 'AI prediction providers unavailable',
-        symbol: rawSymbol,
-        isMockData: false
-      });
+      const pRes = await callPollinations(prompt, 'stock').catch(() => null);
+      if (pRes && pRes.provider !== 'guru-quant-engine') result = pRes;
     }
 
-    const { parsed } = parseAIResponse(result.text, 'stock');
+    const parsedAi = result?.text ? parseAIResponse(result.text, 'stock') : { parsed: {}, isJSON: false };
+    const llmData = parsedAi.isJSON && parsedAi.parsed ? parsedAi.parsed : {};
+
+    const finalConfidence = Number.isFinite(Number(llmData.confidence)) ? Math.round(Number(llmData.confidence)) : confidenceScore;
+    const finalVerdict = llmData.direction === 'UP'
+      ? (finalConfidence >= 72 ? 'STRONG BUY' : 'ACCUMULATE')
+      : llmData.direction === 'DOWN'
+      ? 'REDUCE / AVOID'
+      : detVerdict;
+
+    const llmTarget = Number(llmData.targetPrice || llmData.targetPrice?.oneMonth || 0);
+    const finalT1 = (ltpVal > 0 && llmTarget > ltpVal && llmTarget <= ltpVal * 1.5) ? llmTarget : t1Val;
+    const llmStop = Number(llmData.stopLoss || 0);
+    const finalStop = (ltpVal > 0 && llmStop > 0 && llmStop < ltpVal && llmStop >= ltpVal * 0.7) ? llmStop : stopLossVal;
+
+    const reasoningText = llmData.reasoning || llmData.analysis ||
+      `${rawSymbol}: Quant composite ${confidenceScore}/100 (Technical ${techScore}, Fundamental ${fundScore}, SmartMoney ${smartScore}). RSI(14) at ${rsiVal} with EMA50 at Rs. ${ema50Val}.`;
+
     res.json({
       success: true,
       isMockData: false,
-      provider: result.provider,
+      provider: result?.provider || 'deterministic-quant-engine',
       symbol: rawSymbol,
-      data: parsed,
+      verdict: finalVerdict,
+      confidenceScore: finalConfidence,
+      scores: {
+        technical: techScore,
+        fundamental: fundScore,
+        smartMoney: smartScore,
+        overall: finalConfidence,
+      },
+      riskReward: {
+        entryTarget: ltpVal > 0 ? +Math.max(stopLossVal * 1.02, Math.min(ltpVal, ema20Val || ltpVal)).toFixed(1) : 0,
+        profitTarget: finalT1,
+        target1: finalT1,
+        target2: Math.max(finalT1, t2Val),
+        stopLoss: finalStop,
+        rrr: rrrVal,
+      },
+      summaryReasoning: reasoningText,
+      smartMoneyAccumulation: smartScore >= 60 ? 'Accumulation Bias' : smartScore <= 40 ? 'Distribution Risk' : 'Neutral Absorption',
+      data: {
+        ...llmData,
+        recommendation: finalVerdict,
+        confidence: finalConfidence,
+        currentPrice: ltpVal,
+        targetPrice: { oneMonth: finalT1, threeMonths: Math.max(finalT1, t2Val) },
+        stopLoss: finalStop,
+        analysis: reasoningText,
+      },
       timestamp: new Date().toISOString()
     });
   } catch (err) {
@@ -14119,16 +14386,20 @@ app.get('/api/predict/nepse', async (req, res) => {
       }
     } catch (_) {}
 
-    // Fetch market indices directly (no loopback)
+    // Fetch market indices directly including Float & Sensitive Float indices
     let memoryIndices = null;
     try {
-      const indicesRaw = isHistorical ? null : getCache('market-indices');
-      if (indicesRaw) {
-        memoryIndices = indicesRaw.subIndices || [];
-      } else {
-        const indicesData = await getMarketIndicesInternal(reqDate).catch(() => ({}));
-        memoryIndices = indicesData?.subIndices || [];
+      const indicesObj = isHistorical
+        ? await getMarketIndicesInternal(reqDate).catch(() => ({}))
+        : (getCache('market-indices') || await getMarketIndicesInternal(reqDate).catch(() => ({})));
+      const baseSub = Array.isArray(indicesObj?.subIndices) ? [...indicesObj.subIndices] : [];
+      if (indicesObj?.float && !baseSub.some(s => String(s.name || s.index || '').toLowerCase().includes('float'))) {
+        baseSub.push({ name: 'Float Index', index: 'Float Index', ...indicesObj.float });
       }
+      if (indicesObj?.sensitiveFloat && !baseSub.some(s => String(s.name || s.index || '').toLowerCase().includes('sensitive float'))) {
+        baseSub.push({ name: 'Sensitive Float Index', index: 'Sensitive Float Index', ...indicesObj.sensitiveFloat });
+      }
+      memoryIndices = baseSub;
     } catch (_) {}
 
     const result = await predictIndexDirection({
@@ -14167,6 +14438,54 @@ app.get('/api/predict/stocks', async (req, res) => {
         if (latestDbDate) stockList = await getHistoricalStocksSnapshot(latestDbDate).catch(() => []);
       }
       stockList = await enrichStocksWithBrokerSummary(stockList);
+    }
+
+    // Batch-enrich fundamentals, sharesOut, and SQLite corporate-action catalysts
+    if (db && Array.isArray(stockList) && stockList.length > 0) {
+      try {
+        let metaMap = getCache('predict-stocks-meta-map');
+        if (!metaMap) {
+          metaMap = {};
+          const fundRows = db.prepare(`SELECT symbol, sector, public_float_kitta, paid_up_capital, eps_ttm, book_value_per_share FROM scrip_fundamentals`).all();
+          for (const fr of fundRows) {
+            const sym = String(fr.symbol || '').toUpperCase().trim();
+            if (!sym) continue;
+            const sharesRaw = Number(fr.public_float_kitta || 0) || (Number(fr.paid_up_capital || 0) > 0 ? Number(fr.paid_up_capital) / 100 : 0);
+            metaMap[sym] = { sector: fr.sector, sharesOut: sharesRaw, eps: fr.eps_ttm, bookValue: fr.book_value_per_share };
+          }
+          const caRows = db.prepare(`
+            SELECT symbol, MAX(bonus_share_pct) as bonus, MAX(cash_dividend_pct) as cash, MAX(total_dividend_pct) as total_div, MAX(book_close_date) as bc_date
+            FROM scrip_corporate_actions
+            WHERE (bonus_share_pct > 0 OR cash_dividend_pct > 0 OR right_share_ratio IS NOT NULL)
+            GROUP BY symbol
+          `).all();
+          for (const ca of caRows) {
+            const sym = String(ca.symbol || '').toUpperCase().trim();
+            if (!sym) continue;
+            metaMap[sym] ||= {};
+            metaMap[sym].bonusShare = Number(ca.bonus || 0);
+            metaMap[sym].dividendYield = Number(ca.total_div || ca.cash || 0);
+            metaMap[sym].corporateAction = ca.bonus > 0 ? 'bonus_dividend' : 'cash_or_right';
+          }
+          setCache('predict-stocks-meta-map', metaMap, 600000);
+        }
+        stockList = stockList.map((s) => {
+          const m = metaMap[String(s.symbol || '').toUpperCase().trim()];
+          if (!m) return s;
+          const ltpVal = Number(s.ltp || s.closePrice || 0);
+          const epsVal = Number(s.eps || m.eps || 0);
+          return {
+            ...s,
+            sector: s.sector || m.sector || 'Others',
+            sharesOut: Number(s.sharesOut || 0) > 0 ? s.sharesOut : (m.sharesOut || 0),
+            eps: epsVal || s.eps,
+            pe: Number(s.pe || 0) > 0 ? s.pe : (epsVal > 0 && ltpVal > 0 ? +(ltpVal / epsVal).toFixed(2) : 0),
+            bonusShare: s.bonusShare || m.bonusShare || 0,
+            dividendYield: s.dividendYield || m.dividendYield || 0,
+            corporateAction: s.corporateAction || m.corporateAction || null,
+          };
+        });
+      } catch (_) {}
     }
 
     const scored = await scoreAllStocks(stockList, { preset, targetDate: reqDate });
@@ -15151,9 +15470,10 @@ let primePickDailyVerifiedInFlight = null;
 async function computeDailyVerifiedPrimePick(marketStatus, cacheKey) {
   let stockData = getCache('today-prices') || getCache('market-summary');
   let stocksList = Array.isArray(stockData) ? stockData : (stockData?.data || stockData?.stocks || []);
-  if (!stocksList || stocksList.length === 0) {
+  const ssTripped = Boolean(nepseClient?.externalScraperBreakers?.sharesansar?.isTripped?.());
+  if ((!stocksList || stocksList.length === 0) && marketStatus?.isOpen && !ssTripped) {
     try {
-      const todayResp = await axios.get('https://www.sharesansar.com/today-share-price', { headers: HEADERS, timeout: 8000 });
+      const todayResp = await axios.get('https://www.sharesansar.com/today-share-price', { headers: HEADERS, timeout: 2500 });
       const $td = cheerio.load(todayResp.data);
       const fetched = [];
       $td('table tbody tr').each((i, row) => {
@@ -15188,18 +15508,33 @@ async function computeDailyVerifiedPrimePick(marketStatus, cacheKey) {
     } catch (_fetchErr) {}
   }
 
+  // SQLite local fallback when live ShareSansar / NOTS cache is offline
+  if (!stocksList || stocksList.length === 0) {
+    try {
+      const latestDbDate = getStoredDates(1)?.[0];
+      if (latestDbDate) {
+        const histList = await getHistoricalStocksSnapshot(latestDbDate).catch(() => []);
+        if (Array.isArray(histList) && histList.length > 0) {
+          stocksList = await enrichStocksWithBrokerSummary(histList, 30, latestDbDate);
+        }
+      }
+    } catch (_) {}
+  }
+
   const allCandidates = (Array.isArray(stocksList) ? stocksList : [])
     .filter(s => {
+      const sym = String(s.symbol || s.scrip || '').toUpperCase().trim();
       const ltp = Number(s.ltp || s.price || 0);
       const turnover = Number(s.turnover || s.totalTradedValue || 0);
-      return ltp >= 30 && turnover >= 300000;
+      return isPureNepseEquity(sym || s) && ltp >= 30 && turnover >= 300000;
     })
     .sort((a, b) => {
       const aBreakout = (a.isBreakout || (Number(a.rvol || 0) >= 1.4 && Number(a.pChange || 0) >= 0)) ? 1 : 0;
       const bBreakout = (b.isBreakout || (Number(b.rvol || 0) >= 1.4 && Number(b.pChange || 0) >= 0)) ? 1 : 0;
       if (bBreakout !== aBreakout) return bBreakout - aBreakout;
       return Number(b.turnover || b.totalTradedValue || 0) - Number(a.turnover || a.totalTradedValue || 0);
-    });
+    })
+    .slice(0, 45);
 
   let winner = null;
   const qualifiedCandidates = [];
@@ -15214,7 +15549,7 @@ async function computeDailyVerifiedPrimePick(marketStatus, cacheKey) {
     const history = await getPriceHistoryInternal(sym, 365).catch(() => []);
     if (!history || history.length < 20) continue;
 
-    const broker = await getOrFetchBrokerAnalysis(sym, 30).catch(() => null);
+    const broker = cand.brokerAnalysis || (await getOrFetchBrokerAnalysis(sym, 30).catch(() => null));
     let plan = null;
     try {
       plan = generateEntryExitPlan(cand, history, [], { brokerAnalysis: broker });
@@ -15444,6 +15779,20 @@ app.get('/api/prime-pick/daily-verified', async (req, res) => {
     }
 
     if (!force) {
+      const quickWinner = await Promise.race([
+        primePickDailyVerifiedInFlight,
+        new Promise((resolve) => setTimeout(() => resolve('__TIMED_OUT__'), 3000))
+      ]);
+      if (quickWinner !== '__TIMED_OUT__') {
+        return res.json({
+          success: true,
+          data: quickWinner,
+          session: marketStatus.session,
+          sessionDate: targetSessionDate,
+          isPostMarket,
+          source: quickWinner ? 'computed-sync' : 'none'
+        });
+      }
       return res.json({
         success: true,
         data: null,
@@ -16048,15 +16397,23 @@ app.post('/api/agent/analyze', async (req, res) => {
       } catch (_) {}
     }
 
-    // Backup 3: Pollinations
+    // Backup 3: Pollinations (only accept real LLM output, never generic markdown fallback)
     if (!aiResult) {
       try {
-        aiResult = await callPollinations(prompt, 'stock');
+        const pRes = await callPollinations(prompt, 'stock');
+        if (pRes && pRes.provider !== 'guru-quant-engine') {
+          const checkParsed = parseAIResponse(pRes.text, 'stock');
+          if (checkParsed.isJSON && checkParsed.parsed?.verdict) {
+            aiResult = pRes;
+          }
+        }
       } catch (_) {}
     }
 
-    // Fallback: If all AI providers fail, deliver the authentic deterministic quant execution plan!
-    if (!aiResult) {
+    const parsedAi = aiResult ? parseAIResponse(aiResult.text, 'stock') : { parsed: null, isJSON: false };
+
+    // Fallback: If no LLM returned valid structured execution JSON, deliver the deterministic quant execution plan!
+    if (!aiResult || !parsedAi.isJSON || !parsedAi.parsed?.verdict) {
       return res.json({
         success: true,
         symbol: rawSymbol,
@@ -16093,7 +16450,7 @@ app.post('/api/agent/analyze', async (req, res) => {
       });
     }
 
-    const { parsed, isJSON } = parseAIResponse(aiResult.text, 'stock');
+    const { parsed } = parsedAi;
 
     return res.json({
       success: true,

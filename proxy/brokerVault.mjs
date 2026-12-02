@@ -3144,6 +3144,65 @@ export async function getFullSessionFloorsheet(dateStr = '') {
 }
 
 /**
+ * Derives canonical concentration, A/D, NBAR, and Smart Money Net Flow metrics
+ * on a SQLite-aggregated market broker map bucket.
+ */
+export function computeSqlBrokerSummaryMetrics(item) {
+  if (!item || typeof item !== 'object') return item;
+  const totVol = Number(item.totalVolume || 0) || 1;
+  const allBuyers = Array.isArray(item.allBuyers) ? item.allBuyers : [];
+  const allSellers = Array.isArray(item.allSellers) ? item.allSellers : [];
+
+  item.topBuyers = [...allBuyers]
+    .sort((a, b) => (b.buyQty || 0) - (a.buyQty || 0))
+    .slice(0, 5)
+    .map((b) => ({ ...b, pct: +((((b.buyQty || 0) / totVol)) * 100).toFixed(2) }));
+
+  item.topSellers = [...allSellers]
+    .sort((a, b) => (b.sellQty || 0) - (a.sellQty || 0))
+    .slice(0, 5)
+    .map((s) => ({ ...s, pct: +((((s.sellQty || 0) / totVol)) * 100).toFixed(2) }));
+
+  item.topNetBuyers = [...allBuyers]
+    .filter((b) => Number(b.netQty || 0) > 0)
+    .sort((a, b) => b.netQty - a.netQty)
+    .slice(0, 5);
+
+  item.topNetSellers = [...allSellers]
+    .filter((s) => Number(s.netQty || 0) < 0)
+    .sort((a, b) => a.netQty - b.netQty)
+    .slice(0, 5);
+
+  item.topAccumulator = item.topNetBuyers[0] || null;
+  item.topDistributor = item.topNetSellers[0] || null;
+
+  const top3BuyQty = item.topBuyers.slice(0, 3).reduce((sum, b) => sum + Number(b.buyQty || 0), 0);
+  const top5BuyQty = item.topBuyers.slice(0, 5).reduce((sum, b) => sum + Number(b.buyQty || 0), 0);
+  const top3SellQty = item.topSellers.slice(0, 3).reduce((sum, s) => sum + Number(s.sellQty || 0), 0);
+  const top5SellQty = item.topSellers.slice(0, 5).reduce((sum, s) => sum + Number(s.sellQty || 0), 0);
+
+  const netBuyerQty = item.topNetBuyers.slice(0, 5).reduce((sum, b) => sum + Number(b.netQty || 0), 0);
+  const netSellerQty = Math.abs(item.topNetSellers.slice(0, 5).reduce((sum, s) => sum + Number(s.netQty || 0), 0));
+
+  const adRatio = item.totalVolume > 0 ? +((netBuyerQty - netSellerQty) / totVol).toFixed(4) : 0;
+  const adSignal = adRatio >= 0.05 ? 'Accumulation' : adRatio <= -0.05 ? 'Distribution' : 'Neutral';
+  const adStrength = `${Math.min(99.9, Math.abs(adRatio * 100)).toFixed(1)}%`;
+
+  item.bcr3BuyPct = +((top3BuyQty / totVol) * 100).toFixed(2);
+  item.bcr5BuyPct = +((top5BuyQty / totVol) * 100).toFixed(2);
+  item.bcr3SellPct = +((top3SellQty / totVol) * 100).toFixed(2);
+  item.bcr5SellPct = +((top5SellQty / totVol) * 100).toFixed(2);
+  item.concentrationPct = item.bcr3BuyPct;
+  item.crb5 = +(top5BuyQty / totVol).toFixed(3);
+  item.nbar = top5SellQty > 0 ? +(top5BuyQty / top5SellQty).toFixed(2) : (top5BuyQty > 0 ? 3.0 : 1.0);
+  item.adRatio = adRatio;
+  item.adSignal = adSignal;
+  item.adStrength = adStrength;
+  item.smartMoneyNetFlowPct = +(adRatio * 100).toFixed(2);
+  return item;
+}
+
+/**
  * Builds and returns a complete market-wide broker summary map for all symbols.
  * Aggregates 100% genuine floorsheet trades using aggregateFloorsheetRows.
  * Supports both days === 1 and multi-day (days > 1) horizons.
@@ -3229,22 +3288,7 @@ export async function getMarketWideBrokerSummaryMap(days = 1, options = {}) {
           }
 
           for (const sym in marketBrokerMap) {
-            const item = marketBrokerMap[sym];
-            const totVol = item.totalVolume || 1;
-            item.topBuyers = [...item.allBuyers].sort((a,b) => b.buyQty - a.buyQty).slice(0, 5).map(b => ({
-              ...b,
-              pct: +((b.buyQty / totVol) * 100).toFixed(2)
-            }));
-            item.topSellers = [...item.allSellers].sort((a,b) => b.sellQty - a.sellQty).slice(0, 5).map(s => ({
-              ...s,
-              pct: +((s.sellQty / totVol) * 100).toFixed(2)
-            }));
-            item.topNetBuyers = [...item.allBuyers].filter(b => b.netQty > 0).sort((a,b) => b.netQty - a.netQty).slice(0, 5);
-            item.topNetSellers = [...item.allSellers].filter(s => s.netQty < 0).sort((a,b) => a.netQty - b.netQty).slice(0, 5);
-            item.topAccumulator = item.topNetBuyers[0] || null;
-            item.topDistributor = item.topNetSellers[0] || null;
-            item.concentrationPct = item.topBuyers[0]?.pct || 0;
-            item.bcr3BuyPct = +(item.topBuyers.slice(0, 3).reduce((sum, b) => sum + (b.pct || 0), 0)).toFixed(2);
+            computeSqlBrokerSummaryMetrics(marketBrokerMap[sym]);
           }
 
           memoryCache.set(cacheKey, { timestamp: now, data: marketBrokerMap });
