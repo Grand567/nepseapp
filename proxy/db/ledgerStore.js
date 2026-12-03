@@ -464,6 +464,7 @@ export class HotDiagnosticCache extends Map {
 }
 
 let _hotCacheRef = null;
+let _ledgerMutationVersion = 0;
 
 export function createRadarProxy(raw = { 1: [], 3: [], 5: [], 15: [], 30: [] }) {
   if (_hotCacheRef) _hotCacheRef._rawRadar = raw;
@@ -487,6 +488,8 @@ export function createRadarProxy(raw = { 1: [], 3: [], 5: [], 15: [], 30: [] }) 
 
 export const HOT_CACHE = {
   lastUpdatedDate: null,
+  _builtVersion: -1,
+  _buildCount: 0,
   _rawRadar: { 1: [], 3: [], 5: [], 15: [], 30: [] },
   radarByTimeframe: createRadarProxy({ 1: [], 3: [], 5: [], 15: [], 30: [] }),
   stockDiagnostics: new HotDiagnosticCache(), // Key: `${symbol}_${days}` -> Auto-fetching LRU diagnostic cache
@@ -969,6 +972,7 @@ const applyDailySummariesTransaction = db.transaction((tradeDate, stockAggMap) =
       upsertBroker.run(tradeDate, symbol, brokerId, bData.buyVol, bData.sellVol, bData.buyAmt, bData.sellAmt, bData.crossVol || 0);
     }
   }
+  _ledgerMutationVersion++;
   return count;
 });
 
@@ -1385,6 +1389,7 @@ export const ingestFloorsheetContractsTransaction = db.transaction((tradeDate, r
     }
   }
 
+  if (count > 0) _ledgerMutationVersion++;
   return count;
 });
 
@@ -1595,6 +1600,7 @@ export function seedFromSnapshotGz(force = false) {
           try { fs.unlinkSync(tempDbPath); } catch (_) {}
         }
         console.log(`[Drabyashree Ledger] Ultra-fast ATTACH restore completed in ${Date.now() - t0}ms from ${foundGz}.`);
+        _ledgerMutationVersion++;
         if (global.gc) {
           try { global.gc(); } catch (_) {}
         }
@@ -1660,6 +1666,7 @@ export function seedFromSnapshotGz(force = false) {
 
     const t0 = Date.now();
     restoreTx();
+    _ledgerMutationVersion++;
     console.log(
       `[Drabyashree Ledger] Successfully restored and merged ${stockSummaries.length} summaries and ${brokerLedger.length} broker rows from snapshot in ${Date.now() - t0}ms.`
     );
@@ -1811,9 +1818,29 @@ export function getLedgerStatusInfo(forceRefresh = false) {
  * Rebuilds the in-memory 1D, 5D, 15D, and 30D precomputed snapshots.
  * Computes all 4 horizons for all ~250 NEPSE stocks in ~40ms total and stores them in RAM.
  */
+function isRenderMemoryConstrained() {
+  return Boolean(
+    process.env.RENDER ||
+    process.env.RENDER_SERVICE_ID ||
+    process.env.RENDER_EXTERNAL_URL ||
+    process.env.ENFORCE_RENDER_MEMORY_GUARD === '1'
+  );
+}
+
 let activeRebuildPromise = null;
-export async function rebuildHotCache() {
+export async function rebuildHotCache(options = {}) {
+  const force = Boolean(options?.force);
   if (activeRebuildPromise) return activeRebuildPromise;
+  if (
+    !force &&
+    HOT_CACHE.lastUpdatedDate &&
+    HOT_CACHE.stockDiagnostics.size > 0 &&
+    HOT_CACHE._builtVersion === _ledgerMutationVersion
+  ) {
+    try { db.pragma("shrink_memory"); } catch (_) {}
+    return true;
+  }
+  const buildVersionAtStart = _ledgerMutationVersion;
   activeRebuildPromise = (async () => {
     const startTime = Date.now();
   const nowNpt = new Date(Date.now() + (5 * 60 + 45) * 60 * 1000);
@@ -1880,7 +1907,7 @@ export async function rebuildHotCache() {
     .map((r) => r.symbol)
     .filter((s) => !isNonEquityScrip(s));
 
-  const isRender = Boolean(process.env.RENDER || process.env.RENDER_SERVICE_ID);
+  const isRender = isRenderMemoryConstrained();
   const timeframes = isRender ? [1, 3] : [1, 3, 5, 15, 30];
   const maxBrokerDays = Math.max(...timeframes);
   const brokerOldestDate = dates[Math.min(dates.length - 1, maxBrokerDays - 1)] || oldestDate;
@@ -2026,6 +2053,8 @@ export async function rebuildHotCache() {
   }
 
   HOT_CACHE.lastUpdatedDate = dates[0];
+  HOT_CACHE._builtVersion = buildVersionAtStart;
+  HOT_CACHE._buildCount = (HOT_CACHE._buildCount || 0) + 1;
   HOT_CACHE.radarByTimeframe = createRadarProxy(nextRadar);
   HOT_CACHE.stockDiagnostics = nextDiagnostics;
   HOT_CACHE.earlyIgnition = earlyIgnitionList.sort((a, b) => b.ignitionScore - a.ignitionScore);
@@ -2039,7 +2068,7 @@ export async function rebuildHotCache() {
   }
 
   console.log(
-    `[Drabyashree Cache] Rebuilt 1D/3D/5D/15D/30D hot cache for ${symbols.length} stocks (${earlyIgnitionList.length} early ignition records) in ${Date.now() - startTime}ms (Session: ${dates[0]})`
+    `[Drabyashree Cache] Rebuilt ${timeframes.map((d) => `${d}D`).join('/')} hot cache for ${symbols.length} stocks (${earlyIgnitionList.length} early ignition records) in ${Date.now() - startTime}ms (Session: ${dates[0]})`
   );
 
   // 4. Rebuild Algorithmic Signal Track Record walk-forward audit
@@ -2243,13 +2272,16 @@ export function computeRadarForTimeframe(days, asOfDate = null) {
     }
   }
 
+  summariesBySymbol.clear();
+  brokersBySymDate.clear();
+
   if (requestedAsOf) {
     if (_historicalRadarCache.size >= 6) {
       const oldestKey = _historicalRadarCache.keys().next().value;
       if (oldestKey) _historicalRadarCache.delete(oldestKey);
     }
     _historicalRadarCache.set(histKey, resultList);
-  } else if (HOT_CACHE._rawRadar) {
+  } else if (HOT_CACHE._rawRadar && (!isRenderMemoryConstrained() || [1, 3].includes(targetDays))) {
     HOT_CACHE._rawRadar[targetDays] = resultList;
   }
   try { db.pragma("shrink_memory"); } catch (_) {}

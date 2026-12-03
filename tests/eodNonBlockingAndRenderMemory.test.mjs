@@ -216,4 +216,63 @@ test('getCachedRealBrokerAnalysis rejects stale prior-day 1D entries', async () 
   });
   const res = ld.getCachedRealBrokerAnalysis('JBBL', 1);
   assert.ok(res === null || String(res.businessDate || res.date || '') !== '2020-01-01');
+
+  const hc = await import(`../src/utils/historyCache.js?t=${Date.now()}`);
+  hc.brokerDataCache.set('STALETEST', {
+    symbol: 'STALETEST',
+    days: 1,
+    businessDate: '2020-01-01',
+    brokers: [{ id: '44' }]
+  });
+  assert.equal(hc.getCachedBrokerData('STALETEST'), null);
+});
+
+test('rebuildHotCache deduplicates redundant rebuilds when ledger version is unchanged', async () => {
+  const ls = await import(`../proxy/db/ledgerStore.js?t=${Date.now()}`);
+  await ls.rebuildHotCache({ force: true });
+  const countAfterFirst = Number(ls.HOT_CACHE._buildCount || 0);
+  assert.ok(countAfterFirst >= 1, 'Expected initial forced rebuild to increment _buildCount');
+
+  await ls.rebuildHotCache();
+  assert.equal(
+    Number(ls.HOT_CACHE._buildCount || 0),
+    countAfterFirst,
+    'Second back-to-back rebuildHotCache() call with no SQLite writes must be skipped'
+  );
+});
+
+test('Render memory guard skips redundant cold-boot EOD rescans and 5D proxy expansion in evaluatePortfolioShield', async () => {
+  const guard = await import(`../proxy/utils/brokerCacheGuard.mjs?t=${Date.now()}`);
+  assert.equal(typeof guard.shouldRunPostCloseHeavyScans, 'function');
+
+  // Render cold boot with session already synced in SQLite and RSS near cap skips heavy scan
+  assert.equal(
+    guard.shouldRunPostCloseHeavyScans({
+      isRenderConstrained: true,
+      alreadyInSqlite: true,
+      force: false,
+      rssMb: 255,
+      maxRssMb: 245,
+    }),
+    false
+  );
+
+  // Forced manual/cron run or fresh unsynced EOD within budget still runs
+  assert.equal(
+    guard.shouldRunPostCloseHeavyScans({
+      isRenderConstrained: true,
+      alreadyInSqlite: false,
+      force: false,
+      rssMb: 210,
+      maxRssMb: 245,
+    }),
+    true
+  );
+
+  const radarSrc = fs.readFileSync('proxy/routes/radarRoutes.js', 'utf8');
+  assert.doesNotMatch(
+    radarSrc,
+    /const radarList = HOT_CACHE\.radarByTimeframe\[validDays\]/,
+    'evaluatePortfolioShield must not trigger on-demand full-universe computeRadarForTimeframe(5) on Render via HOT_CACHE.radarByTimeframe[validDays]'
+  );
 });

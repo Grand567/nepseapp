@@ -49,7 +49,7 @@ export async function ensureCumulativeBrokerLoaded() {
   return _cumLedgerPromise;
 }
 import nepseIndexBaseline from '../data/nepse_index_baseline.json' with { type: 'json' };
-import { isMarketOpen } from './nepseCalendar.js';
+import { isMarketOpen, latestTradingSession } from './nepseCalendar.js';
 
 // Universal in-memory cache maps
 const memHistCache = new Map();
@@ -522,11 +522,16 @@ export function getCachedRealBrokerAnalysis(sym, days = 1, options = {}) {
   const key = `nepse_real_broker_${rawSym}_d${numDays}_${dateKey}_${fromKey}_${toKey}`;
 
   const is1DRequested = !isAll && numDays === 1;
+  const minClosedSession = (!isAll && !options?.date) ? latestTradingSession(new Date(), true) : '';
   const isValid1DObj = (obj) => {
     if (!obj || typeof obj !== 'object') return false;
     if (obj.timeframe === 'ALL' || obj.timeframe === 'all' || obj.isAllTime) return false;
     if (Number(obj.tradingDays || 0) > 1 || Number(obj.timeframeDays || 0) > 1) return false;
     if (obj.days && obj.days !== 1 && obj.days !== '1') return false;
+    if (minClosedSession) {
+      const objDate = String(obj.businessDate || obj.toDate || obj.date || '').slice(0, 10);
+      if (objDate && objDate < minClosedSession) return false;
+    }
     return true;
   };
 
@@ -564,7 +569,7 @@ export function getCachedRealBrokerAnalysis(sym, days = 1, options = {}) {
           if (options?.date && parsedDate && parsedDate !== options.date) {
             return null;
           }
-          if (!isAll && !options?.date && parsedDate && parsedDate < BUNDLED_BROKER_DATE) {
+          if (!isAll && !options?.date && parsedDate && (parsedDate < BUNDLED_BROKER_DATE || (minClosedSession && parsedDate < minClosedSession))) {
             return null;
           }
           memBrokerCache.set(key, parsed);
@@ -633,6 +638,13 @@ export function getCachedBrokerData(symbol) {
     if (fallback) {
       brokerDataCache.set(key, fallback);
       res = fallback;
+    }
+  }
+  if (res) {
+    const minClosedSession = latestTradingSession(new Date(), true);
+    const resDate = String(res.businessDate || res.toDate || res.date || '').slice(0, 10);
+    if (isMarketOpen() || (minClosedSession && resDate && resDate < minClosedSession)) {
+      res = null;
     }
   }
 

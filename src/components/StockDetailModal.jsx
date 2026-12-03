@@ -4047,8 +4047,8 @@ export default function StockDetailModal({
                 if (activeTab === 'floorsheet') {
                   fetchFloorsheetData(floorsheetPage, { refresh: true });
                 }
-                if (activeTab === 'broker_analysis') {
-                  fetchBrokerAnalysisData(brokerDays, brokerDate);
+                if (activeTab === 'overview' || activeTab === 'broker_analysis' || activeTab === 'depth_broker') {
+                  fetchBrokerAnalysisData(brokerDays, brokerDate, { refresh: true });
                 }
               } catch (_) {}
             }}

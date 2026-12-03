@@ -3653,6 +3653,12 @@ export async function dispatchScheduledTwoPillarQuantAlert({ targetDate = null }
 export async function select5StepSwingPicks(opts = {}) {
   await ensureTodaySessionIngested();
   try {
+    const isRenderConstrained = Boolean(
+      process.env.RENDER ||
+      process.env.RENDER_SERVICE_ID ||
+      process.env.RENDER_EXTERNAL_URL ||
+      process.env.ENFORCE_RENDER_MEMORY_GUARD === '1'
+    );
     const [{ db, rebuildHotCache, getScripVolumeProfile, getSmartMoneyAggregatedFlow }, { computeStockFeatures }, { evaluatePortfolioShield }] =
       await Promise.all([
         import('./db/ledgerStore.js'),
@@ -3675,6 +3681,7 @@ export async function select5StepSwingPicks(opts = {}) {
 
     if (latestDates.length > 0) {
       const pl = latestDates.map(() => '?').join(',');
+      const accumLimit = isRenderConstrained ? 40 : 100;
       const topAccumScrips = db
         .prepare(
           `SELECT symbol, broker_id as lead_broker_id, SUM(buy_vol - sell_vol) as net_vol, SUM(buy_amt)/SUM(buy_vol) as broker_vwap 
@@ -3683,7 +3690,7 @@ export async function select5StepSwingPicks(opts = {}) {
            GROUP BY symbol, broker_id 
            HAVING net_vol >= 15000 
            ORDER BY net_vol DESC 
-           LIMIT 100`
+           LIMIT ${accumLimit}`
         )
         .all(...latestDates);
 
@@ -3777,7 +3784,20 @@ export async function select5StepSwingPicks(opts = {}) {
       LIMIT 55
     `);
 
-    for (const sig of openSignals) {
+    for (let sigIdx = 0; sigIdx < openSignals.length; sigIdx++) {
+      const sig = openSignals[sigIdx];
+      if (sigIdx > 0 && sigIdx % 4 === 0) {
+        await new Promise((r) => setImmediate(r));
+      }
+      if (isRenderConstrained && sigIdx > 0 && sigIdx % 12 === 0) {
+        try { db.pragma('shrink_memory'); } catch (_) {}
+        if (global.gc) { try { global.gc(); } catch (_) {} }
+        const curRssMb = process.memoryUsage().rss / (1024 * 1024);
+        if (curRssMb > 275) {
+          console.warn(`[TelegramNotifier] Stopping 5-Step swing loop early at ${sigIdx}/${openSignals.length} (rss=${curRssMb.toFixed(1)}MB) to protect Render 512MB RAM.`);
+          break;
+        }
+      }
       const sym = String(sig.symbol || '').toUpperCase().trim();
       if (!sym) continue;
 
@@ -3807,7 +3827,7 @@ export async function select5StepSwingPicks(opts = {}) {
       // Step 1 & 3 Technicals + Volume Profile POC + Portfolio Broker Shield
       const feat = await computeStockFeatures(sym, 50, { symbol: sym, ltp });
       const vp = getScripVolumeProfile(sym, 30);
-      const shieldRes = evaluatePortfolioShield([{ symbol: sym, qty: 100, buyPrice: ltp }], 5);
+      const shieldRes = evaluatePortfolioShield([{ symbol: sym, qty: 100, buyPrice: ltp }], 5, { includeRotations: false });
       const shieldItem = shieldRes?.items?.[0] || {};
 
       const ema50 = Number(feat?.ema50 || 0);

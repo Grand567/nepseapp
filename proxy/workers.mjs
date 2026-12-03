@@ -32,7 +32,7 @@ import { runCalendarGuardedDailyTransition } from './utils/rollingLedgerEngine.m
 import { compileTodayStaticAnalytics, initTodayTickStream, tickEventEmitter } from './utils/todayDataEngine.mjs';
 import { compileHistoricalSubfiles } from './utils/historicalSubfilesEngine.mjs';
 import { shouldWriteLatestBrokerMatrixSnapshot, readExistingSnapshotBusinessDate, atomicWriteFileSync } from './utils/snapshotGuard.mjs';
-import { shouldCompileStaticSubfiles } from './utils/brokerCacheGuard.mjs';
+import { shouldCompileStaticSubfiles, shouldRunPostCloseHeavyScans } from './utils/brokerCacheGuard.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -677,7 +677,16 @@ export async function runPostMarketCloseAnalysis(force = false) {
     // so Render 512MB memory limits never starve post-market Telegram notifications.
     const yieldRender = (ms = 2000) => new Promise((r) => setTimeout(r, IS_RENDER_CONSTRAINED ? ms : 20));
     await yieldRender(1500);
-    if (force || !hasSwingDispatchedForDate(targetDate)) {
+    const preScanMem = checkRenderMemoryBudget('PostMarket:preScan');
+    const allowHeavyScans = shouldRunPostCloseHeavyScans({
+      isRenderConstrained: IS_RENDER_CONSTRAINED,
+      alreadyInSqlite,
+      force,
+      rssMb: preScanMem.rssMb,
+      maxRssMb: 245,
+    });
+
+    if (allowHeavyScans && (force || !hasSwingDispatchedForDate(targetDate))) {
       const swingRes = await run5StepSwingSelectionAndDispatch({ onTrackHolding: trackCustomHolding }).catch(e => {
         console.warn('[Post-Market Worker] 5-Step Swing dispatch notice:', e.message);
         return null;
@@ -712,10 +721,17 @@ export async function runPostMarketCloseAnalysis(force = false) {
           });
         } catch (_) {}
       }
+      if (IS_RENDER_CONSTRAINED) {
+        try { db?.pragma?.('shrink_memory'); } catch (_) {}
+        if (global.gc) { try { global.gc(); } catch (_) {} }
+      }
+      await yieldRender(1500);
+    } else if (!allowHeavyScans) {
+      console.log(`[Post-Market Worker] Skipping heavy swing/selection scan on Render (alreadyInSqlite=${alreadyInSqlite}, rss=${preScanMem.rssMb.toFixed(1)}MB).`);
     }
 
     // Daily 4-Gate Stock Selection Guide EOD Notification (Selected Pick or Explicit Hold-Cash Alert)
-    if (force || !hasSelectionGuideDispatchedForDate(targetDate)) {
+    if (allowHeavyScans && (force || !hasSelectionGuideDispatchedForDate(targetDate))) {
       let liveIndexQuote = null;
       try {
         let idx = _getCache ? _getCache('market-indices') : null;
@@ -737,11 +753,23 @@ export async function runPostMarketCloseAnalysis(force = false) {
       await dispatchScheduledTwoPillarQuantAlert({ targetDate }).catch(e =>
         console.warn('[Post-Market Worker] Two-Pillar Quant dispatch notice:', e.message)
       );
+      if (IS_RENDER_CONSTRAINED) {
+        try { db?.pragma?.('shrink_memory'); } catch (_) {}
+        if (global.gc) { try { global.gc(); } catch (_) {} }
+      }
     }
 
-    // Run lightweight post-market prime-pick scan only if memory budget permits
+    // Run lightweight post-market prime-pick scan only if memory budget permits and not already synced on Render
     await yieldRender(2000);
-    if (checkRenderMemoryBudget('PrimePickWorker:pre').ok) {
+    const postSwingMem = checkRenderMemoryBudget('PrimePickWorker:pre');
+    if (postSwingMem.ok && shouldRunPostCloseHeavyScans({
+      isRenderConstrained: IS_RENDER_CONSTRAINED,
+      alreadyInSqlite,
+      force,
+      rssMb: postSwingMem.rssMb,
+      maxRssMb: 235,
+      skipSyncedOnRender: true,
+    })) {
       await runFullUniversePrimePick();
     }
 
@@ -1187,12 +1215,12 @@ export function startWorkers() {
       // STRICT TIMING: Run AFTER market close (>= 15:15 NPT on Monday to Friday, excl. holidays)
       // Once analyzed, remains locked for sessionDate until next trading session.
       if (kt.isEodWindow) {
-        if (lastPostMarketSessionAnalyzed !== sessionDate || !hasSwingDispatchedForDate(sessionDate)) {
+        if (lastPostMarketSessionAnalyzed !== sessionDate || (!IS_RENDER_CONSTRAINED && !hasSwingDispatchedForDate(sessionDate))) {
           runPostMarketCloseAnalysis();
-        } else if (!hasSelectionGuideDispatchedForDate(sessionDate)) {
+        } else if (!IS_RENDER_CONSTRAINED && !hasSelectionGuideDispatchedForDate(sessionDate)) {
           dispatchScheduledDailySelectionGuide({ targetDate: sessionDate }).catch(() => {});
         }
-        if (!hasTwoPillarDispatchedForDate(sessionDate)) {
+        if (!IS_RENDER_CONSTRAINED && !hasTwoPillarDispatchedForDate(sessionDate)) {
           dispatchScheduledTwoPillarQuantAlert({ targetDate: sessionDate }).catch(() => {});
         }
       }
@@ -1268,6 +1296,9 @@ export function startWorkers() {
     try {
       if (checkRenderMemoryBudget('InitialNewsIpoCheck').ok) {
         await runNewsAndIpoCheck();
+        if (IS_RENDER_CONSTRAINED && global.gc) {
+          try { global.gc(); } catch (_) {}
+        }
       }
     } catch (_) {}
   }, 60000);
@@ -1280,6 +1311,11 @@ export function startWorkers() {
         const kt = getKathmanduTradingStatus();
         const status = getDetailedMarketStatus();
         const sessionDate = kt.isTradingDay ? kt.dateIso : (status.lastClosedSessionDate || status.targetSessionDate || kt.dateIso);
+        if (IS_RENDER_CONSTRAINED && status.nptTotalMinutes >= 990 && isSessionPreSyncedInSqlite(db, sessionDate)) {
+          lastPostMarketSessionAnalyzed = sessionDate;
+          console.log(`[Post-Market Worker] Session ${sessionDate} already settled in SQLite on cold boot (${status.nptTotalMinutes}m NPT) — skipping heavy EOD rescan.`);
+          return;
+        }
         if (kt.isEodWindow && lastPostMarketSessionAnalyzed !== sessionDate) {
           await runPostMarketCloseAnalysis();
         }

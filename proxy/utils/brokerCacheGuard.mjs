@@ -58,3 +58,22 @@ export function shouldCompileStaticSubfiles(env = process.env) {
   if (env?.NEPSE_SKIP_STATIC_SUBFILES === '1') return false;
   return !Boolean(env?.RENDER || env?.RENDER_SERVICE_ID || env?.RENDER_EXTERNAL_URL || env?.ENFORCE_RENDER_MEMORY_GUARD === '1');
 }
+
+/**
+ * Decides whether heavy post-close analytical scans (5-step swing, selection guide,
+ * prime pick) should execute inside Render's 512MB container without risking OOM.
+ */
+export function shouldRunPostCloseHeavyScans({
+  isRenderConstrained = false,
+  alreadyInSqlite = false,
+  force = false,
+  rssMb = 0,
+  maxRssMb = 245,
+  skipSyncedOnRender = false,
+} = {}) {
+  if (force) return true;
+  if (!isRenderConstrained) return true;
+  if (Number.isFinite(Number(rssMb)) && Number(rssMb) > maxRssMb) return false;
+  if (alreadyInSqlite && skipSyncedOnRender) return false;
+  return true;
+}

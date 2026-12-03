@@ -688,10 +688,24 @@ router.get("/stocks/:symbol/ledger-telemetry", async (req, res) => {
  * HOT_CACHE microstructure, operator profit margins, syndicate accumulation,
  * and capital rotation outflows/inflows.
  */
-export function evaluatePortfolioShield(itemsInput, rawDays = 30) {
+export function evaluatePortfolioShield(itemsInput, rawDays = 30, options = {}) {
   const validDays = resolveValidTimeframe(rawDays, 30);
   const items = Array.isArray(itemsInput) ? itemsInput : [];
-  const { capitalRotations } = computeCapitalRotations(validDays);
+  const { includeRotations = true } = options || {};
+  const isRenderConstrained = Boolean(
+    process.env.RENDER ||
+    process.env.RENDER_SERVICE_ID ||
+    process.env.RENDER_EXTERNAL_URL ||
+    process.env.ENFORCE_RENDER_MEMORY_GUARD === '1'
+  );
+  let capitalRotations = [];
+  if (includeRotations) {
+    const rawUniverse = HOT_CACHE._rawRadar?.[validDays];
+    const universeOverride = (isRenderConstrained && (!Array.isArray(rawUniverse) || rawUniverse.length === 0))
+      ? (HOT_CACHE._rawRadar?.[3] || HOT_CACHE._rawRadar?.[1] || [])
+      : null;
+    ({ capitalRotations } = computeCapitalRotations(validDays, "ALL", universeOverride));
+  }
 
   const evaluatedItems = [];
   const rotationAlertsSet = new Set();
@@ -757,9 +771,14 @@ export function evaluatePortfolioShield(itemsInput, rawDays = 30) {
       } catch (_) {}
     }
 
-    // Fallback to stock in radarByTimeframe if diagnostics map miss
+    // Fallback to stock in already-warmed radar cache if diagnostics map miss (never trigger heavy full-universe 5D proxy expansion on Render)
     if (!diag) {
-      const radarList = HOT_CACHE.radarByTimeframe[validDays] || HOT_CACHE.radarByTimeframe[30] || [];
+      const rawRadar = HOT_CACHE._rawRadar || {};
+      const radarList = (rawRadar[validDays] && rawRadar[validDays].length > 0)
+        ? rawRadar[validDays]
+        : ((rawRadar[30] && rawRadar[30].length > 0)
+          ? rawRadar[30]
+          : (rawRadar[3] || rawRadar[1] || []));
       diag = radarList.find(s => s.symbol === sym) || null;
     }
     if (!diag30) diag30 = diag;
