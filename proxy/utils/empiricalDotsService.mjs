@@ -879,10 +879,163 @@ export function reconcileEmpiricalDotSignals(options = {}) {
       tpPx, trArmPx, trDrop, slPx, maxHold, useBe, beArmPx, beStopPx
     );
     openSymbolSet.add(sig.symbol);
-    opened.push({ symbol: sig.symbol, entryDate: asOfDate, entryPrice: entryPx, convictionTier: tier, matchedPatterns: sig.matchedPatterns || [], dotScore: sig.dotScore });
+    opened.push({
+      symbol: sig.symbol,
+      entryDate: asOfDate,
+      entryPrice: entryPx,
+      convictionTier: tier,
+      matchedPatterns: sig.matchedPatterns || [],
+      dotScore: sig.dotScore,
+      historicalWinRatePct: sig.historicalWinRatePct,
+      expectedMeanPct: sig.expectedMeanPct,
+      tradePlan: plan,
+    });
   }
 
   return { asOfDate, opened, closed, ratchetArmedEvents };
+}
+
+function escapeTgHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function fmtNum(v, digits = 1) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n.toFixed(digits) : 'N/A';
+}
+
+/**
+ * Formats the highest-winrate Empirical Dot Predictor models (A+ VCP 90.9%, Combo B3 75% OOS,
+ * M1 Core 79.3%, N1 Pullback, VCP All-Weather, H2 Stealth Radar) into a concise Telegram HTML briefing.
+ */
+export function formatEmpiricalDotsTelegramSummary(snapshot, options = {}) {
+  const limit = Math.max(1, Math.min(10, Number(options.limit) || 6));
+  if (!snapshot || !snapshot.success) {
+    return `⚠️ <b>EMPIRICAL DOT PREDICTOR</b>\nNo empirical dot snapshot is available right now. Run EOD sync or retry shortly.`;
+  }
+
+  const asOf = escapeTgHtml(snapshot.asOfDate || 'Latest');
+  const regime = escapeTgHtml(snapshot.marketRegime || 'NEUTRAL');
+  const nepsePx = snapshot.nepseClose ? ` • NEPSE: ${fmtNum(snapshot.nepseClose, 2)}` : '';
+  const summary = snapshot.summary || {};
+
+  const lines = [
+    `🧬 <b>EMPIRICAL DOT PREDICTOR (v3 • Combo B3/A1)</b>`,
+    `<i>Date: ${asOf} • Regime: ${regime}${nepsePx}</i>`,
+    `<i>Scanned: ${summary.scannedCount || 0} | A+: ${summary.aPlusCount || 0} | Strong Buy: ${summary.strongBuyCount || 0} | Buy Setup: ${summary.buySetupCount || 0}</i>`,
+    `──────────────────────────`,
+  ];
+
+  const allTop = Array.isArray(snapshot.topSignals) ? snapshot.topSignals : [];
+  const highWinrate = allTop.filter((s) => s.convictionTier === 'A+' || s.convictionTier === 'A');
+  const displayList = (highWinrate.length > 0 ? highWinrate : allTop).slice(0, limit);
+
+  if (displayList.length === 0) {
+    lines.push(
+      `🛡️ <b>Capital Preservation Active:</b> Zero scrips cleared A+ VCP (90.9% WR), Combo B3 (75.0% OOS WR), or Combo A1 gates today.`
+    );
+  } else {
+    lines.push(
+      highWinrate.length > 0
+        ? `🏆 <b>HIGHEST-WINRATE SETUPS (Tier A+ / A):</b>`
+        : `📈 <b>TOP QUALIFIED SETUPS (Tier B):</b>`
+    );
+    displayList.forEach((s, idx) => {
+      const tier = escapeTgHtml(s.convictionTier || 'B');
+      const patterns = (s.matchedPatterns || []).slice(0, 3).map(escapeTgHtml).join(', ') || 'CORE';
+      const tp = s.tradePlan || {};
+      const wr = fmtNum(s.historicalWinRatePct, 1);
+      const mean = Number.isFinite(Number(s.expectedMeanPct)) ? `${Number(s.expectedMeanPct) >= 0 ? '+' : ''}${fmtNum(s.expectedMeanPct, 1)}%` : 'N/A';
+      const bcr3 = fmtNum(s.broker?.bcr3Net3Pct, 1);
+      const ret = fmtNum(s.broker?.whaleRetentionPct, 0);
+      lines.push(
+        `\n<b>#${idx + 1} <code>$${escapeTgHtml(s.symbol)}</code> [Tier ${tier}] — ${wr}% WR (Mean ${mean})</b>\n` +
+        `• LTP: Rs. ${fmtNum(s.ltp, 2)} | Score: ${s.dotScore ?? 0}/100 | 3d BCR3: ${bcr3}% | Ret: ${ret}%\n` +
+        `• Models: <code>${patterns}</code>\n` +
+        `• Plan: Chase &le; ${fmtNum(tp.chaseCapPrice, 1)} | TP: ${fmtNum(tp.targetPrice, 1)} | Trail: ${fmtNum(tp.trailArmPrice, 1)} (-${fmtNum(tp.trailDropPct, 1)}%) | SL: ${fmtNum(tp.stopLoss, 1)}`
+      );
+    });
+  }
+
+  const stealth = Array.isArray(snapshot.stealthRadar) ? snapshot.stealthRadar.slice(0, 3) : [];
+  if (stealth.length > 0) {
+    lines.push(`\n🥷 <b>H2 Stealth Radar (50.0% OOS WR, Early 3–5d Whale):</b>`);
+    for (const r of stealth) {
+      lines.push(
+        `• <code>$${escapeTgHtml(r.symbol)}</code> Rs. ${fmtNum(r.ltp, 2)} | 5d BCR3: ${fmtNum(r.broker?.bcr3Net5Pct, 1)}% | Repeat Top1: ${r.broker?.repeatTop1Count5 ?? 0}x`
+      );
+    }
+  }
+
+  const traps = Array.isArray(snapshot.trapWarnings) ? snapshot.trapWarnings.slice(0, 4).map((t) => escapeTgHtml(t.symbol)) : [];
+  const exits = Array.isArray(snapshot.distributionWarnings) ? snapshot.distributionWarnings.slice(0, 4).map((d) => escapeTgHtml(d.symbol)) : [];
+  if (traps.length > 0 || exits.length > 0) {
+    lines.push(`──────────────────────────`);
+    if (traps.length > 0) lines.push(`⚠️ <b>Trap Spikes (Avoid Chasing):</b> ${traps.join(', ')}`);
+    if (exits.length > 0) lines.push(`🚨 <b>Whale Dump Exits:</b> ${exits.join(', ')}`);
+  }
+
+  lines.push(`\n💡 <i>Inspect any stock: <code>/dots SYMBOL</code> • Track: <code>/track SYMBOL</code></i>`);
+  return lines.join('\n');
+}
+
+/**
+ * Formats a single-stock Empirical Dot Predictor audit card for `/dots SYMBOL`.
+ */
+export function formatEmpiricalDotSingleSymbolTelegram(result) {
+  if (!result || !result.found || !result.prediction) {
+    const sym = escapeTgHtml(result?.symbol || 'SYMBOL');
+    return `❌ No Empirical Dot profile found for <b>${sym}</b>.`;
+  }
+  const p = result.prediction;
+  const tp = p.tradePlan || {};
+  const patterns = (p.matchedPatterns || []).map(escapeTgHtml).join(', ') || 'None';
+  const lines = [
+    `🧬 <b>EMPIRICAL DOT AUDIT: <code>$${escapeTgHtml(p.symbol)}</code></b>`,
+    `<i>As Of: ${escapeTgHtml(p.date || result.asOfDate || 'Latest')} • Regime: ${escapeTgHtml(result.marketRegime || 'NEUTRAL')}</i>`,
+    `──────────────────────────`,
+    `• <b>Stance:</b> <b>${escapeTgHtml(p.stance)}</b> (Tier <b>${escapeTgHtml(p.convictionTier)}</b>) • Score: <b>${p.dotScore ?? 0}/100</b>`,
+    `• <b>Calibrated Win Rate:</b> <b>${fmtNum(p.historicalWinRatePct, 1)}%</b> (Mean: ${Number(p.expectedMeanPct) >= 0 ? '+' : ''}${fmtNum(p.expectedMeanPct, 1)}%)`,
+    `• <b>Matched Models:</b> <code>${patterns}</code>`,
+    `• <b>Broker Flow:</b> 3d BCR3 ${fmtNum(p.broker?.bcr3Net3Pct, 1)}% | 10d ${fmtNum(p.broker?.bcr3Net10Pct, 1)}% | Ret ${fmtNum(p.broker?.whaleRetentionPct, 0)}% | HHI ${fmtNum(p.broker?.buyerSellerHhiRatio, 2)}x`,
+    `• <b>Execution Plan:</b> LTP Rs. ${fmtNum(p.ltp, 2)} | Chase &le; ${fmtNum(tp.chaseCapPrice, 1)} | TP ${fmtNum(tp.targetPrice, 1)} | Trail ${fmtNum(tp.trailArmPrice, 1)} (-${fmtNum(tp.trailDropPct, 1)}%) | SL ${fmtNum(tp.stopLoss, 1)} (${tp.maxHoldDays || 45}d)`,
+  ];
+  if (Array.isArray(p.vetoReasons) && p.vetoReasons.length > 0) {
+    lines.push(`⛔ <b>Vetoes:</b> ${p.vetoReasons.map(escapeTgHtml).join(' | ')}`);
+  }
+  if (p.isTrapSpike) {
+    lines.push(`⚠️ <b>Trap Spike Warning:</b> Price spike without fresh 1d institutional buying.`);
+  }
+  return lines.join('\n');
+}
+
+/**
+ * Broadcasts the high-winrate Empirical Dot Predictor summary to Telegram if configured & enabled.
+ */
+export async function dispatchEmpiricalDotsSummaryToTelegram(snapshotOrNull = null, options = {}) {
+  const getStatus = options.getStatus || getTelegramStatus;
+  const sendMessage = options.sendMessage || sendTelegramMessage;
+  try {
+    const tg = getStatus();
+    if (!tg?.isConfigured || !tg?.enabled) return { sent: false, reason: 'telegram_disabled' };
+
+    const snapshot = snapshotOrNull || getEmpiricalDotsSnapshotWithFallback({ forceRefresh: Boolean(options.forceRefresh) });
+    const message = formatEmpiricalDotsTelegramSummary(snapshot, options);
+    const sendOpts = options.chatId ? { chatId: options.chatId } : {};
+    const res = await sendMessage(message, sendOpts);
+    return {
+      sent: res?.success !== false,
+      asOfDate: snapshot?.asOfDate || null,
+      aPlusCount: snapshot?.summary?.aPlusCount || 0,
+      strongBuyCount: snapshot?.summary?.strongBuyCount || 0,
+    };
+  } catch (err) {
+    return { sent: false, error: err?.message || 'dispatch_failed' };
+  }
 }
 
 /**
@@ -899,8 +1052,13 @@ export async function dispatchEmpiricalDotTelegramAlerts(reconcileResult, option
     if (!tg?.isConfigured || !tg?.enabled) return { sent: 0 };
 
     for (const op of (reconcileResult.opened || []).filter((x) => x.convictionTier === 'A+' || x.convictionTier === 'A').slice(0, 4)) {
+      const wrText = Number.isFinite(Number(op.historicalWinRatePct)) ? ` | WR: ${Number(op.historicalWinRatePct).toFixed(1)}%` : '';
+      const tp = op.tradePlan || {};
+      const planText = Number.isFinite(Number(tp.targetPrice))
+        ? `\nTP: Rs. ${tp.targetPrice} | Trail: Rs. ${tp.trailArmPrice} | SL: Rs. ${tp.stopLoss}`
+        : '';
       await sendMessage(
-        `🧬 <b>Empirical Dot ${op.convictionTier} Entry: ${op.symbol}</b>\nEntry: Rs. ${op.entryPrice} | Patterns: ${(op.matchedPatterns || []).join(', ')} | Score: ${op.dotScore}/100`
+        `🧬 <b>Empirical Dot ${escapeTgHtml(op.convictionTier)} Entry: ${escapeTgHtml(op.symbol)}</b>\nEntry: Rs. ${op.entryPrice} | Patterns: ${(op.matchedPatterns || []).map(escapeTgHtml).join(', ')} | Score: ${op.dotScore}/100${wrText}${planText}`
       ).catch(() => {});
       sent++;
     }

@@ -55,6 +55,12 @@ import {
   formatTwoPillarTelegramHtml,
   isSuppressedLegacyStrategy,
 } from './utils/twoPillarQuantEngine.mjs';
+import {
+  getEmpiricalDotsSnapshotWithFallback,
+  getEmpiricalDotForSymbol,
+  formatEmpiricalDotsTelegramSummary,
+  formatEmpiricalDotSingleSymbolTelegram,
+} from './utils/empiricalDotsService.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -5209,6 +5215,7 @@ export async function handleTelegramCommand(text, {
       `I monitor NEPSE institutional accumulation and send high-conviction max-profit setups directly to your lockscreen!`,
       ``,
       `<b>⚡ Quick Commands to Send:</b>`,
+      `• <code>/dots</code> — Empirical Dot Predictor v3 (90.9% A+ VCP / 75.0% Combo B3 OOS WR)`,
       `• <code>/sniper</code> — Dual-Tier Unbiased Sniper Buys (87.5% Tier-1 / 75.0% Combined WR — Top Execution Channel)`,
       `• <code>/guide</code> or <code>/selection</code> — 4-Gate Daily Stock Selection Guide (Selected Pick or Cash Defense)`,
       `• <code>/swing</code> or <code>/top5</code> — #1 Curated Setup (Auto-arms Exit Guard ONLY on Sniper Clears; Watchlist Otherwise)`,
@@ -5234,6 +5241,7 @@ export async function handleTelegramCommand(text, {
       `I monitor NEPSE institutional accumulation and send high-conviction max-profit setups directly to your lockscreen!`,
       ``,
       `👑 <b>Automated Daily Selection &amp; Dual-Tier Sniper:</b>`,
+      `• <code>/dots</code> or <code>/dots SYMBOL</code>: Empirical Dot Predictor v3 — A+ VCP (90.9% WR), Combo B3 (75.0% OOS WR), M1 Core (79.3% WR) &amp; H2 Stealth Radar`,
       `• <code>/sniper</code> (<code>/dualtier</code>): Top EOD Execution Channel — Tier-1 Sniper (87.5% WR, 6.68x PF) &amp; Combined Dual-Tier (75.0% WR, 4.71x PF)`,
       `• <code>/guide</code> or <code>/selection</code>: Daily 4-Gate Stock Selection Guide (Regime + Score/10 + 5 Ignition Triggers + Cash Defense on 0-Match Days)`,
       `• <code>/swing</code> or <code>/top5</code>: #1 Curated Setup &amp; Backup Watchlist Slate (Auto-arms Exit Guard ONLY on Dual-Tier Clears; Watchlist Only otherwise)`,
@@ -5288,6 +5296,31 @@ export async function handleTelegramCommand(text, {
   ) {
     const swingRes = await run5StepSwingSelectionAndDispatch({ onTrackHolding, chatId });
     return swingRes.telegramResult;
+  }
+
+  // 2.2.4 EMPIRICAL DOT PREDICTOR v3 (/dots, /dots SYMBOL, /empirical, /combob3, /aplus, /vcp)
+  if (
+    lower === '/dots' || lower === 'dots' ||
+    lower.startsWith('/dots ') || lower.startsWith('dots ') ||
+    lower === '/empirical' || lower === 'empirical' ||
+    lower.startsWith('/empirical ') ||
+    lower === '/empiricaldots' || lower === '/combob3' || lower === '/b3' ||
+    lower === '/aplus' || lower === '/vcp'
+  ) {
+    const parts = text.trim().split(/\s+/);
+    const symArg = parts.length > 1 ? parts[1].replace(/[^A-Za-z0-9]/g, '').toUpperCase() : '';
+    if (symArg) {
+      const single = getEmpiricalDotForSymbol(symArg, {
+        staticFallbackPath: path.resolve(__dirname, '../public/data/empirical_dots_latest.json'),
+      });
+      const msg = formatEmpiricalDotSingleSymbolTelegram(single);
+      return await sendTelegramMessage(msg, { chatId });
+    }
+    const snapshot = getEmpiricalDotsSnapshotWithFallback({
+      staticFallbackPath: path.resolve(__dirname, '../public/data/empirical_dots_latest.json'),
+    });
+    const msg = formatEmpiricalDotsTelegramSummary(snapshot);
+    return await sendTelegramMessage(msg, { chatId });
   }
 
   // 2.2.5 DUAL-TIER UNBIASED SNIPER RADAR (/sniper, /dualtier, /tier1)

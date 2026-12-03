@@ -13,6 +13,9 @@ import {
   getEmpiricalDotTrackerSummary,
   exportEmpiricalDotTrackerSnapshot,
   dispatchEmpiricalDotTelegramAlerts,
+  formatEmpiricalDotsTelegramSummary,
+  formatEmpiricalDotSingleSymbolTelegram,
+  dispatchEmpiricalDotsSummaryToTelegram,
   clearEmpiricalDotsCache,
 } from '../proxy/utils/empiricalDotsService.mjs';
 
@@ -499,4 +502,75 @@ test('dispatchEmpiricalDotTelegramAlerts safely handles empty, unconfigured, and
   assert.equal(sampleRes.sent, 3);
   assert.equal(sentMsgs.length, 2);
   assert.equal(sentExits.length, 1);
+});
+
+test('formatEmpiricalDotsTelegramSummary & dispatchEmpiricalDotsSummaryToTelegram prioritize A+/A high-winrate models and support single-symbol cards', async () => {
+  const sampleSnapshot = {
+    success: true,
+    asOfDate: '2026-12-02',
+    marketRegime: 'BULL',
+    nepseClose: 2680.5,
+    summary: { scannedCount: 220, aPlusCount: 1, strongBuyCount: 2, buySetupCount: 1, stealthRadarCount: 1, trapWarningCount: 1 },
+    topSignals: [
+      {
+        symbol: 'SHIVM',
+        ltp: 540,
+        stance: 'STRONG_BUY',
+        convictionTier: 'A+',
+        dotScore: 91,
+        historicalWinRatePct: 90.9,
+        expectedMeanPct: 9.3,
+        matchedPatterns: ['A_PLUS_VCP_CORE', 'M1_CORE_DOTS'],
+        broker: { bcr3Net3Pct: 14.2, whaleRetentionPct: 96.5 },
+        tradePlan: { chaseCapPrice: 561.6, targetPrice: 621, trailArmPrice: 585.9, trailDropPct: 4.5, stopLoss: 491.4, maxHoldDays: 45 },
+      },
+      {
+        symbol: 'NABIL',
+        ltp: 520,
+        stance: 'STRONG_BUY',
+        convictionTier: 'A',
+        dotScore: 82,
+        historicalWinRatePct: 79.3,
+        expectedMeanPct: 5.7,
+        matchedPatterns: ['M1_CORE_DOTS'],
+        broker: { bcr3Net3Pct: 8.5, whaleRetentionPct: 88.0 },
+        tradePlan: { chaseCapPrice: 540.8, targetPrice: 613.6, trailArmPrice: 572, trailDropPct: 5.0, stopLoss: 473.2, maxHoldDays: 50 },
+      },
+    ],
+    stealthRadar: [
+      { symbol: 'GHL', ltp: 280, historicalWinRatePct: 50.0, matchedPatterns: ['H2_REPEAT_WHALE'], broker: { bcr3Net5Pct: 16.4, repeatTop1Count5: 3 } },
+    ],
+    distributionWarnings: [{ symbol: 'DISTX' }],
+    trapWarnings: [{ symbol: 'TRAPX' }],
+  };
+
+  const html = formatEmpiricalDotsTelegramSummary(sampleSnapshot);
+  assert.match(html, /EMPIRICAL DOT PREDICTOR/i);
+  assert.match(html, /SHIVM/);
+  assert.match(html, /90\.9% WR/);
+  assert.match(html, /A_PLUS_VCP_CORE/);
+  assert.match(html, /NABIL/);
+  assert.match(html, /79\.3% WR/);
+  assert.match(html, /GHL/);
+  assert.match(html, /TRAPX/);
+
+  const singleHtml = formatEmpiricalDotSingleSymbolTelegram({ found: true, symbol: 'SHIVM', prediction: sampleSnapshot.topSignals[0] });
+  assert.match(singleHtml, /SHIVM/);
+  assert.match(singleHtml, /90\.9%/);
+  assert.match(singleHtml, /585\.9/);
+
+  const sent = [];
+  const res = await dispatchEmpiricalDotsSummaryToTelegram(sampleSnapshot, {
+    getStatus: () => ({ isConfigured: true, enabled: true }),
+    sendMessage: async (msg, opts) => { sent.push({ msg, opts }); return { success: true }; },
+    chatId: '12345',
+  });
+  assert.equal(res.sent, true);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].opts.chatId, '12345');
+
+  const disabled = await dispatchEmpiricalDotsSummaryToTelegram(sampleSnapshot, {
+    getStatus: () => ({ isConfigured: false, enabled: false }),
+  });
+  assert.equal(disabled.sent, false);
 });

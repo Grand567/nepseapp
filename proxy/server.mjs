@@ -40,7 +40,16 @@ import signalTrackRecordRouter from './routes/signalTrackRecordRoutes.mjs';
 import { dataFreshnessTracker } from './utils/dataFreshnessTracker.mjs';
 import { shouldWriteLatestBrokerMatrixSnapshot, readExistingSnapshotBusinessDate, atomicWriteFile, atomicWriteFileSync } from './utils/snapshotGuard.mjs';
 import { loadLocalNepseIndexHistory } from './utils/nepseIndexFallback.mjs';
-import { getEmpiricalDotsSnapshotWithFallback, getEmpiricalDotForSymbol, reconcileEmpiricalDotSignals, getEmpiricalDotTrackerSummary, dispatchEmpiricalDotTelegramAlerts } from './utils/empiricalDotsService.mjs';
+import {
+  getEmpiricalDotsSnapshotWithFallback,
+  getEmpiricalDotForSymbol,
+  reconcileEmpiricalDotSignals,
+  getEmpiricalDotTrackerSummary,
+  exportEmpiricalDotsSnapshot,
+  exportEmpiricalDotTrackerSnapshot,
+  dispatchEmpiricalDotTelegramAlerts,
+  dispatchEmpiricalDotsSummaryToTelegram,
+} from './utils/empiricalDotsService.mjs';
 import { isPureNepseEquity } from '../src/utils/nepseEquityFilter.js';
 import {
   seedFromDiskVault,
@@ -14845,6 +14854,19 @@ app.post('/api/telegram/dispatch-top5-breakouts', requireAdminSecret, async (req
   }
 });
 
+app.post('/api/telegram/dispatch-empirical-dots', requireAdminSecret, async (req, res) => {
+  try {
+    const { chatId, forceRefresh } = req.body || {};
+    const result = await dispatchEmpiricalDotsSummaryToTelegram(null, {
+      chatId: chatId || undefined,
+      forceRefresh: Boolean(forceRefresh),
+    });
+    res.json({ success: true, message: 'Empirical Dot high-winrate signals dispatched to Telegram', result });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // Track B Special Syndicate Dispatch & Preview Routes
 let trackBPreviewCache = null;
 let trackBPreviewCacheTime = 0;
@@ -17286,6 +17308,20 @@ const server = app.listen(PORT, '0.0.0.0', () => {
               compileHistoricalSubfiles();
               compileTodayStaticAnalytics();
               console.log(`[auto-archiver] ✅ Recompiled 4 historical subfiles & today static analytics for ${targetDate}`);
+              try {
+                if (!globalThis._empiricalTgDispatchedDates) globalThis._empiricalTgDispatchedDates = new Set();
+                if (!globalThis._empiricalTgDispatchedDates.has(targetDate)) {
+                  globalThis._empiricalTgDispatchedDates.add(targetDate);
+                  exportEmpiricalDotsSnapshot();
+                  const empReconcile = reconcileEmpiricalDotSignals({ forceRefresh: false });
+                  exportEmpiricalDotTrackerSnapshot();
+                  await dispatchEmpiricalDotTelegramAlerts(empReconcile);
+                  await dispatchEmpiricalDotsSummaryToTelegram(null, { forceRefresh: false });
+                  console.log(`[auto-archiver] ✅ Empirical Dot Predictor EOD alerts dispatched for ${targetDate}`);
+                }
+              } catch (empErr) {
+                console.warn('[auto-archiver] Empirical Dot EOD dispatch notice:', empErr.message);
+              }
             } catch (postErr) {
               _archiverAttemptCooldown.set(targetDate, Date.now() + 15 * 60 * 1000);
               console.warn('[auto-archiver] Post-compile notice:', postErr.message);
