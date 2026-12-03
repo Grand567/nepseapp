@@ -209,11 +209,17 @@ function loadNepseCandlesAndRegime(
   });
   for (const b of fallback) upsert(b);
 
-  // 2. 6-year gzip archive NEPSE bars (authoritative up to recent sessions)
-  const gz = readGzipJsonSafe(historyArchivePath, null);
-  const gzNepse = gz?.stocks?.NEPSE;
-  if (Array.isArray(gzNepse)) {
-    for (const b of gzNepse.slice(-Math.max(lookbackSessions, 300))) upsert(b);
+  // 2. 6-year gzip archive NEPSE bars (only when baseline lacks sufficient bars or a custom fixture archive is passed,
+  //    avoiding a +200MB RSS decompression spike on 512MB Render containers)
+  const needsArchiveFallback =
+    historyArchivePath !== DEFAULT_HISTORY_ARCHIVE_PATH ||
+    merged.size < Math.min(220, lookbackSessions);
+  if (needsArchiveFallback) {
+    const gz = readGzipJsonSafe(historyArchivePath, null);
+    const gzNepse = gz?.stocks?.NEPSE;
+    if (Array.isArray(gzNepse)) {
+      for (const b of gzNepse.slice(-Math.max(lookbackSessions, 300))) upsert(b);
+    }
   }
 
   // 3. SQLite official NEPSE rows (highest precedence if populated)
@@ -320,35 +326,29 @@ function inspectBrokerLedgerSchema(db) {
 
 function loadRecentDailyRollup(symbol, brokerAllTimeDir, db, brokerLookbackDates, asOfDate) {
   const trimmed = {};
-  const filePath = path.join(brokerAllTimeDir, `${symbol}.json`);
-  const payload = readJsonSafe(filePath, null);
-  let latestFileDate = '';
 
-  if (payload && payload.dailyRollup && typeof payload.dailyRollup === 'object') {
-    const dates = Object.keys(payload.dailyRollup)
-      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && (!asOfDate || d <= asOfDate))
-      .sort()
-      .slice(-brokerLookbackDates);
-    for (const d of dates) {
-      trimmed[d] = payload.dailyRollup[d];
-      if (d > latestFileDate) latestFileDate = d;
-    }
-  }
-
+  // 1. Query SQLite daily_broker_ledger FIRST (avoids parsing 422MB of broker_alltime/*.json on 512MB Render)
   try {
     const { tradesCol, hasQuarantineCol } = inspectBrokerLedgerSchema(db);
     const qClause = hasQuarantineCol ? ' AND is_quarantined = 0' : '';
     const tradesSelect = tradesCol === '0' ? '0 as trades_cnt' : `${tradesCol} as trades_cnt`;
-    const sql = asOfDate
-      ? `SELECT trade_date, broker_id, buy_vol, sell_vol, buy_amt, sell_amt, ${tradesSelect}
-         FROM daily_broker_ledger
-         WHERE symbol = ?${qClause} AND trade_date > ? AND trade_date <= ?`
-      : `SELECT trade_date, broker_id, buy_vol, sell_vol, buy_amt, sell_amt, ${tradesSelect}
-         FROM daily_broker_ledger
-         WHERE symbol = ?${qClause} AND trade_date > ?`;
+    const dateFilter = asOfDate ? ' AND trade_date <= ?' : '';
+    const sql = `
+      SELECT trade_date, broker_id, buy_vol, sell_vol, buy_amt, sell_amt, ${tradesSelect}
+      FROM daily_broker_ledger
+      WHERE symbol = ?${qClause}${dateFilter}
+        AND trade_date >= (
+          SELECT MIN(d) FROM (
+            SELECT DISTINCT trade_date AS d
+            FROM daily_broker_ledger
+            WHERE symbol = ?${qClause}${dateFilter}
+            ORDER BY trade_date DESC
+            LIMIT ?
+          )
+        )`;
     const rows = asOfDate
-      ? db.prepare(sql).all(symbol, latestFileDate || '1900-01-01', asOfDate)
-      : db.prepare(sql).all(symbol, latestFileDate || '1900-01-01');
+      ? db.prepare(sql).all(symbol, asOfDate, symbol, asOfDate, brokerLookbackDates)
+      : db.prepare(sql).all(symbol, symbol, brokerLookbackDates);
     for (const r of rows) {
       const dt = String(r.trade_date || '').slice(0, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) continue;
@@ -361,6 +361,24 @@ function loadRecentDailyRollup(symbol, brokerAllTimeDir, db, brokerLookbackDates
       ];
     }
   } catch (_) {}
+
+  // 2. Only fall back to broker_alltime/*.json when SQLite has fewer than 40 sessions for this symbol
+  const sqliteDatesCount = Object.keys(trimmed).length;
+  if (sqliteDatesCount < Math.min(40, brokerLookbackDates)) {
+    const filePath = path.join(brokerAllTimeDir, `${symbol}.json`);
+    const payload = readJsonSafe(filePath, null);
+    if (payload && payload.dailyRollup && typeof payload.dailyRollup === 'object') {
+      const dates = Object.keys(payload.dailyRollup)
+        .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && (!asOfDate || d <= asOfDate))
+        .sort()
+        .slice(-brokerLookbackDates);
+      for (const d of dates) {
+        if (!trimmed[d]) {
+          trimmed[d] = payload.dailyRollup[d];
+        }
+      }
+    }
+  }
 
   const finalDates = Object.keys(trimmed).sort().slice(-brokerLookbackDates);
   const out = {};

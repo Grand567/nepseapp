@@ -35,7 +35,8 @@ import { CookieJar } from 'tough-cookie';
 import { wrapper } from 'axios-cookiejar-support';
 import { Nepse as RumessNepse } from '@rumess/nepse-api';
 import { NepseClient as NepsemanClient } from 'nepseman-api';
-import { getDetailedMarketStatus } from '../src/utils/nepseCalendar.js';
+import { getDetailedMarketStatus, formatNptDateIso } from '../src/utils/nepseCalendar.js';
+import { extractIndexSnapshotDate } from './utils/indexFreshness.mjs';
 import { db } from './db/ledgerStore.js';
 
 // OWASP Security Guard: Immediately purge the global NODE_TLS_REJECT_UNAUTHORIZED
@@ -471,12 +472,25 @@ export class UnifiedNepseClient {
     return indices;
   }
 
+  isFreshIndexSnapshot(items) {
+    if (!Array.isArray(items) || items.length === 0) return false;
+    const st = getDetailedMarketStatus();
+    if (st.isTradingDay && st.nptTotalMinutes >= 660) {
+      const todayIso = formatNptDateIso(new Date());
+      const snapDate = extractIndexSnapshotDate(items);
+      if (snapDate && snapDate < todayIso) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /**
    * Retrieves live NEPSE and sub-indices
    */
   async getNepseIndex() {
     if (this.circuitBreaker.isTripped()) {
-      if (this.lastKnownSnapshot.indices?.length > 0) {
+      if (this.isFreshIndexSnapshot(this.lastKnownSnapshot.indices)) {
         return this.reconcileWithIntradayDisk(this.lastKnownSnapshot.indices);
       }
       return [];
@@ -485,7 +499,7 @@ export class UnifiedNepseClient {
     // 1. Try Nepseman WASM
     try {
       const idx = await this.executeWithBackoff(() => this.nepseman.nepseIndex(), 'getNepseIndex (Nepseman)');
-      if (Array.isArray(idx) && idx.length > 0) {
+      if (this.isFreshIndexSnapshot(idx)) {
         this.lastKnownSnapshot.indices = idx;
         saveSnapshot({ indices: idx });
         return idx;
@@ -497,7 +511,7 @@ export class UnifiedNepseClient {
     // 2. Try Rumess fallback
     try {
       const idx2 = await this.executeWithBackoff(() => this.rumess.getNepseIndex(), 'getNepseIndex (Rumess)');
-      if (Array.isArray(idx2) && idx2.length > 0) {
+      if (this.isFreshIndexSnapshot(idx2)) {
         this.lastKnownSnapshot.indices = idx2;
         saveSnapshot({ indices: idx2 });
         return idx2;
@@ -506,7 +520,7 @@ export class UnifiedNepseClient {
       console.warn('[nepse-manager] Both primary & secondary indices failed:', err2.message);
     }
 
-    if (this.lastKnownSnapshot.indices?.length > 0) {
+    if (this.isFreshIndexSnapshot(this.lastKnownSnapshot.indices)) {
       console.warn('[nepse-manager] Returning last-known verified NEPSE indices snapshot.');
       return this.reconcileWithIntradayDisk(this.lastKnownSnapshot.indices);
     }

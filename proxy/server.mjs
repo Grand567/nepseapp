@@ -40,6 +40,7 @@ import signalTrackRecordRouter from './routes/signalTrackRecordRoutes.mjs';
 import { dataFreshnessTracker } from './utils/dataFreshnessTracker.mjs';
 import { shouldWriteLatestBrokerMatrixSnapshot, readExistingSnapshotBusinessDate, atomicWriteFile, atomicWriteFileSync } from './utils/snapshotGuard.mjs';
 import { loadLocalNepseIndexHistory } from './utils/nepseIndexFallback.mjs';
+import { isStaleMiddayIndexSnapshot as _isStaleMiddayIndexSnapshot, extractIndexSnapshotDate } from './utils/indexFreshness.mjs';
 import {
   getEmpiricalDotsSnapshotWithFallback,
   getEmpiricalDotForSymbol,
@@ -1315,32 +1316,10 @@ export function getNptMinutesFromDate(date = getAppNow()) {
 }
 
 export function isStaleMiddayIndexSnapshot(idx, sessionDate) {
-  if (!idx || !idx.nepse || !(Number(idx.nepse.value) > 0)) return true;
-  const appNow = getAppNow();
-  const todayIso = formatNptDateIso(appNow);
-  const targetDate = sessionDate || idx.asOfDate || todayIso;
-
-  if (targetDate !== todayIso) return false;
-
-  const currentStatus = getProxyMarketStatus();
-  const nptMinutes = getNptMinutesFromDate(appNow);
-  const isPostClose = nptMinutes >= 15 * 60 || (!currentStatus?.isOpen && !currentStatus?.isPreOpen && nptMinutes >= 11 * 60);
-
-  if (isPostClose) {
-    if (idx.isClosing === true) return false;
-    const ts = idx.timestamp || idx.nepse.timestamp || (idx.updatedAt ? new Date(idx.updatedAt).getTime() : 0);
-    if (ts > 0) {
-      const tsMinutes = getNptMinutesFromDate(new Date(ts));
-      // Generated before 15:00 NPT on today's session = stale midday cache
-      if (tsMinutes < 15 * 60) {
-        return true;
-      }
-    } else {
-      // Missing timestamp on closed session = treat as stale to force reconciliation
-      return true;
-    }
-  }
-  return false;
+  return _isStaleMiddayIndexSnapshot(idx, sessionDate, {
+    now: getAppNow(),
+    marketStatus: getProxyMarketStatus(),
+  });
 }
 
 export function getIntradayTicksForToday(sessionDate) {
@@ -1516,15 +1495,18 @@ try {
         const genDate = /^\d{4}-\d{2}-\d{2}/.test(genTime) ? genTime.slice(0, 10) : null;
         const savedMs = Number(lkmRaw.timestamp) || (lkmRaw.savedAt ? Date.parse(lkmRaw.savedAt) : 0);
         const savedNptDate = savedMs > 0 ? formatNptDateIso(new Date(savedMs)) : null;
-        LAST_GOOD_INDICES.asOfDate = genDate || savedNptDate || (lkmRaw.date ? String(lkmRaw.date).slice(0, 10) : formatNptDateIso(getAppNow()));
-        if (savedMs > 0) {
+        const resolvedDate = genDate || savedNptDate || (lkmRaw.date ? String(lkmRaw.date).slice(0, 10) : formatNptDateIso(getAppNow()));
+        LAST_GOOD_INDICES.asOfDate = resolvedDate;
+        if (savedMs > 0 && (!genDate || genDate === savedNptDate)) {
           LAST_GOOD_INDICES.timestamp = savedMs;
           LAST_GOOD_INDICES.updatedAt = new Date(savedMs).toISOString();
         }
         const genHourMatch = genTime.match(/T(\d{2}):(\d{2})/);
         const genMins = genHourMatch ? (Number(genHourMatch[1]) * 60 + Number(genHourMatch[2])) : (savedMs > 0 ? getNptMinutesFromDate(new Date(savedMs)) : 0);
-        if (genMins >= 15 * 60) {
+        if (genMins >= 15 * 60 && (!genDate || !savedNptDate || genDate === savedNptDate)) {
           LAST_GOOD_INDICES.isClosing = true;
+        } else {
+          LAST_GOOD_INDICES.isClosing = false;
         }
       }
       if (sen) {
@@ -2125,7 +2107,14 @@ export async function getMarketIndicesInternal(targetDate = '') {
     const marketSummaryData = marketSummaryRes.status === 'fulfilled' ? marketSummaryRes.value : null;
 
     const indices = {};
-    if (Array.isArray(indicesData) && indicesData.length > 0) {
+    const notsSnapDate = extractIndexSnapshotDate(indicesData);
+    const isStaleNotsDate = Boolean(
+      notsSnapDate &&
+      notsSnapDate < todayIso &&
+      currentStatus?.isTradingDay &&
+      getNptMinutesFromDate(getAppNow()) >= 11 * 60
+    );
+    if (Array.isArray(indicesData) && indicesData.length > 0 && !isStaleNotsDate) {
       indicesData.forEach(item => {
         const liveVal = Number(item.currentValue || item.close || 0);
         let prevClose = Number(item.previousClose || item.close || 0);
@@ -17349,16 +17338,24 @@ const server = app.listen(PORT, '0.0.0.0', () => {
               compileHistoricalSubfiles();
               compileTodayStaticAnalytics();
               console.log(`[auto-archiver] ✅ Recompiled 4 historical subfiles & today static analytics for ${targetDate}`);
+              if (global.gc) {
+                try { global.gc(); } catch (_) {}
+              }
               try {
                 if (!globalThis._empiricalTgDispatchedDates) globalThis._empiricalTgDispatchedDates = new Set();
                 if (!globalThis._empiricalTgDispatchedDates.has(targetDate)) {
-                  globalThis._empiricalTgDispatchedDates.add(targetDate);
-                  exportEmpiricalDotsSnapshot();
-                  const empReconcile = reconcileEmpiricalDotSignals({ forceRefresh: false });
-                  exportEmpiricalDotTrackerSnapshot();
-                  await dispatchEmpiricalDotTelegramAlerts(empReconcile);
-                  await dispatchEmpiricalDotsSummaryToTelegram(null, { forceRefresh: false });
-                  console.log(`[auto-archiver] ✅ Empirical Dot Predictor EOD alerts dispatched for ${targetDate}`);
+                  const rssMb = process.memoryUsage().rss / 1048576;
+                  if (rssMb > 400) {
+                    console.warn(`[auto-archiver] Deferring Empirical Dot EOD snapshot (RSS ${rssMb.toFixed(1)} MB > 400 MB)`);
+                  } else {
+                    globalThis._empiricalTgDispatchedDates.add(targetDate);
+                    exportEmpiricalDotsSnapshot();
+                    const empReconcile = reconcileEmpiricalDotSignals({ forceRefresh: false });
+                    exportEmpiricalDotTrackerSnapshot();
+                    await dispatchEmpiricalDotTelegramAlerts(empReconcile);
+                    await dispatchEmpiricalDotsSummaryToTelegram(null, { forceRefresh: false });
+                    console.log(`[auto-archiver] ✅ Empirical Dot Predictor EOD alerts dispatched for ${targetDate}`);
+                  }
                 }
               } catch (empErr) {
                 console.warn('[auto-archiver] Empirical Dot EOD dispatch notice:', empErr.message);
