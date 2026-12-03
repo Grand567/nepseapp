@@ -205,3 +205,15 @@ test('brokerCacheGuard rejects stale prior-day cached payloads once SQLite advan
     assert.match(serverSrc, /import\s*\{[^}]*\bgetNptMinutesOfDay\b[^}]*\}\s*from\s*['"]\.\.\/src\/utils\/nepseCalendar\.js['"]/);
   }
 });
+
+test('getCachedRealBrokerAnalysis rejects stale prior-day 1D entries', async () => {
+  const ld = await import(`../src/utils/liveData.js?t=${Date.now()}`);
+  ld.realBrokerAnalysisCache.set('JBBL', {
+    symbol: 'JBBL',
+    days: 1,
+    businessDate: '2020-01-01',
+    brokers: [{ id: '44' }]
+  });
+  const res = ld.getCachedRealBrokerAnalysis('JBBL', 1);
+  assert.ok(res === null || String(res.businessDate || res.date || '') !== '2020-01-01');
+});

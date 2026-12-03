@@ -721,6 +721,13 @@ const isValid1DObj = (obj) => {
   if (obj.timeframe === 'ALL' || obj.timeframe === 'all' || obj.isAllTime || obj.isCumulativeBaseline) return false;
   if (Number(obj.tradingDays || 0) > 1 || Number(obj.timeframeDays || 0) > 1) return false;
   if (obj.days && obj.days !== 1 && obj.days !== '1') return false;
+  const cachedDate = String(obj.businessDate || obj.toDate || obj.date || '').slice(0, 10);
+  if (cachedDate) {
+    const expectedMinDate = isNepseLiveWindowNow()
+      ? getKathmanduDateIso()
+      : latestTradingSession(new Date(), true);
+    if (expectedMinDate && cachedDate < expectedMinDate) return false;
+  }
   return true;
 };
 
