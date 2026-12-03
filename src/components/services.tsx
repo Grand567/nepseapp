@@ -1103,64 +1103,73 @@ export function TopPerformersService({
   const [timeframe, setTimeframe] = useState('1D');
   const [refreshing, setRefreshing] = useState(false);
 
-  const loadData = async (activeTf = timeframe) => {
+  const loadData = async (activeTf = timeframe, isCancelled?: () => boolean) => {
+    setLoading(true);
     try {
-      const { stocks: rawStocks } = (propStocks && propStocks.length > 0 && !activeDate)
-        ? { stocks: propStocks }
-        : await loadNepseData(activeDate);
-      const stocks = (rawStocks || []).filter((s) => isPureNepseEquity(s));
-
-      // Pre-warm authentic price history for top active securities non-blockingly with capped concurrency
-      if (activeTf !== '1D' && stocks?.length) {
-        const topPool = stocks.slice(0, 10);
-        mapWithConcurrency(
-          topPool,
-          2,
-          (s) => (s?.symbol && !getCachedRealPriceHistory(s.symbol)) ? fetchPriceHistory(s.symbol, 365) : null
-        ).catch(() => {});
-      }
-
-      const mapped = (stocks || []).map(s => {
-        const metricsMap = computeStockTimeframeMetrics(s);
-        const tfMetrics = metricsMap[activeTf as keyof typeof metricsMap] || metricsMap['1D'];
-        return {
-          ...s,
-          periodChange: tfMetrics.pChange,
-          pChange: tfMetrics.pChange,
-          volume: tfMetrics.volume,
-          totalTradedQuantity: tfMetrics.volume,
-          turnover: tfMetrics.turnover,
-          totalTurnover: tfMetrics.turnover,
-          volumeSurgeRatio: tfMetrics.volumeSurgeRatio,
-          high: tfMetrics.high,
-          low: tfMetrics.low,
-          isBreakout: tfMetrics.isBreakout,
-        };
-      });
-
+      const fnMap: any = { gainers: fetchTopGainers, losers: fetchTopLosers, volume: fetchTopVolume, turnover: fetchTopTurnover, transactions: fetchTopTransactions };
       let d: any[] = [];
+
+      // Fast path for 1D: query the dedicated date-aware endpoint first without blocking on full universe load
       if (activeTf === '1D') {
-        const fnMap: any = { gainers: fetchTopGainers, losers: fetchTopLosers, volume: fetchTopVolume, turnover: fetchTopTurnover, transactions: fetchTopTransactions };
         try {
           const r: any = await (fnMap[type] || fetchTopGainers)(activeDate);
-          if (r?.data && r.data.length > 0) d = r.data.filter((s: any) => isPureNepseEquity(s));
+          if (r?.data && r.data.length > 0) {
+            d = r.data.filter((s: any) => isPureNepseEquity(s));
+          }
         } catch (_) {}
       }
 
       if (!d.length) {
+        const { stocks: rawStocks } = (propStocks && propStocks.length > 0 && !activeDate)
+          ? { stocks: propStocks }
+          : await loadNepseData(activeDate);
+        if (isCancelled?.()) return;
+        const stocks = (rawStocks || []).filter((s) => isPureNepseEquity(s));
+
+        // Pre-warm authentic price history for top active securities non-blockingly with capped concurrency
+        if (activeTf !== '1D' && stocks?.length) {
+          const topPool = stocks.slice(0, 10);
+          mapWithConcurrency(
+            topPool,
+            2,
+            (s) => (s?.symbol && !getCachedRealPriceHistory(s.symbol)) ? fetchPriceHistory(s.symbol, 365) : null
+          ).catch(() => {});
+        }
+
+        const mapped = (stocks || []).map(s => {
+          const metricsMap = computeStockTimeframeMetrics(s);
+          const tfMetrics = metricsMap[activeTf as keyof typeof metricsMap] || metricsMap['1D'];
+          return {
+            ...s,
+            periodChange: tfMetrics.pChange,
+            pChange: tfMetrics.pChange,
+            volume: tfMetrics.volume,
+            totalTradedQuantity: tfMetrics.volume,
+            turnover: tfMetrics.turnover,
+            totalTurnover: tfMetrics.turnover,
+            volumeSurgeRatio: tfMetrics.volumeSurgeRatio,
+            high: tfMetrics.high,
+            low: tfMetrics.low,
+            isBreakout: tfMetrics.isBreakout,
+          };
+        });
+
         if (type === 'gainers') d = [...mapped].sort((a, b) => (Number(b.pChange) || 0) - (Number(a.pChange) || 0)).slice(0, 30);
         else if (type === 'losers') d = [...mapped].sort((a, b) => (Number(a.pChange) || 0) - (Number(b.pChange) || 0)).slice(0, 30);
         else if (type === 'volume') d = [...mapped].sort((a, b) => (Number(b.volume) || 0) - (Number(a.volume) || 0)).slice(0, 30);
         else if (type === 'turnover') d = [...mapped].sort((a, b) => (Number(b.turnover) || 0) - (Number(a.turnover) || 0)).slice(0, 30);
         else d = [...mapped].sort((a, b) => (Number(b.transactions) || 0) - (Number(a.transactions) || 0)).slice(0, 30);
       }
-      setData(d);
+
+      if (!isCancelled?.()) setData(d);
     } catch (_) {}
-    setLoading(false);
+    if (!isCancelled?.()) setLoading(false);
   };
 
   useEffect(() => {
-    loadData(timeframe);
+    let cancelled = false;
+    loadData(timeframe, () => cancelled);
+    return () => { cancelled = true; };
   }, [type, timeframe, activeDate]);
 
   const handleRefresh = async () => {

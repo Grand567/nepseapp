@@ -4,7 +4,6 @@ import path from 'path';
 import { setupAuditPage } from './audit-helpers';
 
 test.use({
-  baseURL: 'http://localhost:3000',
   extraHTTPHeaders: {
     'Cache-Control': 'no-cache, no-store, must-revalidate',
     'Pragma': 'no-cache'
@@ -14,7 +13,7 @@ test.use({
 test('Wave 4.12 Live Market Audit at 11:05 AM NPT', async ({ page, context }) => {
   const state = await setupAuditPage(page);
 
-  await page.goto('http://localhost:3000/', { waitUntil: 'domcontentloaded' });
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
 
   // Dismiss disclaimer if visible
   const disclaimerBtn = page.locator('button:has-text("I understand — proceed to the app")');

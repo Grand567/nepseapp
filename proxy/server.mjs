@@ -667,9 +667,9 @@ function isMarketIndexSymbol(rawSym) {
 // Middleware to guard data endpoints that cannot answer until DB/cache warm-up finishes
 export function warmupDataGuard(req, res, next) {
   if (isWarmingUp) {
-    // Allow pre-built static gzipped ledger snapshots (5day-history / 4day-history) to serve immediately from disk without 503
+    // Allow pre-built static gzipped ledger snapshots (5day-history / 4day-history / subfiles) to serve immediately from disk without 503
     const p = req.path || '';
-    if (p === '/5day-history' || p === '/4day-history') {
+    if (p === '/5day-history' || p === '/4day-history' || p === '/subfiles/index' || p.startsWith('/subfiles/')) {
       if (typeof next === 'function') return next();
     }
     // Index symbols or SQLite-backed symbol/date queries on /api/floorsheet can answer immediately once db is open

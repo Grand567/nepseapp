@@ -13,6 +13,7 @@ import fs from 'fs';
 import path from 'path';
 import { setupAuditPage, DB_PATH } from './audit-helpers';
 import { getAllServices } from './services-registry';
+import { isPureNepseEquity } from '../../src/utils/nepseEquityFilter.js';
 
 const SKIP_BTN_RE = /^(refresh|reload|export|csv|excel|pdf|print|copy|share|back|close|delete|remove|reset|clear|add|save|submit|buy|sell|fetch|analyze|calculate|run|scan|×|✕|\+|−|-|hide|collapse|expand)$/i;
 const SKIP_ACTION_RE = /export|download|refresh|reload|reset|clear|delete|remove|copy|share|print|pdf|csv|excel|add |open full|open stock modal|view detail|ask guru|trade|buy|sell|re-sync|re-evaluate|restore|import/i;
@@ -64,8 +65,10 @@ function getGroundTruth() {
         INNER JOIN daily_stock_summary prev ON UPPER(prev.symbol) = UPPER(cur.symbol) AND prev.trade_date = ?
         WHERE cur.trade_date = ? AND prev.close_price > 0 AND cur.close_price > 0
         ORDER BY pct DESC
-        LIMIT 5
-      `).all(prevDt, dt) as Array<{ sym: string; pct: number }>);
+        LIMIT 30
+      `).all(prevDt, dt) as Array<{ sym: string; close_price: number; pct: number }>)
+        .filter((r) => isPureNepseEquity({ symbol: r.sym, ltp: r.close_price }))
+        .slice(0, 5);
 
     return {
       t0,
@@ -459,7 +462,7 @@ test.describe('Drabyashree NEPSE - 128 Services Reactivity & Ledger Tally Audit'
       }
 
       if (headerOk && svc.id === 'top-gainers' && truth.topGainersT0.length > 0) {
-        const txt = await page.locator('.services-detail-body').innerText().catch(() => '');
+        const txt = initSnap.signature || '';
         const topSym = truth.topGainersT0[0].sym;
         if (!new RegExp(`\\b${topSym}\\b`).test(txt)) {
           flags.push('LEDGER_TALLY_MISMATCH');

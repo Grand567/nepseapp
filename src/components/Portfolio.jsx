@@ -7,7 +7,7 @@ import {
   AlertCircle, Upload, FileText, CheckCheck, Percent, Bell
 } from 'lucide-react';
 import { calculateBuyDetails, calculateSellDetails, sanitizeMeroShareHoldings, guessScripBasePrice, getCustomWaccMap, setScripCustomWacc, saveCustomWaccMap, applyDiscoveredWaccMap, classifyHoldingActionSignal, stripHoldingForStorage, safeStorageSetItem, parseBrokerTradeBook } from '../utils/calculations';
-import { getProxyBase } from '../utils/liveData';
+import { getProxyBase, fetchAvailableTradingDates } from '../utils/liveData';
 import { syncUserDataToCloud, getCurrentAuthToken } from '../utils/firebase';
 import { loadEncryptedUserProfiles, saveEncryptedUserProfiles } from '../utils/profileVaultStorage';
 import { pullMeroShareLivePortfolio, authenticateMeroShare, MEROSHARE_DP_LIST, pullMeroShareWaccBatch, classifyWaccSyncFailure, normalizeScripSymbol, parseMeroShareCsv } from '../services/meroShareService';
@@ -209,15 +209,14 @@ export default function Portfolio({ marketStocks: rawMarketStocks, stocks: altSt
     return headers;
   };
 
-  // Fetch currently tracked holdings from backend on mount
+  // Fetch currently tracked holdings / available valuation dates on mount
   useEffect(() => {
     let active = true;
-    const proxyBase = getProxyBase();
-    fetch(`${proxyBase}/api/trading-dates`)
-      .then((r) => r.json())
-      .then((json) => {
-        const list = Array.isArray(json?.dates) ? json.dates : (Array.isArray(json?.data) ? json.data : []);
-        if (active && list.length > 0) setAvailableValuationDates(list);
+    fetchAvailableTradingDates()
+      .then((list) => {
+        if (active && Array.isArray(list) && list.length > 0) {
+          setAvailableValuationDates(list);
+        }
       })
       .catch(() => {});
     return () => { active = false; };
