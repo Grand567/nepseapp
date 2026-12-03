@@ -522,7 +522,7 @@ test('formatEmpiricalDotsTelegramSummary & dispatchEmpiricalDotsSummaryToTelegra
         expectedMeanPct: 9.3,
         matchedPatterns: ['A_PLUS_VCP_CORE', 'M1_CORE_DOTS'],
         broker: { bcr3Net3Pct: 14.2, whaleRetentionPct: 96.5 },
-        tradePlan: { chaseCapPrice: 561.6, targetPrice: 621, trailArmPrice: 585.9, trailDropPct: 4.5, stopLoss: 491.4, maxHoldDays: 45 },
+        tradePlan: { chaseCapPrice: 561.6, targetPrice: 621, trailArmPrice: 585.9, trailDropPct: 4.5, stopLossPrice: 491.4, maxHoldDays: 45 },
       },
       {
         symbol: 'NABIL',
@@ -548,6 +548,7 @@ test('formatEmpiricalDotsTelegramSummary & dispatchEmpiricalDotsSummaryToTelegra
   assert.match(html, /EMPIRICAL DOT PREDICTOR/i);
   assert.match(html, /SHIVM/);
   assert.match(html, /90\.9% WR/);
+  assert.match(html, /491\.4/);
   assert.match(html, /A_PLUS_VCP_CORE/);
   assert.match(html, /NABIL/);
   assert.match(html, /79\.3% WR/);

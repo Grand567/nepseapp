@@ -956,7 +956,7 @@ export function formatEmpiricalDotsTelegramSummary(snapshot, options = {}) {
         `\n<b>#${idx + 1} <code>$${escapeTgHtml(s.symbol)}</code> [Tier ${tier}] — ${wr}% WR (Mean ${mean})</b>\n` +
         `• LTP: Rs. ${fmtNum(s.ltp, 2)} | Score: ${s.dotScore ?? 0}/100 | 3d BCR3: ${bcr3}% | Ret: ${ret}%\n` +
         `• Models: <code>${patterns}</code>\n` +
-        `• Plan: Chase &le; ${fmtNum(tp.chaseCapPrice, 1)} | TP: ${fmtNum(tp.targetPrice, 1)} | Trail: ${fmtNum(tp.trailArmPrice, 1)} (-${fmtNum(tp.trailDropPct, 1)}%) | SL: ${fmtNum(tp.stopLoss, 1)}`
+        `• Plan: Chase &le; ${fmtNum(tp.chaseCapPrice, 1)} | TP: ${fmtNum(tp.targetPrice, 1)} | Trail: ${fmtNum(tp.trailArmPrice, 1)} (-${fmtNum(tp.trailDropPct, 1)}%) | SL: ${fmtNum(tp.stopLossPrice ?? tp.stopLoss, 1)}`
       );
     });
   }
@@ -1002,7 +1002,7 @@ export function formatEmpiricalDotSingleSymbolTelegram(result) {
     `• <b>Calibrated Win Rate:</b> <b>${fmtNum(p.historicalWinRatePct, 1)}%</b> (Mean: ${Number(p.expectedMeanPct) >= 0 ? '+' : ''}${fmtNum(p.expectedMeanPct, 1)}%)`,
     `• <b>Matched Models:</b> <code>${patterns}</code>`,
     `• <b>Broker Flow:</b> 3d BCR3 ${fmtNum(p.broker?.bcr3Net3Pct, 1)}% | 10d ${fmtNum(p.broker?.bcr3Net10Pct, 1)}% | Ret ${fmtNum(p.broker?.whaleRetentionPct, 0)}% | HHI ${fmtNum(p.broker?.buyerSellerHhiRatio, 2)}x`,
-    `• <b>Execution Plan:</b> LTP Rs. ${fmtNum(p.ltp, 2)} | Chase &le; ${fmtNum(tp.chaseCapPrice, 1)} | TP ${fmtNum(tp.targetPrice, 1)} | Trail ${fmtNum(tp.trailArmPrice, 1)} (-${fmtNum(tp.trailDropPct, 1)}%) | SL ${fmtNum(tp.stopLoss, 1)} (${tp.maxHoldDays || 45}d)`,
+    `• <b>Execution Plan:</b> LTP Rs. ${fmtNum(p.ltp, 2)} | Chase &le; ${fmtNum(tp.chaseCapPrice, 1)} | TP ${fmtNum(tp.targetPrice, 1)} | Trail ${fmtNum(tp.trailArmPrice, 1)} (-${fmtNum(tp.trailDropPct, 1)}%) | SL ${fmtNum(tp.stopLossPrice ?? tp.stopLoss, 1)} (${tp.maxHoldDays || 45}d)`,
   ];
   if (Array.isArray(p.vetoReasons) && p.vetoReasons.length > 0) {
     lines.push(`⛔ <b>Vetoes:</b> ${p.vetoReasons.map(escapeTgHtml).join(' | ')}`);
@@ -1055,7 +1055,7 @@ export async function dispatchEmpiricalDotTelegramAlerts(reconcileResult, option
       const wrText = Number.isFinite(Number(op.historicalWinRatePct)) ? ` | WR: ${Number(op.historicalWinRatePct).toFixed(1)}%` : '';
       const tp = op.tradePlan || {};
       const planText = Number.isFinite(Number(tp.targetPrice))
-        ? `\nTP: Rs. ${tp.targetPrice} | Trail: Rs. ${tp.trailArmPrice} | SL: Rs. ${tp.stopLoss}`
+        ? `\nTP: Rs. ${tp.targetPrice} | Trail: Rs. ${tp.trailArmPrice} | SL: Rs. ${tp.stopLossPrice ?? tp.stopLoss}`
         : '';
       await sendMessage(
         `🧬 <b>Empirical Dot ${escapeTgHtml(op.convictionTier)} Entry: ${escapeTgHtml(op.symbol)}</b>\nEntry: Rs. ${op.entryPrice} | Patterns: ${(op.matchedPatterns || []).map(escapeTgHtml).join(', ')} | Score: ${op.dotScore}/100${wrText}${planText}`
