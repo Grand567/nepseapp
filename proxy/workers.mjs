@@ -32,6 +32,7 @@ import { runCalendarGuardedDailyTransition } from './utils/rollingLedgerEngine.m
 import { compileTodayStaticAnalytics, initTodayTickStream, tickEventEmitter } from './utils/todayDataEngine.mjs';
 import { compileHistoricalSubfiles } from './utils/historicalSubfilesEngine.mjs';
 import { shouldWriteLatestBrokerMatrixSnapshot, readExistingSnapshotBusinessDate, atomicWriteFileSync } from './utils/snapshotGuard.mjs';
+import { shouldCompileStaticSubfiles } from './utils/brokerCacheGuard.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -752,7 +753,7 @@ export async function runPostMarketCloseAnalysis(force = false) {
       // Refresh Sub-File A1 Static Analytics with today's newly reconciled EOD session
       await yieldRender(2000);
       if (global.gc) { try { global.gc(); } catch (_) {} }
-      if (!IS_RENDER_CONSTRAINED || checkRenderMemoryBudget('PostMarket:todayStatic').ok) {
+      if (shouldCompileStaticSubfiles() && (!IS_RENDER_CONSTRAINED || checkRenderMemoryBudget('PostMarket:todayStatic').ok)) {
         try {
           console.log(`[Post-Market Worker] 📊 Recompiling Sub-File A1 static analytics for closed session: ${targetDate}...`);
           compileTodayStaticAnalytics({ targetDate });
@@ -763,7 +764,7 @@ export async function runPostMarketCloseAnalysis(force = false) {
       // Recompile 4 Dedicated Historical Sub-Files (Day 1..4) with today's settled close
       await yieldRender(2000);
       if (global.gc) { try { global.gc(); } catch (_) {} }
-      if (!IS_RENDER_CONSTRAINED || checkRenderMemoryBudget('PostMarket:histSubfiles').ok) {
+      if (shouldCompileStaticSubfiles() && (!IS_RENDER_CONSTRAINED || checkRenderMemoryBudget('PostMarket:histSubfiles').ok)) {
         try {
           console.log(`[Post-Market Worker] 📚 Recompiling 4 Historical Sub-Files (Days 1–4) for closed session: ${targetDate}...`);
           const subfilesManifest = compileHistoricalSubfiles();
@@ -1029,8 +1030,10 @@ export function startWorkers() {
             try {
               // Pre-compile Today's Static Analytics & initialize Tick Stream for market open
               try {
-                console.log(`[PremarketWorker] 🚀 Pre-compiling static analytics sub-file for ${status.targetSessionDate}...`);
-                compileTodayStaticAnalytics({ targetDate: status.targetSessionDate });
+                if (shouldCompileStaticSubfiles()) {
+                  console.log(`[PremarketWorker] 🚀 Pre-compiling static analytics sub-file for ${status.targetSessionDate}...`);
+                  compileTodayStaticAnalytics({ targetDate: status.targetSessionDate });
+                }
                 initTodayTickStream(status.targetSessionDate);
               } catch (e) {
                 console.warn('[PremarketWorker] Static sub-file compilation notice:', e.message);

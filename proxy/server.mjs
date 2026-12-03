@@ -41,6 +41,7 @@ import { dataFreshnessTracker } from './utils/dataFreshnessTracker.mjs';
 import { shouldWriteLatestBrokerMatrixSnapshot, readExistingSnapshotBusinessDate, atomicWriteFile, atomicWriteFileSync } from './utils/snapshotGuard.mjs';
 import { loadLocalNepseIndexHistory } from './utils/nepseIndexFallback.mjs';
 import { isStaleMiddayIndexSnapshot as _isStaleMiddayIndexSnapshot, extractIndexSnapshotDate } from './utils/indexFreshness.mjs';
+import { isStaleBrokerSessionPayload, getBrokerCacheTtlMs, shouldCompileStaticSubfiles } from './utils/brokerCacheGuard.mjs';
 import {
   getEmpiricalDotsSnapshotWithFallback,
   getEmpiricalDotForSymbol,
@@ -967,6 +968,18 @@ const setCache = (key, data, ttlMs) => {
     }
   }
   cache.set(key, { data, expiresAt: Date.now() + ttlMs });
+};
+
+const invalidateBrokerAndMarketCaches = () => {
+  for (const key of cache.keys()) {
+    if (
+      key.startsWith('broker-analysis-') ||
+      key.startsWith('broker-heatmap-') ||
+      key.startsWith('today-prices')
+    ) {
+      cache.delete(key);
+    }
+  }
 };
 
 // Utility to generate a pseudo RSI based on % change
@@ -6762,9 +6775,18 @@ app.get(['/api/broker-analysis/:symbol', '/api/diagnostics/:symbol'], async (req
 
   const isLiveTrading = isLiveOrPostCloseSettlementWindow();
   const todayIso = formatNptDateIso(new Date());
+  const nptMinsNow = getNptMinutesOfDay(new Date());
+  const isPostCloseTradingDay = isNepseTradingDay(new Date()) && nptMinsNow >= 905;
   const isTodaySession = !date || date === todayIso;
   const isLiveToday1D = isLiveTrading && days === 1 && isTodaySession && !fromDate && !toDate;
-  const effectiveCacheTtl = (ms) => (isLiveToday1D ? Math.min(ms, 15 * 1000) : ms);
+  const latestStoredDate = getStoredDates(1)?.[0] || '';
+  const effectiveCacheTtl = (ms, payloadDate = '') => getBrokerCacheTtlMs({
+    payloadDate,
+    expectedSessionDate: todayIso,
+    isLiveOrSettlement: isLiveToday1D,
+    isPostCloseTradingDay,
+    defaultTtlMs: ms
+  });
 
   if (isLiveTrading && (days === 1 || !date)) {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
@@ -6776,11 +6798,18 @@ app.get(['/api/broker-analysis/:symbol', '/api/diagnostics/:symbol'], async (req
   if (!refresh) {
     const cached = getCache(cacheKey);
     if (cached) {
-      const cachedDate = String(cached.toDate || cached.businessDate || '').slice(0, 10);
-      if (!isLiveToday1D || cachedDate === todayIso) {
+      const cachedDate = String(cached.toDate || cached.businessDate || cached.date || '').slice(0, 10);
+      const isStaleVsDb = isStaleBrokerSessionPayload({
+        payloadDate: cachedDate,
+        latestStoredDate,
+        explicitDate: date,
+        fromDate,
+        toDate
+      });
+      if (!isStaleVsDb && (!isLiveToday1D || cachedDate === todayIso)) {
         return res.json({ success: true, data: enrichWithMicrostructure(symbol, days, cached, date), cached: true });
       }
-      // Prevent stale prior-session cache poisoning during live 1D trading
+      // Prevent stale prior-session cache poisoning during live trading or after EOD SQLite advances
       cache.delete(cacheKey);
     }
   }
@@ -6834,7 +6863,7 @@ app.get(['/api/broker-analysis/:symbol', '/api/diagnostics/:symbol'], async (req
         const diag = calculateMultiDayDiagnostics(filteredHistory, diagDays);
         if (diag && (diag.brokers?.length > 0 || diag.allBrokers?.length > 0)) {
           const enrichedDb = enrichWithMicrostructure(symbol, days, diag, date);
-          setCache(cacheKey, enrichedDb, effectiveCacheTtl(10 * 60 * 1000));
+          setCache(cacheKey, enrichedDb, effectiveCacheTtl(10 * 60 * 1000, enrichedDb?.toDate || enrichedDb?.businessDate || enrichedDb?.date));
           return res.json({ success: true, data: enrichedDb, source: 'sqlite_ledger_verified' });
         }
       }
@@ -6877,7 +6906,11 @@ app.get(['/api/broker-analysis/:symbol', '/api/diagnostics/:symbol'], async (req
         }
       }
     } else {
-      vaultData = await getOrFetchBrokerAnalysis(symbol, days, { date, fromDate, toDate, refresh });
+      const vaultTimeout = new Promise(resolve => setTimeout(() => resolve(null), 4500));
+      vaultData = await Promise.race([
+        getOrFetchBrokerAnalysis(symbol, days, { date, fromDate, toDate, refresh }).catch(() => null),
+        vaultTimeout
+      ]);
     }
 
     if (vaultData && (vaultData.brokers?.length > 0 || vaultData.topBuyers?.length > 0 || vaultData.topNetBuyers?.length > 0 || vaultData.totalVolume > 0)) {
@@ -6889,7 +6922,7 @@ app.get(['/api/broker-analysis/:symbol', '/api/diagnostics/:symbol'], async (req
         }
       }
       const enrichedVault = enrichWithMicrostructure(symbol, days, vaultData, date);
-      setCache(cacheKey, enrichedVault, effectiveCacheTtl(10 * 60 * 1000));
+      setCache(cacheKey, enrichedVault, effectiveCacheTtl(10 * 60 * 1000, enrichedVault?.toDate || enrichedVault?.businessDate || enrichedVault?.date));
       return res.json({ success: true, data: enrichedVault, source: 'broker_vault_authentic' });
     }
   } catch (vaultErr) {
@@ -17013,13 +17046,14 @@ const server = app.listen(PORT, '0.0.0.0', () => {
                   .then(async (res) => {
                     if (res?.tradeCount >= 1000) {
                       await rebuildHotCache().catch(() => {});
+                      invalidateBrokerAndMarketCaches();
                       if (global.gc) { try { global.gc(); } catch (_) {} }
                       const rssMb = process.memoryUsage().rss / 1048576;
-                      if (rssMb < 320) {
+                      if (shouldCompileStaticSubfiles() && rssMb < 320) {
                         try { compileHistoricalSubfiles(); } catch (_) {}
                       }
                       if (global.gc) { try { global.gc(); } catch (_) {} }
-                      if (process.memoryUsage().rss / 1048576 < 320) {
+                      if (shouldCompileStaticSubfiles() && process.memoryUsage().rss / 1048576 < 320) {
                         try { compileTodayStaticAnalytics(); } catch (_) {}
                       }
                     }
@@ -17330,6 +17364,9 @@ const server = app.listen(PORT, '0.0.0.0', () => {
               console.warn(`[auto-archiver] Deferring matrix/subfile compilation for ${targetDate}: partial/masked batch (${archivedCount} trades < 1000); retrying in 15m.`);
               return;
             }
+            invalidateBrokerAndMarketCaches();
+            await rebuildHotCache().catch(() => {});
+            const isRenderConstrained = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL || process.env.ENFORCE_RENDER_MEMORY_GUARD === '1');
             try {
               const fullTrades = await getFullSessionFloorsheet(targetDate);
               if (Array.isArray(fullTrades) && fullTrades.length >= 1000) {
@@ -17344,14 +17381,14 @@ const server = app.listen(PORT, '0.0.0.0', () => {
                     latestDbDate: (await getMarketTradingDates().catch(() => []))[0] || '',
                     existingLatestDate: existingDate,
                   })) {
-                    const serialized = JSON.stringify(aggData, null, 2);
+                    const serialized = isRenderConstrained ? JSON.stringify(aggData) : JSON.stringify(aggData, null, 2);
                     atomicWriteFileSync(outPath, serialized);
                     if (fs.existsSync(path.dirname(srcPath))) {
                       atomicWriteFileSync(srcPath, serialized);
                     }
                   }
                   const srcHistPath = path.join(process.cwd(), 'src', 'data', 'broker_matrices_historical.json');
-                  if (fs.existsSync(srcHistPath)) {
+                  if (!isRenderConstrained && fs.existsSync(srcHistPath)) {
                     const histSeed = JSON.parse(fs.readFileSync(srcHistPath, 'utf8'));
                     const lightMatrix = (aggData.matrix || []).map(({ scrips, ...rest }) => rest);
                     histSeed[targetDate] = { ...aggData, matrix: lightMatrix };
@@ -17363,23 +17400,22 @@ const server = app.listen(PORT, '0.0.0.0', () => {
                   console.log(`[auto-archiver] ✅ Dual-written broker matrix for ${targetDate} to proxy & src`);
                 }
               }
-              const isRenderConstrained = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL || process.env.ENFORCE_RENDER_MEMORY_GUARD === '1');
               const checkRss = () => process.memoryUsage().rss / 1048576;
               const yieldEventLoop = (ms = 2500) => new Promise((r) => setTimeout(r, isRenderConstrained ? ms : 50));
               await yieldEventLoop(2500);
-              if (!isRenderConstrained || checkRss() < 340) {
+              if (shouldCompileStaticSubfiles() && (!isRenderConstrained || checkRss() < 340)) {
                 compileHistoricalSubfiles();
               } else {
-                console.warn(`[auto-archiver] Skipping compileHistoricalSubfiles (RSS ${checkRss().toFixed(1)} MB >= 340 MB)`);
+                console.log(`[auto-archiver] Skipping compileHistoricalSubfiles on constrained Render host (RSS ${checkRss().toFixed(1)} MB)`);
               }
               await yieldEventLoop(2500);
               if (global.gc) {
                 try { global.gc(); } catch (_) {}
               }
-              if (!isRenderConstrained || checkRss() < 340) {
+              if (shouldCompileStaticSubfiles() && (!isRenderConstrained || checkRss() < 340)) {
                 compileTodayStaticAnalytics();
               } else {
-                console.warn(`[auto-archiver] Skipping compileTodayStaticAnalytics (RSS ${checkRss().toFixed(1)} MB >= 340 MB)`);
+                console.log(`[auto-archiver] Skipping compileTodayStaticAnalytics on constrained Render host (RSS ${checkRss().toFixed(1)} MB)`);
               }
               console.log(`[auto-archiver] ✅ Post-archive compilation check complete for ${targetDate}`);
               await yieldEventLoop(2500);

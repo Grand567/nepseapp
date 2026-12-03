@@ -28,6 +28,7 @@ import { calculateMultiDayDiagnostics } from "../utils/microstructureEngine.js";
 import { scanFlowchartV3SwingCandidates } from "../utils/flowchartV3Engine.mjs";
 import { scanDualTierCandidates } from "../utils/dualTierEngine.mjs";
 import { requireAdminSecret, isValidAdminRequest } from "../middleware/requireAdminSecret.mjs";
+import { isStaleBrokerSessionPayload } from "../utils/brokerCacheGuard.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1041,7 +1042,13 @@ router.get("/diagnostics/:symbol", async (req, res) => {
   }
 
   if (!data) {
-    data = HOT_CACHE.stockDiagnostics.get(`${symbol}_${validDays}`);
+    const hotEntry = HOT_CACHE.stockDiagnostics.get(`${symbol}_${validDays}`);
+    const hotDate = hotEntry?.businessDate || hotEntry?.toDate || hotEntry?.date || '';
+    if (hotEntry && !isStaleBrokerSessionPayload({ payloadDate: hotDate, latestStoredDate: storedDates[0] || '' })) {
+      data = hotEntry;
+    } else if (hotEntry) {
+      HOT_CACHE.stockDiagnostics.delete(`${symbol}_${validDays}`);
+    }
   }
 
   // Dynamic on-demand SQLite fallback if symbol was missed in precomputed HOT_CACHE

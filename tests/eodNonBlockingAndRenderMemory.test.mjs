@@ -145,3 +145,57 @@ test('aggregateMarketFloorsheet executes sub-second and avoids full-table ledger
     if (prevRender === undefined) delete process.env.RENDER; else process.env.RENDER = prevRender;
   }
 });
+
+test('brokerCacheGuard rejects stale prior-day cached payloads once SQLite advances and caps pending EOD cache TTL', async () => {
+  const mod = await import(`../proxy/utils/brokerCacheGuard.mjs?t=${Date.now()}`);
+  assert.equal(typeof mod.isStaleBrokerSessionPayload, 'function');
+  assert.equal(typeof mod.getBrokerCacheTtlMs, 'function');
+  assert.equal(typeof mod.shouldCompileStaticSubfiles, 'function');
+
+  // Unpinned request cached at 2026-12-02 must be evicted once SQLite has 2026-12-03
+  assert.equal(
+    mod.isStaleBrokerSessionPayload({
+      payloadDate: '2026-12-02',
+      latestStoredDate: '2026-12-03',
+      explicitDate: ''
+    }),
+    true
+  );
+
+  // Explicit historical date lookup must NOT be evicted even if SQLite has newer dates
+  assert.equal(
+    mod.isStaleBrokerSessionPayload({
+      payloadDate: '2026-12-02',
+      latestStoredDate: '2026-12-03',
+      explicitDate: '2026-12-02'
+    }),
+    false
+  );
+
+  // Matching latest stored date is fresh
+  assert.equal(
+    mod.isStaleBrokerSessionPayload({
+      payloadDate: '2026-12-03',
+      latestStoredDate: '2026-12-03',
+      explicitDate: ''
+    }),
+    false
+  );
+
+  // Post-close pending cache (2026-12-02 cached while 2026-12-03 close already happened) capped to 30s
+  assert.equal(
+    mod.getBrokerCacheTtlMs({
+      payloadDate: '2026-12-02',
+      expectedSessionDate: '2026-12-03',
+      isLiveOrSettlement: false,
+      isPostCloseTradingDay: true,
+      defaultTtlMs: 10 * 60 * 1000
+    }),
+    30 * 1000
+  );
+
+  // Render constrained host skips heavy background subfile compilation by default
+  assert.equal(mod.shouldCompileStaticSubfiles({ RENDER: '1' }), false);
+  assert.equal(mod.shouldCompileStaticSubfiles({ RENDER: '1', FORCE_SUBFILE_COMPILE: '1' }), true);
+  assert.equal(mod.shouldCompileStaticSubfiles({}), true);
+});
