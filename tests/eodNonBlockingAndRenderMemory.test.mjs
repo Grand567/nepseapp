@@ -53,7 +53,7 @@ test('ingestDailyFloorsheetAsync yields event loop across chunks and preserves c
     assert.equal(typeof ledgerStore.ingestDailyFloorsheetAsync, 'function', 'ingestDailyFloorsheetAsync must be exported');
     assert.equal(typeof collector.hasSessionLedgerParity, 'function', 'hasSessionLedgerParity must be exported');
 
-    const tradeDate = '2026-12-03';
+    const tradeDate = '2099-12-03';
     // Build 260 pure-equity trades for NABIL (with ascending/descending ticks crossing chunk boundary 100 & 200)
     // plus 5 non-equity mutual fund trades (NIBLPF)
     const trades = [];
@@ -62,7 +62,7 @@ test('ingestDailyFloorsheetAsync yields event loop across chunks and preserves c
       const sec = String(10 + (i % 50)).padStart(2, '0');
       const min = String(Math.floor(i / 50) + 10).padStart(2, '0');
       trades.push({
-        contractId: `20261203010${String(i).padStart(5, '0')}`,
+        contractId: `20991203010${String(i).padStart(5, '0')}`,
         stockSymbol: 'NABIL',
         businessDate: tradeDate,
         tradeTime: `11:${min}:${sec}`,
@@ -75,7 +75,7 @@ test('ingestDailyFloorsheetAsync yields event loop across chunks and preserves c
     }
     for (let j = 0; j < 5; j++) {
       trades.push({
-        contractId: `20261203999${j}`,
+        contractId: `20991203999${j}`,
         stockSymbol: 'NIBLPF',
         businessDate: tradeDate,
         tradeTime: `12:00:1${j}`,
@@ -109,7 +109,7 @@ test('ingestDailyFloorsheetAsync yields event loop across chunks and preserves c
     assert.equal(collector.hasSessionLedgerParity(ledgerStore.db, tradeDate, trades), true);
 
     // Contract #105 has rate 555 > prevRate (550 + 104%3 = 552) across chunk boundary 100 -> must be BUY
-    const row105 = ledgerStore.db.prepare('SELECT aggressor_side FROM floorsheet_contracts WHERE contract_no = ?').get('2026120301000105');
+    const row105 = ledgerStore.db.prepare('SELECT aggressor_side FROM floorsheet_contracts WHERE contract_no = ?').get('2099120301000105');
     assert.equal(row105.aggressor_side, 'BUY');
   } finally {
     if (prevDataDir === undefined) delete process.env.NEPSE_DATA_DIR; else process.env.NEPSE_DATA_DIR = prevDataDir;
@@ -198,4 +198,10 @@ test('brokerCacheGuard rejects stale prior-day cached payloads once SQLite advan
   assert.equal(mod.shouldCompileStaticSubfiles({ RENDER: '1' }), false);
   assert.equal(mod.shouldCompileStaticSubfiles({ RENDER: '1', FORCE_SUBFILE_COMPILE: '1' }), true);
   assert.equal(mod.shouldCompileStaticSubfiles({}), true);
+
+  // Verify server.mjs imports getNptMinutesOfDay whenever used
+  const serverSrc = fs.readFileSync('proxy/server.mjs', 'utf8');
+  if (serverSrc.includes('getNptMinutesOfDay(')) {
+    assert.match(serverSrc, /import\s*\{[^}]*\bgetNptMinutesOfDay\b[^}]*\}\s*from\s*['"]\.\.\/src\/utils\/nepseCalendar\.js['"]/);
+  }
 });
