@@ -747,26 +747,32 @@ export async function runPostMarketCloseAnalysis(force = false) {
         console.warn('[Post-Market Worker] Calendar-Guarded transition notice:', e.message)
       );
       // Refresh Sub-File A1 Static Analytics with today's newly reconciled EOD session
-      try {
-        console.log(`[Post-Market Worker] 📊 Recompiling Sub-File A1 static analytics for closed session: ${targetDate}...`);
-        compileTodayStaticAnalytics({ targetDate });
-      } catch (e) {
-        console.warn('[Post-Market Worker] Static analytics recompile notice:', e.message);
+      if (global.gc) { try { global.gc(); } catch (_) {} }
+      if (!IS_RENDER_CONSTRAINED || checkRenderMemoryBudget('PostMarket:todayStatic').ok) {
+        try {
+          console.log(`[Post-Market Worker] 📊 Recompiling Sub-File A1 static analytics for closed session: ${targetDate}...`);
+          compileTodayStaticAnalytics({ targetDate });
+        } catch (e) {
+          console.warn('[Post-Market Worker] Static analytics recompile notice:', e.message);
+        }
       }
       // Recompile 4 Dedicated Historical Sub-Files (Day 1..4) with today's settled close
-      try {
-        console.log(`[Post-Market Worker] 📚 Recompiling 4 Historical Sub-Files (Days 1–4) for closed session: ${targetDate}...`);
-        const subfilesManifest = compileHistoricalSubfiles();
-        // Broadcast SSE rotation event to all connected clients
-        tickEventEmitter.emit('tick', {
-          event_type: 'SUBFILES_ROTATED',
-          timestamp: new Date().toISOString(),
-          available_sessions: subfilesManifest?.available_sessions || [],
-          latest_session: targetDate
-        });
-        console.log(`[Post-Market Worker] 🚀 Broadcast SUBFILES_ROTATED event for ${targetDate}`);
-      } catch (e) {
-        console.warn('[Post-Market Worker] Historical subfiles recompile notice:', e.message);
+      if (global.gc) { try { global.gc(); } catch (_) {} }
+      if (!IS_RENDER_CONSTRAINED || checkRenderMemoryBudget('PostMarket:histSubfiles').ok) {
+        try {
+          console.log(`[Post-Market Worker] 📚 Recompiling 4 Historical Sub-Files (Days 1–4) for closed session: ${targetDate}...`);
+          const subfilesManifest = compileHistoricalSubfiles();
+          // Broadcast SSE rotation event to all connected clients
+          tickEventEmitter.emit('tick', {
+            event_type: 'SUBFILES_ROTATED',
+            timestamp: new Date().toISOString(),
+            available_sessions: subfilesManifest?.available_sessions || [],
+            latest_session: targetDate
+          });
+          console.log(`[Post-Market Worker] 🚀 Broadcast SUBFILES_ROTATED event for ${targetDate}`);
+        } catch (e) {
+          console.warn('[Post-Market Worker] Historical subfiles recompile notice:', e.message);
+        }
       }
     }
     // Verify that SQLite daily_broker_ledger has valid complete EOD rows for targetDate before locking session

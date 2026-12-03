@@ -16991,36 +16991,55 @@ const server = app.listen(PORT, '0.0.0.0', () => {
           // Fix 5: Startup Catch-Up Engine - Check for and fill any missed trading sessions if server was asleep (run in background)
           setTimeout(() => {
             try {
+              if (globalThis._nepseEodLock) {
+                console.log(`[StartupCatchUp] EOD lock held by ${globalThis._nepseEodLock}; skipping duplicate startup catch-up.`);
+                return;
+              }
               const memUsage = process.memoryUsage();
-              if (memUsage.rss > 300 * 1024 * 1024 && (process.env.NODE_ENV === 'production' || process.env.RENDER)) {
+              if (memUsage.rss > 280 * 1024 * 1024 && (process.env.NODE_ENV === 'production' || process.env.RENDER)) {
                 console.log(`[StartupCatchUp] Server RSS is ${Math.round(memUsage.rss / 1024 / 1024)}MB. Preserving free tier memory ceiling; skipping startup catch-up.`);
                 return;
               }
               const lastSettled = latestTradingSession(new Date(), true);
               const storedDates = getStoredDates(5);
               if (lastSettled && !storedDates.includes(lastSettled)) {
+                globalThis._nepseEodLock = 'startupCatchUp';
                 console.log(`[StartupCatchUp] ⚠️ Detected missing completed trading session (${lastSettled}). Triggering background catch-up sync...`);
                 downloadAndArchiveDailyFloorsheet(lastSettled)
                   .then(async (res) => {
                     if (res?.tradeCount >= 1000) {
                       await rebuildHotCache().catch(() => {});
-                      try { compileHistoricalSubfiles(); } catch (_) {}
-                      try { compileTodayStaticAnalytics(); } catch (_) {}
+                      if (global.gc) { try { global.gc(); } catch (_) {} }
+                      const rssMb = process.memoryUsage().rss / 1048576;
+                      if (rssMb < 320) {
+                        try { compileHistoricalSubfiles(); } catch (_) {}
+                      }
+                      if (global.gc) { try { global.gc(); } catch (_) {} }
+                      if (process.memoryUsage().rss / 1048576 < 320) {
+                        try { compileTodayStaticAnalytics(); } catch (_) {}
+                      }
                     }
                   })
-                  .catch((e) => console.warn('[StartupCatchUp] Catch-up notice:', e.message));
+                  .catch((e) => console.warn('[StartupCatchUp] Catch-up notice:', e.message))
+                  .finally(() => {
+                    if (globalThis._nepseEodLock === 'startupCatchUp') globalThis._nepseEodLock = null;
+                    if (global.gc) { try { global.gc(); } catch (_) {} }
+                  });
               }
             } catch (catchUpErr) {
+              if (globalThis._nepseEodLock === 'startupCatchUp') globalThis._nepseEodLock = null;
               console.warn('[StartupCatchUp] Catch-up notice:', catchUpErr.message);
             }
           }, 15000);
-          // Warm up popular brokers asynchronously in background to avoid blocking event loop
-          setTimeout(() => {
-            const popularBrokers = ['58', '77', '45', '34', '17', '28', '49', '57', '38', '14', '22', '42'];
-            for (const bId of popularBrokers) {
-              try { getBrokerAllTimeTopHoldings(bId); } catch (_) {}
-            }
-          }, 5000);
+          // Warm up popular brokers asynchronously only on unconstrained hosts (Render loads on demand to stay under 512MB)
+          if (!process.env.RENDER && !process.env.RENDER_EXTERNAL_URL) {
+            setTimeout(() => {
+              const popularBrokers = ['58', '77', '45', '34', '17', '28', '49', '57', '38', '14', '22', '42'];
+              for (const bId of popularBrokers) {
+                try { getBrokerAllTimeTopHoldings(bId); } catch (_) {}
+              }
+            }, 5000);
+          }
         } catch (cacheErr) {
           console.warn('[ledgerStore] Initial hot cache build error:', cacheErr.message);
         }
