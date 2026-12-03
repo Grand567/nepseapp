@@ -176,6 +176,7 @@ import {
   readTodayStaticAnalytics,
   readTodayTickStream,
   ingestLiveTick,
+  ingestLiveMarketSnapshotTicks,
   compileTodayStaticAnalytics,
   tickEventEmitter
 } from './utils/todayDataEngine.mjs';
@@ -2556,6 +2557,7 @@ app.get(['/api/today-prices', '/api/live-market'], async (req, res) => {
         }));
         const enriched = await enrichStocksWithBrokerSummary(normalized);
         setCache(cacheKey, enriched, 30000);
+        if (isMarketOpen()) ingestLiveMarketSnapshotTicks(enriched);
         return res.json({ success: true, data: enriched, source: 'smartwealthpro-mdp', count: enriched.length });
       }
     } catch (e) {
@@ -2597,6 +2599,7 @@ app.get(['/api/today-prices', '/api/live-market'], async (req, res) => {
       if (normalized.length > 50) {
         const enriched = await enrichStocksWithBrokerSummary(normalized);
         setCache(cacheKey, enriched, 30000);
+        if (isMarketOpen()) ingestLiveMarketSnapshotTicks(enriched);
         return res.json({ success: true, data: enriched, source: market.source || 'nepse-nots', count: enriched.length });
       }
     }
@@ -17168,6 +17171,44 @@ const server = app.listen(PORT, '0.0.0.0', () => {
         if (!getCache('internal-mero-market-summary')) {
           await fetchInternalMeroMarketSummary();
           console.log('[warm-cache] Market data pre-fetched into cache');
+        }
+
+        // Continuously collect live tick-by-tick snapshots (Sub-File A2) during open trading hours
+        if (status.isOpen) {
+          try {
+            let liveList = getCache('today-prices');
+            if (!Array.isArray(liveList) || liveList.length === 0) {
+              const market = await Promise.race([
+                nepseManager.getLiveOrClosingMarket(),
+                new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 4500))
+              ]).catch(() => null);
+              if (market && Array.isArray(market.data) && market.data.length > 50) {
+                liveList = market.data.map(item => {
+                  const sym = item.symbol;
+                  const ltp = Number(item.lastTradedPrice || item.closePrice || 0);
+                  const prevClose = Number(item.previousClose || item.previousDayClosePrice || item.prevClose || ltp);
+                  return {
+                    symbol: sym,
+                    ltp,
+                    open: Number(item.openPrice || item.open || ltp),
+                    high: Number(item.highPrice || item.high || ltp),
+                    low: Number(item.lowPrice || item.low || ltp),
+                    prevClose,
+                    volume: Number(item.totalTradeQuantity || item.totalTradedQuantity || item.volume || 0),
+                    turnover: Number(item.totalTradeValue || item.totalTradedValue || item.turnover || 0),
+                  };
+                }).filter(s => s.symbol && s.ltp > 0);
+              } else {
+                const meroCached = getCache('internal-mero-market-summary');
+                if (Array.isArray(meroCached?.stocks) && meroCached.stocks.length > 0) {
+                  liveList = meroCached.stocks;
+                }
+              }
+            }
+            if (Array.isArray(liveList) && liveList.length > 0) {
+              ingestLiveMarketSnapshotTicks(liveList);
+            }
+          } catch (_) {}
         }
 
         // Persist fresh NEPSE index intraday curve during open/post-close trading session

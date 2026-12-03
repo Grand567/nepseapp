@@ -681,19 +681,29 @@ export function readTodayTickStream() {
  * Ingests a live tick for a symbol into Sub-File A2
  */
 let _tickDebounceTimer = null;
-export function ingestLiveTick(symbol, tickPayload) {
-  const stream = readTodayTickStream();
-  const sym = String(symbol || '').toUpperCase().trim();
-  if (!sym) return;
 
-  const nowIso = new Date().toISOString();
+function scheduleTickStreamFlush(stream) {
+  if (_tickDebounceTimer) return;
+  _tickDebounceTimer = setTimeout(() => {
+    _tickDebounceTimer = null;
+    try {
+      const rawJson = JSON.stringify(stream, null, 2);
+      fs.writeFileSync(TODAY_TICK_BY_TICK_JSON, rawJson, 'utf8');
+      const gzipped = zlib.gzipSync(Buffer.from(rawJson, 'utf8'));
+      fs.writeFileSync(TODAY_TICK_BY_TICK_GZ, gzipped);
+    } catch (_) {}
+  }, 5000);
+  if (_tickDebounceTimer.unref) _tickDebounceTimer.unref();
+}
+
+function upsertTickEntry(stream, sym, tickPayload, nowIso) {
   const prevTick = stream.ticks[sym] || {};
 
   const ltp = Number(tickPayload.ltp || prevTick.quote?.ltp || 0);
   const open = Number(tickPayload.open || prevTick.quote?.open || ltp);
   const high = Math.max(ltp, Number(tickPayload.high || prevTick.quote?.high || ltp));
   const low = Math.min(ltp, Number(tickPayload.low || prevTick.quote?.low || ltp));
-  const prevClose = Number(tickPayload.prev_close || prevTick.quote?.prev_close || ltp);
+  const prevClose = Number(tickPayload.prev_close ?? tickPayload.prevClose ?? prevTick.quote?.prev_close ?? ltp);
   const pointChange = Number((ltp - prevClose).toFixed(2));
   const pChange = prevClose > 0 ? Number(((pointChange / prevClose) * 100).toFixed(2)) : 0;
   const dayRangePct = (high - low) > 0 ? Number((((ltp - low) / (high - low)) * 100).toFixed(1)) : 50;
@@ -762,23 +772,70 @@ export function ingestLiveTick(symbol, tickPayload) {
   stream.active_scrips_count = Object.keys(stream.ticks).length;
   stream.last_tick_timestamp_npt = nowIso;
 
-  // Broadcast real-time event to SSE & WebSocket listeners
   try {
     tickEventEmitter.emit('tick', stream.ticks[sym]);
     tickEventEmitter.emit(`tick:${sym}`, stream.ticks[sym]);
   } catch (_) {}
+}
 
-  // Debounced write
-  if (!_tickDebounceTimer) {
-    _tickDebounceTimer = setTimeout(() => {
-      _tickDebounceTimer = null;
-      try {
-        const rawJson = JSON.stringify(stream, null, 2);
-        fs.writeFileSync(TODAY_TICK_BY_TICK_JSON, rawJson, 'utf8');
-        const gzipped = zlib.gzipSync(Buffer.from(rawJson, 'utf8'));
-        fs.writeFileSync(TODAY_TICK_BY_TICK_GZ, gzipped);
-      } catch (_) {}
-    }, 5000);
-    if (_tickDebounceTimer.unref) _tickDebounceTimer.unref();
+/**
+ * Ingests a live tick for a symbol into Sub-File A2
+ */
+export function ingestLiveTick(symbol, tickPayload) {
+  const stream = readTodayTickStream();
+  const sym = String(symbol || '').toUpperCase().trim();
+  if (!sym) return;
+
+  upsertTickEntry(stream, sym, tickPayload || {}, new Date().toISOString());
+  scheduleTickStreamFlush(stream);
+}
+
+/**
+ * Batch-ingests changed live stock snapshots into Sub-File A2 (deduplicates unchanged scrips).
+ */
+export function ingestLiveMarketSnapshotTicks(stocks = []) {
+  if (!Array.isArray(stocks) || stocks.length === 0) return { updatedCount: 0 };
+  const stream = readTodayTickStream();
+  const nowIso = new Date().toISOString();
+  let updatedCount = 0;
+
+  for (const item of stocks) {
+    const sym = String(item?.symbol || item?.scrip || '').toUpperCase().trim();
+    const ltp = Number(item?.ltp || item?.lastTradedPrice || 0);
+    if (!sym || !(ltp > 0)) continue;
+
+    const prevQuote = stream.ticks[sym]?.quote;
+    const vol = Number(item?.volume ?? item?.totalTradeQuantity ?? 0);
+    const turn = Number(item?.turnover ?? item?.totalTradeValue ?? 0);
+    const hi = Number(item?.high ?? item?.highPrice ?? ltp);
+    const lo = Number(item?.low ?? item?.lowPrice ?? ltp);
+
+    if (
+      prevQuote &&
+      prevQuote.ltp === ltp &&
+      prevQuote.total_volume === vol &&
+      prevQuote.total_turnover === turn &&
+      prevQuote.high === Math.max(ltp, hi) &&
+      prevQuote.low === Math.min(ltp, lo)
+    ) {
+      continue;
+    }
+
+    upsertTickEntry(stream, sym, {
+      ltp,
+      open: Number(item?.open ?? item?.openPrice ?? ltp),
+      high: hi,
+      low: lo,
+      prev_close: Number(item?.prev_close ?? item?.prevClose ?? item?.previousClose ?? ltp),
+      volume: vol,
+      turnover: turn,
+      trades: Number(item?.trades ?? item?.totalTrades ?? 0),
+    }, nowIso);
+    updatedCount += 1;
   }
+
+  if (updatedCount > 0) {
+    scheduleTickStreamFlush(stream);
+  }
+  return { updatedCount, totalTicks: stream.total_ticks_ingested, activeScrips: stream.active_scrips_count };
 }

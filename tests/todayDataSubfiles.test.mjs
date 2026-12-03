@@ -9,6 +9,7 @@ import {
   initTodayTickStream,
   readTodayTickStream,
   ingestLiveTick,
+  ingestLiveMarketSnapshotTicks,
   tickEventEmitter,
   TODAY_STATIC_ANALYTICS_JSON,
   TODAY_STATIC_ANALYTICS_GZ,
@@ -138,5 +139,37 @@ test('Today Data Sub-Files: Compilation, Persistence & Statistical Precision', a
     const diskGz = JSON.parse(zlib.gunzipSync(fs.readFileSync(TODAY_TICK_BY_TICK_GZ)).toString('utf8'));
     assert.equal(diskJson.session_date, expectedSession);
     assert.equal(diskGz.session_date, expectedSession);
+  });
+
+  await t.test('ingestLiveMarketSnapshotTicks ingests changed scrips and skips unchanged duplicates', () => {
+    initTodayTickStream();
+    const first = ingestLiveMarketSnapshotTicks([
+      { symbol: 'NABIL', ltp: 556.1, open: 552, high: 558, low: 550, prevClose: 553, volume: 12000, turnover: 6673200 },
+      { symbol: 'SHIVM', ltp: 540, open: 535, high: 542, low: 534, prevClose: 536, volume: 25000, turnover: 13500000 },
+      { symbol: '', ltp: 0 },
+    ]);
+    assert.equal(first.updatedCount, 2);
+
+    const stream1 = readTodayTickStream();
+    assert.equal(stream1.active_scrips_count, 2);
+    assert.equal(stream1.total_ticks_ingested, 2);
+    assert.equal(stream1.ticks.NABIL.quote.ltp, 556.1);
+
+    // Unchanged snapshot must not double-count ticks
+    const second = ingestLiveMarketSnapshotTicks([
+      { symbol: 'NABIL', ltp: 556.1, open: 552, high: 558, low: 550, prevClose: 553, volume: 12000, turnover: 6673200 },
+      { symbol: 'SHIVM', ltp: 540, open: 535, high: 542, low: 534, prevClose: 536, volume: 25000, turnover: 13500000 },
+    ]);
+    assert.equal(second.updatedCount, 0);
+
+    // Changed NABIL tick must update only NABIL
+    const third = ingestLiveMarketSnapshotTicks([
+      { symbol: 'NABIL', ltp: 557.0, open: 552, high: 558, low: 550, prevClose: 553, volume: 12500, turnover: 6951700 },
+      { symbol: 'SHIVM', ltp: 540, open: 535, high: 542, low: 534, prevClose: 536, volume: 25000, turnover: 13500000 },
+    ]);
+    assert.equal(third.updatedCount, 1);
+    const stream2 = readTodayTickStream();
+    assert.equal(stream2.total_ticks_ingested, 3);
+    assert.equal(stream2.ticks.NABIL.quote.ltp, 557.0);
   });
 });
