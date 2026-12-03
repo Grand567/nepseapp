@@ -57,8 +57,14 @@ export const TODAY_TICK_BY_TICK_GZ = path.join(DATA_DIR, 'today_tick_by_tick.jso
 
 const DB_PATH = path.join(DATA_DIR, 'drabyashree_ledger.db');
 
+const IS_RENDER_CONSTRAINED = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL || process.env.ENFORCE_RENDER_MEMORY_GUARD === '1');
+
 let _cachedStaticAnalytics = null;
 let _cachedTickStream = null;
+
+export function clearTodayStaticAnalyticsCache() {
+  _cachedStaticAnalytics = null;
+}
 
 // Bikram Sambat Seasonality Constants & Drivers
 export const BIKRAM_SAMBAT_SEASONALITY_MATRIX = [
@@ -104,7 +110,10 @@ export function compileTodayStaticAnalytics(options = {}) {
   const ownsDb = !options.db;
   const db = options.db || new Database(DB_PATH, { readonly: true, timeout: 10000 });
   try {
-    try { db.pragma('busy_timeout = 10000'); } catch (_) {}
+    try {
+      db.pragma('busy_timeout = 10000');
+      if (IS_RENDER_CONSTRAINED) db.pragma('cache_size = -2000');
+    } catch (_) {}
 
     // Get distinct trade dates to determine latest and historical window
     const dateRows = db
@@ -563,7 +572,7 @@ export function compileTodayStaticAnalytics(options = {}) {
     fs.writeFileSync(TODAY_STATIC_ANALYTICS_JSON, rawJson, 'utf8');
     const gzipped = zlib.gzipSync(Buffer.from(rawJson, 'utf8'), { level: 9 });
     fs.writeFileSync(TODAY_STATIC_ANALYTICS_GZ, gzipped);
-    _cachedStaticAnalytics = payload;
+    _cachedStaticAnalytics = IS_RENDER_CONSTRAINED ? null : payload;
     console.log(`[TodayDataEngine] ✅ Sub-file A1 compiled in ${Date.now() - t0}ms for ${Object.keys(scripsOutput).length} scrips`);
     console.log(`[TodayDataEngine]    Raw: ${(rawJson.length / 1024 / 1024).toFixed(2)} MB | Gzip: ${(gzipped.length / 1024).toFixed(1)} KB`);
   } catch (err) {
@@ -572,6 +581,9 @@ export function compileTodayStaticAnalytics(options = {}) {
 
     return payload;
   } finally {
+    if (db) {
+      try { db.pragma('shrink_memory'); } catch (_) {}
+    }
     if (ownsDb && db) {
       try { db.close(); } catch (_) {}
     }

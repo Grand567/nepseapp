@@ -17262,8 +17262,9 @@ const server = app.listen(PORT, '0.0.0.0', () => {
     const _archiverAttemptCooldown = new Map();
     let _archiverInFlight = false;
     const runPostMarketFloorsheetCollector = async () => {
-      if (_archiverInFlight) return;
+      if (_archiverInFlight || globalThis._nepseEodLock) return;
       _archiverInFlight = true;
+      globalThis._nepseEodLock = 'archiver';
       try {
         const todayNptDate = new Date();
         const todayIso = formatNptDateIso(todayNptDate);
@@ -17335,9 +17336,22 @@ const server = app.listen(PORT, '0.0.0.0', () => {
                   console.log(`[auto-archiver] ✅ Dual-written broker matrix for ${targetDate} to proxy & src`);
                 }
               }
-              compileHistoricalSubfiles();
-              compileTodayStaticAnalytics();
-              console.log(`[auto-archiver] ✅ Recompiled 4 historical subfiles & today static analytics for ${targetDate}`);
+              const isRenderConstrained = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL || process.env.ENFORCE_RENDER_MEMORY_GUARD === '1');
+              const checkRss = () => process.memoryUsage().rss / 1048576;
+              if (!isRenderConstrained || checkRss() < 350) {
+                compileHistoricalSubfiles();
+              } else {
+                console.warn(`[auto-archiver] Skipping compileHistoricalSubfiles (RSS ${checkRss().toFixed(1)} MB >= 350 MB)`);
+              }
+              if (global.gc) {
+                try { global.gc(); } catch (_) {}
+              }
+              if (!isRenderConstrained || checkRss() < 350) {
+                compileTodayStaticAnalytics();
+              } else {
+                console.warn(`[auto-archiver] Skipping compileTodayStaticAnalytics (RSS ${checkRss().toFixed(1)} MB >= 350 MB)`);
+              }
+              console.log(`[auto-archiver] ✅ Post-archive compilation check complete for ${targetDate}`);
               if (global.gc) {
                 try { global.gc(); } catch (_) {}
               }
@@ -17345,8 +17359,8 @@ const server = app.listen(PORT, '0.0.0.0', () => {
                 if (!globalThis._empiricalTgDispatchedDates) globalThis._empiricalTgDispatchedDates = new Set();
                 if (!globalThis._empiricalTgDispatchedDates.has(targetDate)) {
                   const rssMb = process.memoryUsage().rss / 1048576;
-                  if (rssMb > 400) {
-                    console.warn(`[auto-archiver] Deferring Empirical Dot EOD snapshot (RSS ${rssMb.toFixed(1)} MB > 400 MB)`);
+                  if (rssMb > 360) {
+                    console.warn(`[auto-archiver] Deferring Empirical Dot EOD snapshot (RSS ${rssMb.toFixed(1)} MB > 360 MB)`);
                   } else {
                     globalThis._empiricalTgDispatchedDates.add(targetDate);
                     exportEmpiricalDotsSnapshot();
@@ -17370,6 +17384,7 @@ const server = app.listen(PORT, '0.0.0.0', () => {
         console.warn('[auto-archiver] Error in post-market floorsheet runner:', err.message);
       } finally {
         _archiverInFlight = false;
+        if (globalThis._nepseEodLock === 'archiver') globalThis._nepseEodLock = null;
         if (global.gc) {
           try { global.gc(); } catch (_) {}
         }

@@ -599,8 +599,8 @@ export async function runPostMarketCloseAnalysis(force = false) {
     return;
   }
 
-  if (isPostMarketAnalysisRunning || (activeHeavyWorker && activeHeavyWorker !== 'postMarketAnalysis')) {
-    console.log(`[Post-Market Worker] Heavy worker (${activeHeavyWorker || 'postMarketAnalysis'}) already running — skipping concurrent trigger.`);
+  if (isPostMarketAnalysisRunning || globalThis._nepseEodLock || (activeHeavyWorker && activeHeavyWorker !== 'postMarketAnalysis')) {
+    console.log(`[Post-Market Worker] Heavy worker (${globalThis._nepseEodLock || activeHeavyWorker || 'postMarketAnalysis'}) already running — skipping concurrent trigger.`);
     return;
   }
 
@@ -613,6 +613,7 @@ export async function runPostMarketCloseAnalysis(force = false) {
 
   isPostMarketAnalysisRunning = true;
   activeHeavyWorker = 'postMarketAnalysis';
+  globalThis._nepseEodLock = 'postMarketAnalysis';
   console.log(`[Post-Market Worker] Running post-market floorsheet & prime pick analysis for target session: ${targetDate}...`);
   try {
     const alreadyInSqlite = isSessionPreSyncedInSqlite(db, targetDate);
@@ -622,11 +623,13 @@ export async function runPostMarketCloseAnalysis(force = false) {
       await syncDailyFloorsheetAndPrices(targetDate);
       // Download and archive into daily_floorsheets local folder
       await downloadAndArchiveDailyFloorsheet(targetDate).catch(e => console.warn('[Post-Market Worker] dailyFloorsheetCollector notice:', e.message));
-      try {
-        syncBrokerAllTimeAndVaultFiles(db);
-        exportCumulativeBrokerLedger(db);
-      } catch (syncErr) {
-        console.warn('[Post-Market Worker] Vault & alltime sync notice:', syncErr.message);
+      if (!IS_RENDER_CONSTRAINED) {
+        try {
+          syncBrokerAllTimeAndVaultFiles(db);
+          exportCumulativeBrokerLedger(db);
+        } catch (syncErr) {
+          console.warn('[Post-Market Worker] Vault & alltime sync notice:', syncErr.message);
+        }
       }
       await aggregateFloorsheetData({ bypassLiveGuard: true, bypassLock: true });
 
@@ -784,6 +787,7 @@ export async function runPostMarketCloseAnalysis(force = false) {
   } finally {
     isPostMarketAnalysisRunning = false;
     if (activeHeavyWorker === 'postMarketAnalysis') activeHeavyWorker = null;
+    if (globalThis._nepseEodLock === 'postMarketAnalysis') globalThis._nepseEodLock = null;
     if (global.gc) {
       try { global.gc(); } catch (_) {}
     }

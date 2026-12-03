@@ -58,9 +58,14 @@ export const SUBFILES_INDEX_GZ = path.join(SUBFILES_DIR, 'historical_subfiles_in
 
 const DB_PATH = path.join(DATA_DIR, 'drabyashree_ledger.db');
 
-// In-memory cache for 0ms access
+// In-memory cache for 0ms access (bounded on 512MB Render containers)
+const IS_RENDER_CONSTRAINED = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL || process.env.ENFORCE_RENDER_MEMORY_GUARD === '1');
 const _subfilesCache = new Map();
 let _subfilesIndexCache = null;
+
+export function clearHistoricalSubfilesCache() {
+  _subfilesCache.clear();
+}
 
 function loadStockmap() {
   try {
@@ -139,7 +144,10 @@ export function compileHistoricalSubfiles(options = {}) {
   const ownsDb = !options.db;
   const db = options.db || new Database(DB_PATH, { readonly: true, timeout: 10000 });
   try {
-    try { db.pragma('busy_timeout = 10000'); } catch (_) {}
+    try {
+      db.pragma('busy_timeout = 10000');
+      if (IS_RENDER_CONSTRAINED) db.pragma('cache_size = -2000');
+    } catch (_) {}
     const stockmap = loadStockmap();
 
     // 1. Query the most recent completed trading sessions (default 5 trading days)
@@ -640,6 +648,9 @@ export function compileHistoricalSubfiles(options = {}) {
 
     _subfilesCache.set(dayOffset, subfilePayload);
     _subfilesCache.set(sessionDate, subfilePayload);
+    if (IS_RENDER_CONSTRAINED && _subfilesCache.size > 2) {
+      _subfilesCache.clear();
+    }
 
     generatedSubfiles.push({
       day_offset: dayOffset,
@@ -697,10 +708,16 @@ export function compileHistoricalSubfiles(options = {}) {
   } catch (syncErr) {
     console.warn('[HistoricalSubfiles] Notice: Public bundle sync skipped:', syncErr.message);
   }
+  if (IS_RENDER_CONSTRAINED) {
+    _subfilesCache.clear();
+  }
 
     console.log(`[HistoricalSubfiles] 🚀 Subfiles compilation finished in ${Date.now() - t0}ms. ${generatedSubfiles.length} Sub-files + Index saved to proxy/data/subfiles/ and synced to public/data/`);
     return manifest;
   } finally {
+    if (db) {
+      try { db.pragma('shrink_memory'); } catch (_) {}
+    }
     if (ownsDb && db) {
       try { db.close(); } catch (_) {}
     }
