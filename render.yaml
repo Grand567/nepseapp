@@ -19,6 +19,8 @@ services:
         value: 10000
       - key: RENDER_EXTERNAL_URL
         value: https://drabyashree-nepse-hub.onrender.com
+      - key: NEPSE_SKIP_STATIC_EXPORTS
+        value: "1"
       - key: GLM_API_KEY
         sync: false
       - key: ZHIPU_API_KEY

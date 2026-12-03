@@ -13,10 +13,64 @@
 import fs from 'fs';
 import path from 'path';
 import zlib from 'zlib';
+import util from 'util';
 import { fileURLToPath } from 'url';
-import { db } from '../db/ledgerStore.js';
+import { db, ingestDailyFloorsheetAsync, isNonEquityScrip } from '../db/ledgerStore.js';
 import { getFullSessionFloorsheet, setContractsIngestor, getBrokerName } from '../brokerVault.mjs';
 import { uploadDailyFloorsheetToR2, fetchFloorsheetFromR2 } from './cloudFloorsheetVault.mjs';
+
+const gzipAsync = util.promisify(zlib.gzip);
+
+/**
+ * Skips generating multi-hundred-MB static frontend/APK JSON archives on memory-constrained Render hosts.
+ * Allows explicit override via NEPSE_SKIP_STATIC_EXPORTS=0 for local scripts/tests.
+ */
+export function shouldSkipStaticExports() {
+  if (process.env.NEPSE_SKIP_STATIC_EXPORTS === '1') return true;
+  if (process.env.NEPSE_SKIP_STATIC_EXPORTS === '0') return false;
+  return Boolean(process.env.RENDER || process.env.RENDER_SERVICE_ID || process.env.RENDER_EXTERNAL_URL);
+}
+
+/**
+ * Counts unique pure-equity valid-broker contracts and verifies SQLite tables already have matching parity.
+ */
+export function hasSessionLedgerParity(databaseInstance, tradeDate, trades = []) {
+  if (!databaseInstance || !tradeDate || !Array.isArray(trades) || trades.length === 0) return false;
+  const cleanDate = String(tradeDate || '').trim();
+  if (!cleanDate) return false;
+
+  let expectedPureEquityCount = 0;
+  const seenCids = new Set();
+  for (const t of trades) {
+    const cid = String(t?.contractId || t?.contract_no || t?.contractNo || '').trim();
+    if (cid) {
+      if (seenCids.has(cid)) continue;
+      seenCids.add(cid);
+    }
+    const sym = String(t?.contractSymbol || t?.stockSymbol || t?.symbol || '').toUpperCase().trim();
+    if (!sym || isNonEquityScrip(sym)) continue;
+    const qty = Math.round(Number(t?.contractQuantity || t?.quantity || t?.qty || t?.kitta || 0));
+    const b = parseInt(String(t?.buyerMemberId ?? t?.buyerBroker ?? t?.buyer_broker ?? t?.buyer ?? 0).replace(/\D/g, ''), 10) || 0;
+    const s = parseInt(String(t?.sellerMemberId ?? t?.sellerBroker ?? t?.seller_broker ?? t?.seller ?? 0).replace(/\D/g, ''), 10) || 0;
+    if (qty > 0 && b > 0 && s > 0) expectedPureEquityCount++;
+  }
+  if (expectedPureEquityCount === 0) return false;
+
+  try {
+    const fc = databaseInstance.prepare(
+      'SELECT COUNT(*) as c FROM floorsheet_contracts WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0 AND buyer_broker > 0 AND seller_broker > 0'
+    ).get(cleanDate)?.c || 0;
+    const dss = databaseInstance.prepare(
+      'SELECT COUNT(*) as c FROM daily_stock_summary WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0'
+    ).get(cleanDate)?.c || 0;
+    const dbl = databaseInstance.prepare(
+      'SELECT COUNT(*) as c FROM daily_broker_ledger WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0'
+    ).get(cleanDate)?.c || 0;
+    return fc >= expectedPureEquityCount && dss > 0 && dbl > 0;
+  } catch (_) {
+    return false;
+  }
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -55,6 +109,7 @@ function saveArchiveIndex(indexList) {
  * Recomputes multi-session institutional cost basis, net cash breakeven, and top accumulators/distributors.
  */
 export function exportCumulativeBrokerLedger(databaseInstance = db) {
+  if (shouldSkipStaticExports()) return null;
   if (!databaseInstance) return null;
   try {
     const dbSymbols = databaseInstance.prepare(
@@ -316,6 +371,9 @@ export function exportCumulativeBrokerLedger(databaseInstance = db) {
  * so every symbol's dailyRollup, rowsByDate/preAggregated, and latestDate stay current through the latest closed session (BUG-005 & BUG-032).
  */
 export function syncBrokerAllTimeAndVaultFiles(databaseInstance = db) {
+  if (shouldSkipStaticExports()) {
+    return { updatedAlltime: 0, updatedVault: 0, skipped: true, reason: 'RENDER_MEMORY_GUARD' };
+  }
   if (!databaseInstance) return { updatedAlltime: 0, updatedVault: 0 };
   const alltimeDir = path.resolve(process.cwd(), 'proxy', 'data', 'broker_alltime');
   const vaultDir = path.resolve(process.cwd(), 'proxy', 'data', 'broker_vault');
@@ -443,6 +501,7 @@ export function syncBrokerAllTimeAndVaultFiles(databaseInstance = db) {
  * Exports per-broker top net holdings from SQLite daily_broker_ledger into src/data/broker_holdings_alltime.json
  */
 export function exportBrokerHoldingsAllTimeSeed(databaseInstance = db) {
+  if (shouldSkipStaticExports()) return null;
   if (!databaseInstance) return null;
   try {
     const brokerRows = databaseInstance.prepare(`
@@ -531,6 +590,10 @@ export function ingestContractsToLedger(tradeDate, trades = []) {
   
   const cleanDate = String(tradeDate || '').trim();
   if (!cleanDate) return 0;
+
+  if (hasSessionLedgerParity(db, cleanDate, trades)) {
+    return trades.length;
+  }
 
   const hasValidBrokers = trades.some((t) => {
     const b = parseInt(String(t?.buyerMemberId || t?.buyerBroker || t?.buyer_broker || t?.buyer || 0).replace(/^0+/, ''), 10) || 0;
@@ -691,7 +754,7 @@ export function ingestContractsToLedger(tradeDate, trades = []) {
     console.log(`[dailyFloorsheetCollector] Ingested ${totalInserted} contracts into drabyashree_ledger.db for ${cleanDate}.`);
 
     // Automatically recalculate and sync cumulative broker ledger JSON for frontend / offline APK
-    if (process.env.NEPSE_SKIP_STATIC_EXPORTS !== '1') {
+    if (!shouldSkipStaticExports()) {
       try {
         syncBrokerAllTimeAndVaultFiles(db);
         exportCumulativeBrokerLedger(db);
@@ -703,6 +766,45 @@ export function ingestContractsToLedger(tradeDate, trades = []) {
     return totalInserted;
   } catch (err) {
     console.error(`[dailyFloorsheetCollector] Ingestion error for ${cleanDate}:`, err.message);
+    return 0;
+  }
+}
+
+/**
+ * Chunked async variant of contract ingestion so large EOD sessions never block /health on Render.
+ */
+export async function ingestContractsToLedgerAsync(tradeDate, trades = [], options = {}) {
+  if (!db || !Array.isArray(trades) || trades.length === 0) return 0;
+  const cleanDate = String(tradeDate || '').trim();
+  if (!cleanDate) return 0;
+
+  if (hasSessionLedgerParity(db, cleanDate, trades)) {
+    return trades.length;
+  }
+
+  const hasValidBrokers = trades.some((t) => {
+    const b = parseInt(String(t?.buyerMemberId || t?.buyerBroker || t?.buyer_broker || t?.buyer || 0).replace(/^0+/, ''), 10) || 0;
+    const s = parseInt(String(t?.sellerMemberId || t?.sellerBroker || t?.seller_broker || t?.seller || 0).replace(/^0+/, ''), 10) || 0;
+    return b > 0 && s > 0;
+  });
+  if (!hasValidBrokers) {
+    console.warn(`[dailyFloorsheetCollector] Rejecting masked intraday batch (${trades.length} contracts with 0 valid brokers) for ${cleanDate} from EOD SQLite ledger.`);
+    return 0;
+  }
+
+  try {
+    const count = await ingestDailyFloorsheetAsync(cleanDate, trades, options);
+    if (!shouldSkipStaticExports()) {
+      try {
+        syncBrokerAllTimeAndVaultFiles(db);
+        exportCumulativeBrokerLedger(db);
+      } catch (exportErr) {
+        console.warn('[dailyFloorsheetCollector] Auto-export cumulative ledger warning:', exportErr.message);
+      }
+    }
+    return count;
+  } catch (err) {
+    console.error(`[dailyFloorsheetCollector] Async ingestion error for ${cleanDate}:`, err.message);
     return 0;
   }
 }
@@ -757,18 +859,9 @@ export async function downloadAndArchiveDailyFloorsheet(dateStr = '', options = 
             try { if (fs.existsSync(gzFilePath)) fs.unlinkSync(gzFilePath); } catch (_) {}
           } else {
             // ── Ensure floorsheet_contracts and daily_stock_summary are populated and in parity ──
-            if (db && cachedTrades.length > 0) {
-              const existingContracts = db.prepare(
-                'SELECT COUNT(*) as c FROM floorsheet_contracts WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0 AND buyer_broker > 0 AND seller_broker > 0'
-              ).get(targetDate);
-              const existingSummary = db.prepare(
-                'SELECT COUNT(*) as c FROM daily_stock_summary WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0'
-              ).get(targetDate);
-
-              if (!existingContracts || existingContracts.c === 0 || existingContracts.c !== cachedTrades.length || !existingSummary || existingSummary.c === 0) {
-                console.log(`[dailyFloorsheetCollector] Ledger parity check failed (Contracts: ${existingContracts?.c}/${cachedTrades.length}, Summaries: ${existingSummary?.c}) for ${targetDate} — re-ingesting ${cachedTrades.length} cached contracts to reconcile ground truth...`);
-                ingestContractsToLedger(targetDate, cachedTrades);
-              }
+            if (db && cachedTrades.length > 0 && !hasSessionLedgerParity(db, targetDate, cachedTrades)) {
+              console.log(`[dailyFloorsheetCollector] Ledger parity check failed for ${targetDate} — ingesting ${cachedTrades.length} cached contracts...`);
+              await ingestContractsToLedgerAsync(targetDate, cachedTrades);
             }
             return {
               success: true,
@@ -867,14 +960,16 @@ export async function downloadAndArchiveDailyFloorsheet(dateStr = '', options = 
 
   // 1. Write clean uncompressed JSON file
   const jsonContent = JSON.stringify(trades);
-  fs.writeFileSync(jsonFilePath, jsonContent, 'utf8');
+  await fs.promises.writeFile(jsonFilePath, jsonContent, 'utf8');
 
-  // 2. Write compressed .gz file for efficient long-term archiving
-  const gzipped = zlib.gzipSync(Buffer.from(jsonContent, 'utf8'));
-  fs.writeFileSync(gzFilePath, gzipped);
+  // 2. Write compressed .gz file for efficient long-term archiving (non-blocking)
+  const gzipped = await gzipAsync(Buffer.from(jsonContent, 'utf8'));
+  await fs.promises.writeFile(gzFilePath, gzipped);
 
-  // 3. Ingest into SQLite database so all services have live calculated data
-  const ingestedCount = ingestContractsToLedger(targetDate, trades);
+  // 3. Ingest into SQLite database so all services have live calculated data (skips if parity already matches)
+  const ingestedCount = hasSessionLedgerParity(db, targetDate, trades)
+    ? trades.length
+    : await ingestContractsToLedgerAsync(targetDate, trades);
 
   // 4. Update the archive index
   const index = getArchiveIndex();

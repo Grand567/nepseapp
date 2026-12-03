@@ -7,7 +7,7 @@ import path from 'path';
 import zlib from 'zlib';
 import { fileURLToPath } from 'url';
 import nepseClient from './nepseClientManager.mjs';
-import { db, ingestDailyFloorsheetTransaction, ingestFloorsheetContracts, rebuildHotCache, getStoredDates, getSymbolHistoryFromDb, recordDailyCompleteness, backupRawFloorsheet, hasTradeDate, setBrokerVaultProvider } from './db/ledgerStore.js';
+import { db, ingestDailyFloorsheetTransaction, ingestDailyFloorsheetAsync, ingestFloorsheetContracts, rebuildHotCache, getStoredDates, getSymbolHistoryFromDb, recordDailyCompleteness, backupRawFloorsheet, hasTradeDate, setBrokerVaultProvider } from './db/ledgerStore.js';
 import { fetchWithRetryBackoff } from './utils/retryHelper.mjs';
 import { deduplicateFloorsheetContracts } from './utils/floorsheetDeduplicator.mjs';
 import { recordScraperMetric } from './utils/monitoringService.mjs';
@@ -2047,14 +2047,13 @@ export async function getOrFetchSymbolFloorsheet(symbol, {
  * Aggregates market-wide floorsheet transactions into complete broker telemetry,
  * broker-by-scrip matrix, and per-broker Top 10 Accumulation & Distribution.
  */
-export function aggregateMarketFloorsheet(trades, dateStr = '') {
+export function aggregateMarketFloorsheet(trades, dateStr = '', options = {}) {
   if (!Array.isArray(trades) || trades.length === 0) {
     return { topBrokers: [], topBrokerNames: [], topScrips: [], matrix: [], totalTrades: 0, businessDate: dateStr || '', date: dateStr || '' };
   }
 
   const brokerTotals = {};
   const scripTotals = {};
-  const brokerScripMatrix = {};
 
   trades.forEach(t => {
     const buyB = String(t.buyerMemberId || t.buyerBroker || t.buyer || '').replace(/^0+/, '').trim();
@@ -2100,10 +2099,6 @@ export function aggregateMarketFloorsheet(trades, dateStr = '') {
       brokerTotals[buyB].scripsMap[sym].buyQty += q;
       brokerTotals[buyB].scripsMap[sym].buyAmt += amt;
       brokerTotals[buyB].scripsMap[sym].trades += 1;
-
-      const bk = `${buyB}_${sym}`;
-      if (!brokerScripMatrix[bk]) brokerScripMatrix[bk] = { broker: buyB, symbol: sym, buy: 0, sell: 0 };
-      brokerScripMatrix[bk].buy += amt;
     }
 
     // Track Seller Broker
@@ -2134,10 +2129,6 @@ export function aggregateMarketFloorsheet(trades, dateStr = '') {
       brokerTotals[sellB].scripsMap[sym].sellQty += q;
       brokerTotals[sellB].scripsMap[sym].sellAmt += amt;
       brokerTotals[sellB].scripsMap[sym].trades += 1;
-
-      const sk = `${sellB}_${sym}`;
-      if (!brokerScripMatrix[sk]) brokerScripMatrix[sk] = { broker: sellB, symbol: sym, buy: 0, sell: 0 };
-      brokerScripMatrix[sk].sell += amt;
     }
   });
 
@@ -2149,9 +2140,13 @@ export function aggregateMarketFloorsheet(trades, dateStr = '') {
     .map(s => s.symbol);
 
   const effectiveDate = String(dateStr || trades[0]?.businessDate || trades[0]?.date || '2099-12-31').split('T')[0];
+  const isRenderConstrained = Boolean(process.env.RENDER || process.env.RENDER_SERVICE_ID || process.env.RENDER_EXTERNAL_URL);
+  const skipCumulativeScan =
+    options?.skipCumulativeEnrichment === true ||
+    (isRenderConstrained && options?.forceCumulativeEnrichment !== true);
   const isDateAlreadyIngested = typeof hasTradeDate === 'function' ? hasTradeDate(effectiveDate) : false;
   const cumLedgerMap = new Map();
-  if (db) {
+  if (db && !skipCumulativeScan) {
     try {
       const rows = db.prepare(`
         SELECT broker_id, UPPER(symbol) as symbol,
@@ -2641,8 +2636,8 @@ export async function getFullSessionFloorsheet(dateStr = '') {
               const recDate = cleanDate || parsed[0]?.businessDate;
               if (recDate && typeof hasTradeDate === 'function' && !hasTradeDate(recDate)) {
                 try {
-                  ingestDailyFloorsheetTransaction(recDate, parsed);
-                  rebuildHotCache();
+                  await ingestDailyFloorsheetAsync(recDate, parsed);
+                  await rebuildHotCache();
                 } catch (_) {}
               }
               return parsed;
@@ -2686,10 +2681,12 @@ export async function getFullSessionFloorsheet(dateStr = '') {
       const cloudContracts = await fetchFloorsheetFromCloud(cleanDate);
       if (hasValidUnmaskedBrokers(cloudContracts)) {
         getFullSessionFloorsheet._missCache?.delete(cleanDate);
-        try {
-          ingestDailyFloorsheetTransaction(cleanDate, cloudContracts);
-          if (typeof _contractsIngestor === 'function') _contractsIngestor(cleanDate, cloudContracts);
-        } catch (_) {}
+        if (!hasTradeDate || !hasTradeDate(cleanDate)) {
+          try {
+            await ingestDailyFloorsheetAsync(cleanDate, cloudContracts);
+            await rebuildHotCache();
+          } catch (_) {}
+        }
         return cloudContracts;
       }
     } catch (cErr) {
@@ -2717,8 +2714,8 @@ export async function getFullSessionFloorsheet(dateStr = '') {
                 const recDate = fileDate || parsed[0]?.businessDate;
                 if (recDate && typeof hasTradeDate === 'function' && !hasTradeDate(recDate)) {
                   try {
-                    ingestDailyFloorsheetTransaction(recDate, parsed);
-                    rebuildHotCache();
+                    await ingestDailyFloorsheetAsync(recDate, parsed);
+                    await rebuildHotCache();
                   } catch (_) {}
                 }
                 return parsed;
@@ -2761,8 +2758,8 @@ export async function getFullSessionFloorsheet(dateStr = '') {
         const cloudContracts = await fetchFloorsheetFromCloud(latestCloudDate);
         if (Array.isArray(cloudContracts) && cloudContracts.length > 0) {
           try {
-            ingestDailyFloorsheetTransaction(latestCloudDate, cloudContracts);
-            if (typeof _contractsIngestor === 'function') _contractsIngestor(latestCloudDate, cloudContracts);
+            await ingestDailyFloorsheetAsync(latestCloudDate, cloudContracts);
+            await rebuildHotCache();
           } catch (_) {}
           return cloudContracts;
         }
@@ -2834,9 +2831,9 @@ export async function getFullSessionFloorsheet(dateStr = '') {
           if ((!cleanDate || recDate === cleanDate) && deduplicatedTrades.length >= totalElements * 0.98) {
             const saveFile = path.join(candidateDirs[0] || path.join(process.cwd(), 'data'), `floorsheet-full-${recDate}.json`);
             try { 
-              fs.writeFileSync(saveFile, JSON.stringify(deduplicatedTrades)); 
-              ingestDailyFloorsheetTransaction(recDate, deduplicatedTrades);
-              rebuildHotCache();
+              await fs.promises.writeFile(saveFile, JSON.stringify(deduplicatedTrades)); 
+              await ingestDailyFloorsheetAsync(recDate, deduplicatedTrades);
+              await rebuildHotCache();
             } catch (_) {}
           }
           if (!cleanDate || recDate === cleanDate) {
@@ -2872,9 +2869,9 @@ export async function getFullSessionFloorsheet(dateStr = '') {
 
         const saveFile = path.join(candidateDirs[0] || path.join(process.cwd(), 'data'), `floorsheet-full-${recDate}.json`);
         try {
-          fs.writeFileSync(saveFile, JSON.stringify(deduplicated));
-          ingestDailyFloorsheetTransaction(recDate, deduplicated);
-          rebuildHotCache();
+          await fs.promises.writeFile(saveFile, JSON.stringify(deduplicated));
+          await ingestDailyFloorsheetAsync(recDate, deduplicated);
+          await rebuildHotCache();
         } catch (_) {}
         return deduplicated;
       }
@@ -2919,6 +2916,7 @@ export async function getFullSessionFloorsheet(dateStr = '') {
               }
             }
           }
+          await new Promise(r => setTimeout(r, 20));
         }
         const { deduplicatedTrades: deduplicated } = deduplicateFloorsheetContracts(allChukul, cleanDate);
         if (hasValidUnmaskedBrokers(deduplicated)) {
@@ -2933,9 +2931,9 @@ export async function getFullSessionFloorsheet(dateStr = '') {
           });
           const saveFile = path.join(candidateDirs[0] || path.join(process.cwd(), 'data'), `floorsheet-full-${cleanDate}.json`);
           try {
-            fs.writeFileSync(saveFile, JSON.stringify(deduplicated));
-            ingestDailyFloorsheetTransaction(cleanDate, deduplicated);
-            rebuildHotCache();
+            await fs.promises.writeFile(saveFile, JSON.stringify(deduplicated));
+            await ingestDailyFloorsheetAsync(cleanDate, deduplicated);
+            await rebuildHotCache();
           } catch (_) {}
           return deduplicated;
         }

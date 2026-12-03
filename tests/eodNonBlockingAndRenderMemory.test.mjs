@@ -1,0 +1,147 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+function createTempDataDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'nepse-eod-test-'));
+}
+
+test('render.yaml and proxy/render.yaml set NEPSE_SKIP_STATIC_EXPORTS=1', () => {
+  for (const yamlPath of ['render.yaml', 'proxy/render.yaml']) {
+    const content = fs.readFileSync(yamlPath, 'utf8');
+    assert.match(content, /key:\s*NEPSE_SKIP_STATIC_EXPORTS[\s\S]*value:\s*"?1"?/, `${yamlPath} must set NEPSE_SKIP_STATIC_EXPORTS=1`);
+  }
+});
+
+test('syncBrokerAllTimeAndVaultFiles and exportCumulativeBrokerLedger skip static exports on RENDER', async () => {
+  const prevRender = process.env.RENDER;
+  const prevSkip = process.env.NEPSE_SKIP_STATIC_EXPORTS;
+  process.env.RENDER = '1';
+  delete process.env.NEPSE_SKIP_STATIC_EXPORTS;
+
+  try {
+    const mod = await import(`../proxy/utils/dailyFloorsheetCollector.mjs?t=${Date.now()}`);
+    assert.equal(typeof mod.shouldSkipStaticExports, 'function', 'shouldSkipStaticExports must be exported');
+    assert.equal(mod.shouldSkipStaticExports(), true);
+
+    const syncRes = mod.syncBrokerAllTimeAndVaultFiles();
+    assert.deepEqual(syncRes, { updatedAlltime: 0, updatedVault: 0, skipped: true, reason: 'RENDER_MEMORY_GUARD' });
+
+    const expRes = mod.exportCumulativeBrokerLedger();
+    assert.equal(expRes, null);
+  } finally {
+    if (prevRender === undefined) delete process.env.RENDER; else process.env.RENDER = prevRender;
+    if (prevSkip === undefined) delete process.env.NEPSE_SKIP_STATIC_EXPORTS; else process.env.NEPSE_SKIP_STATIC_EXPORTS = prevSkip;
+  }
+});
+
+test('ingestDailyFloorsheetAsync yields event loop across chunks and preserves cross-chunk tick aggressor parity + hasSessionLedgerParity ignores non-equity rows', async () => {
+  const tmpDir = createTempDataDir();
+  const prevDataDir = process.env.NEPSE_DATA_DIR;
+  const prevSkipR2 = process.env.SKIP_R2_LEDGER_BOOTSTRAP;
+  const prevSkipStatic = process.env.NEPSE_SKIP_STATIC_EXPORTS;
+  process.env.NEPSE_DATA_DIR = tmpDir;
+  process.env.SKIP_R2_LEDGER_BOOTSTRAP = '1';
+  process.env.NEPSE_SKIP_STATIC_EXPORTS = '1';
+
+  try {
+    const ledgerStore = await import(`../proxy/db/ledgerStore.js?isolated=${Date.now()}`);
+    const collector = await import(`../proxy/utils/dailyFloorsheetCollector.mjs?isolated=${Date.now()}`);
+
+    assert.equal(typeof ledgerStore.ingestDailyFloorsheetAsync, 'function', 'ingestDailyFloorsheetAsync must be exported');
+    assert.equal(typeof collector.hasSessionLedgerParity, 'function', 'hasSessionLedgerParity must be exported');
+
+    const tradeDate = '2026-12-03';
+    // Build 260 pure-equity trades for NABIL (with ascending/descending ticks crossing chunk boundary 100 & 200)
+    // plus 5 non-equity mutual fund trades (NIBLPF)
+    const trades = [];
+    for (let i = 0; i < 260; i++) {
+      const rate = 550 + (i < 105 ? (i % 3) : (i === 105 ? 5 : 2)); // chunk boundary 100 falls inside sequence
+      const sec = String(10 + (i % 50)).padStart(2, '0');
+      const min = String(Math.floor(i / 50) + 10).padStart(2, '0');
+      trades.push({
+        contractId: `20261203010${String(i).padStart(5, '0')}`,
+        stockSymbol: 'NABIL',
+        businessDate: tradeDate,
+        tradeTime: `11:${min}:${sec}`,
+        buyerMemberId: String((i % 5) + 1),
+        sellerMemberId: String(((i + 2) % 5) + 1),
+        contractQuantity: 100,
+        contractRate: rate,
+        contractAmount: 100 * rate
+      });
+    }
+    for (let j = 0; j < 5; j++) {
+      trades.push({
+        contractId: `20261203999${j}`,
+        stockSymbol: 'NIBLPF',
+        businessDate: tradeDate,
+        tradeTime: `12:00:1${j}`,
+        buyerMemberId: '1',
+        sellerMemberId: '2',
+        contractQuantity: 500,
+        contractRate: 10,
+        contractAmount: 5000
+      });
+    }
+
+    let timerTicksDuringIngest = 0;
+    let running = true;
+    const pulse = () => {
+      if (!running) return;
+      timerTicksDuringIngest++;
+      setTimeout(pulse, 2);
+    };
+    setTimeout(pulse, 1);
+
+    const ingested = await ledgerStore.ingestDailyFloorsheetAsync(tradeDate, trades, { chunkSize: 100, yieldMs: 8 });
+    running = false;
+
+    assert.equal(ingested, 1, '1 equity symbol (NABIL) ingested');
+    assert.ok(timerTicksDuringIngest >= 2, `Expected event-loop yields during chunked ingest, observed ${timerTicksDuringIngest}`);
+
+    const fcCount = ledgerStore.db.prepare('SELECT COUNT(*) as c FROM floorsheet_contracts WHERE trade_date = ?').get(tradeDate).c;
+    assert.equal(fcCount, 260, 'All 260 pure-equity contracts must be inserted (excluding 5 NIBLPF mutual fund rows)');
+
+    // Parity check must pass even though raw trades length is 265 (260 equity + 5 non-equity)
+    assert.equal(collector.hasSessionLedgerParity(ledgerStore.db, tradeDate, trades), true);
+
+    // Contract #105 has rate 555 > prevRate (550 + 104%3 = 552) across chunk boundary 100 -> must be BUY
+    const row105 = ledgerStore.db.prepare('SELECT aggressor_side FROM floorsheet_contracts WHERE contract_no = ?').get('2026120301000105');
+    assert.equal(row105.aggressor_side, 'BUY');
+  } finally {
+    if (prevDataDir === undefined) delete process.env.NEPSE_DATA_DIR; else process.env.NEPSE_DATA_DIR = prevDataDir;
+    if (prevSkipR2 === undefined) delete process.env.SKIP_R2_LEDGER_BOOTSTRAP; else process.env.SKIP_R2_LEDGER_BOOTSTRAP = prevSkipR2;
+    if (prevSkipStatic === undefined) delete process.env.NEPSE_SKIP_STATIC_EXPORTS; else process.env.NEPSE_SKIP_STATIC_EXPORTS = prevSkipStatic;
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) {}
+  }
+});
+
+test('aggregateMarketFloorsheet executes sub-second and avoids full-table ledger scan under RENDER', async () => {
+  const prevRender = process.env.RENDER;
+  process.env.RENDER = '1';
+  try {
+    const bv = await import(`../proxy/brokerVault.mjs?renderAgg=${Date.now()}`);
+    const trades = [
+      {
+        stockSymbol: 'NABIL',
+        businessDate: '2026-12-03',
+        buyerMemberId: '58',
+        sellerMemberId: '44',
+        contractQuantity: 1000,
+        contractRate: 556,
+        contractAmount: 556000
+      }
+    ];
+    const t0 = Date.now();
+    const res = bv.aggregateMarketFloorsheet(trades, '2026-12-03');
+    const elapsed = Date.now() - t0;
+    assert.ok(elapsed < 500, `Expected < 500ms on RENDER, got ${elapsed}ms`);
+    assert.equal(res.topBrokers.includes('58'), true);
+    assert.equal(res.topNetBoughtScripsWholeDay[0].symbol, 'NABIL');
+  } finally {
+    if (prevRender === undefined) delete process.env.RENDER; else process.env.RENDER = prevRender;
+  }
+});

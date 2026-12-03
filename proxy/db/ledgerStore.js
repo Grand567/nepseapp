@@ -192,8 +192,9 @@ export const db = new Database(dbPath, { timeout: 10000 });
 db.pragma("journal_mode = WAL");
 db.pragma("synchronous = NORMAL");
 db.pragma("busy_timeout = 10000"); // Wait up to 10 seconds on concurrent locks before SQLITE_BUSY
-const sqliteCacheKb = parseInt(process.env.SQLITE_CACHE_KB || "-16000", 10);
-db.pragma(`cache_size = ${sqliteCacheKb}`); // 16MB SQLite in-memory page cache (optimized for 512MB RAM)
+const defaultSqliteCacheKb = (process.env.RENDER || process.env.RENDER_SERVICE_ID) ? "-4000" : "-16000";
+const sqliteCacheKb = parseInt(process.env.SQLITE_CACHE_KB || defaultSqliteCacheKb, 10);
+db.pragma(`cache_size = ${sqliteCacheKb}`); // Scoped SQLite in-memory page cache (optimized for 512MB RAM)
 db.pragma("temp_store = FILE");
 db.pragma("mmap_size = 0"); // Disable memory mapping to preserve container RAM
 
@@ -786,10 +787,7 @@ export function validateNepseTradingDate(tradeDate, allowLegacy = false) {
  * 3. Strict Zero-Sum Conservation Law: sum(buy_vol) === sum(sell_vol) === total_volume.
  * 4. Automatic tick-level contract ingestion into floorsheet_contracts.
  */
-export const ingestDailyFloorsheetTransaction = db.transaction((tradeDate, rawTrades) => {
-  if (!tradeDate || !Array.isArray(rawTrades) || rawTrades.length === 0) return 0;
-  validateNepseTradingDate(tradeDate, LEGACY_SCRAPE_DATE_ALLOWLIST.has(String(tradeDate).slice(0, 10)));
-
+function prepareDailyLedgerData(tradeDate, rawTrades) {
   // Sort chronologically by TIME (oldest trade first) so open_price (first trade by time) and close_price (last trade by time) are exact
   const chronologicalTrades = [...rawTrades].sort((a, b) => {
     const tA = String(a.tradeTime || a.trade_time || a.time || '');
@@ -878,6 +876,56 @@ export const ingestDailyFloorsheetTransaction = db.transaction((tradeDate, rawTr
     }
   }
 
+  return { stockAggMap, pureEquityTrades };
+}
+
+function precomputeTickAggressors(tradeDate, pureEquityTrades) {
+  const bySymbol = new Map();
+  for (const t of pureEquityTrades) {
+    const sym = String(t.stockSymbol || t.contractSymbol || t.symbol || '').toUpperCase().trim();
+    if (!sym) continue;
+    if (!bySymbol.has(sym)) bySymbol.set(sym, []);
+    bySymbol.get(sym).push(t);
+  }
+  for (const trades of bySymbol.values()) {
+    trades.sort((a, b) => {
+      const dA = String(a.businessDate || a.tradeDate || a.trade_date || tradeDate);
+      const dB = String(b.businessDate || b.tradeDate || b.trade_date || tradeDate);
+      if (dA !== dB) return dA.localeCompare(dB);
+      const tA = String(a.tradeTime || a.trade_time || '');
+      const tB = String(b.tradeTime || b.trade_time || '');
+      if (tA && tB && tA !== tB) return tA.localeCompare(tB);
+      const cA = String(a.contractId || a.contract_no || a.contractNo || '');
+      const cB = String(b.contractId || b.contract_no || b.contractNo || '');
+      return cA.localeCompare(cB, undefined, { numeric: true });
+    });
+    let prevDate = null;
+    let prevRate = null;
+    let lastDir = 'NEUTRAL';
+    for (const t of trades) {
+      const date = String(t.businessDate || t.tradeDate || t.trade_date || tradeDate).slice(0, 10);
+      const rate = Number(t.contractRate || t.rate || t.price || 0);
+      if (date !== prevDate) {
+        prevDate = date;
+        prevRate = null;
+        lastDir = 'NEUTRAL';
+      }
+      if (t.aggressor || t.aggressor_side) {
+        lastDir = String(t.aggressor || t.aggressor_side).toUpperCase();
+        t.aggressor = lastDir;
+      } else {
+        if (prevRate !== null && rate > 0) {
+          if (rate > prevRate) lastDir = 'BUY';
+          else if (rate < prevRate) lastDir = 'SELL';
+        }
+        t.aggressor = lastDir;
+      }
+      if (rate > 0) prevRate = rate;
+    }
+  }
+}
+
+const applyDailySummariesTransaction = db.transaction((tradeDate, stockAggMap) => {
   const upsertStock = db.prepare(`
     INSERT INTO daily_stock_summary (trade_date, symbol, open_price, high_price, low_price, close_price, total_volume, total_turnover)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -921,6 +969,44 @@ export const ingestDailyFloorsheetTransaction = db.transaction((tradeDate, rawTr
       upsertBroker.run(tradeDate, symbol, brokerId, bData.buyVol, bData.sellVol, bData.buyAmt, bData.sellAmt, bData.crossVol || 0);
     }
   }
+  return count;
+});
+
+function pruneExpiredLedgerSessions() {
+  const summaryDatesCount = db.prepare(`SELECT COUNT(DISTINCT trade_date) as c FROM daily_stock_summary`).get()?.c || 0;
+  if (summaryDatesCount > 250) {
+    db.prepare(`
+      DELETE FROM daily_stock_summary 
+      WHERE trade_date NOT IN (
+        SELECT DISTINCT trade_date FROM daily_stock_summary ORDER BY trade_date DESC LIMIT 250
+      )
+    `).run();
+
+    db.prepare(`
+      DELETE FROM daily_broker_ledger 
+      WHERE trade_date NOT IN (
+        SELECT DISTINCT trade_date FROM daily_stock_summary ORDER BY trade_date DESC LIMIT 250
+      )
+    `).run();
+  }
+
+  const contractDatesCount = db.prepare(`SELECT COUNT(DISTINCT trade_date) as c FROM floorsheet_contracts`).get()?.c || 0;
+  if (contractDatesCount > 30) {
+    db.prepare(`
+      DELETE FROM floorsheet_contracts
+      WHERE trade_date NOT IN (
+        SELECT DISTINCT trade_date FROM daily_stock_summary ORDER BY trade_date DESC LIMIT 30
+      )
+    `).run();
+  }
+}
+
+export const ingestDailyFloorsheetTransaction = db.transaction((tradeDate, rawTrades) => {
+  if (!tradeDate || !Array.isArray(rawTrades) || rawTrades.length === 0) return 0;
+  validateNepseTradingDate(tradeDate, LEGACY_SCRAPE_DATE_ALLOWLIST.has(String(tradeDate).slice(0, 10)));
+
+  const { stockAggMap, pureEquityTrades } = prepareDailyLedgerData(tradeDate, rawTrades);
+  const count = applyDailySummariesTransaction(tradeDate, stockAggMap);
 
   // Also persist tick-level contracts to power Floorsheet Hub & 5D Volume Profile (POC)
   try {
@@ -933,30 +1019,45 @@ export const ingestDailyFloorsheetTransaction = db.transaction((tradeDate, rawTr
     console.warn(`[ledgerStore] Tick contract ingestion notice for ${tradeDate}:`, contractErr.message);
   }
 
-  // Prune records older than 250 trading days (1 full trading year) for summaries & 30 days for tick contracts
-  db.prepare(`
-    DELETE FROM daily_stock_summary 
-    WHERE trade_date NOT IN (
-      SELECT DISTINCT trade_date FROM daily_stock_summary ORDER BY trade_date DESC LIMIT 250
-    )
-  `).run();
-
-  db.prepare(`
-    DELETE FROM daily_broker_ledger 
-    WHERE trade_date NOT IN (
-      SELECT DISTINCT trade_date FROM daily_stock_summary ORDER BY trade_date DESC LIMIT 250
-    )
-  `).run();
-
-  db.prepare(`
-    DELETE FROM floorsheet_contracts
-    WHERE trade_date NOT IN (
-      SELECT DISTINCT trade_date FROM daily_stock_summary ORDER BY trade_date DESC LIMIT 30
-    )
-  `).run();
-
+  pruneExpiredLedgerSessions();
   return count;
 });
+
+/**
+ * Chunked async daily floorsheet ingestion for constrained containers (e.g. Render 512MB / 0.1 vCPU).
+ * Keeps /health & HTTP requests responsive by yielding between SQLite contract chunks while preserving
+ * chronological Tick-Test aggressor continuity across chunk boundaries.
+ */
+export async function ingestDailyFloorsheetAsync(tradeDate, rawTrades, { chunkSize = 2500, yieldMs = 10 } = {}) {
+  if (!tradeDate || !Array.isArray(rawTrades) || rawTrades.length === 0) return 0;
+  validateNepseTradingDate(tradeDate, LEGACY_SCRAPE_DATE_ALLOWLIST.has(String(tradeDate).slice(0, 10)));
+
+  const yieldLoop = () => new Promise((r) => setTimeout(r, Math.max(0, yieldMs)));
+  const { stockAggMap, pureEquityTrades } = prepareDailyLedgerData(tradeDate, rawTrades);
+  precomputeTickAggressors(tradeDate, pureEquityTrades);
+
+  const count = applyDailySummariesTransaction(tradeDate, stockAggMap);
+  await yieldLoop();
+
+  const safeChunk = Math.max(100, Math.trunc(chunkSize) || 2500);
+  try {
+    for (let i = 0; i < pureEquityTrades.length; i += safeChunk) {
+      const chunk = pureEquityTrades.slice(i, i + safeChunk);
+      ingestFloorsheetContractsTransaction(tradeDate, chunk);
+      await yieldLoop();
+    }
+    const auditRes = verifyDailyThreeWayConservation(tradeDate);
+    if (!auditRes.ok) {
+      console.warn(`[Drabyashree 3-Way Audit Warning] ${tradeDate}:`, JSON.stringify(auditRes));
+    }
+  } catch (contractErr) {
+    console.warn(`[ledgerStore] Chunked tick contract ingestion notice for ${tradeDate}:`, contractErr.message);
+  }
+
+  pruneExpiredLedgerSessions();
+  try { db.pragma("shrink_memory"); } catch (_) {}
+  return count;
+}
 
 /**
  * Ingests daily price OHLCV and volume/turnover summaries directly into daily_stock_summary.
@@ -1932,6 +2033,7 @@ export async function rebuildHotCache() {
   summariesBySymbol.clear();
   brokersBySymDate.clear();
 
+  try { db.pragma("shrink_memory"); } catch (_) {}
   if (global.gc) {
     try { global.gc(); } catch (_) {}
   }
@@ -1952,6 +2054,7 @@ export async function rebuildHotCache() {
     getLedgerStatusInfo(true);
   } catch (_) {}
 
+  try { db.pragma("shrink_memory"); } catch (_) {}
   if (global.gc) {
     try { global.gc(); } catch (_) {}
   }
@@ -2149,6 +2252,7 @@ export function computeRadarForTimeframe(days, asOfDate = null) {
   } else if (HOT_CACHE._rawRadar) {
     HOT_CACHE._rawRadar[targetDays] = resultList;
   }
+  try { db.pragma("shrink_memory"); } catch (_) {}
   if (global.gc) {
     try { global.gc(); } catch (_) {}
   }

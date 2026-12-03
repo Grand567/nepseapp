@@ -17,7 +17,7 @@ import { fileURLToPath } from 'url';
 import { db } from '../db/ledgerStore.js';
 import { auditMultiSessionTrapRisk } from '../telegramNotifier.mjs';
 import { isNepseTradingDay, NEPSE_PUBLIC_HOLIDAYS, getIsoDateInNPT } from '../../src/utils/nepseCalendar.js';
-import { uploadDailyFloorsheetToCloud } from './cloudFloorsheetVault.mjs';
+import { uploadDailyFloorsheetToCloud, isR2Configured, isGitHubConfigured } from './cloudFloorsheetVault.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -479,8 +479,16 @@ export function build5DayHistoricalLedger(targetDb = db, maxDays = 5) {
 
     _cachedHistoricalLedger = ledgerPayload;
 
-    // Synchronize to public bundle for 0ms offline APK performance
-    syncLedgerToPublicBundle();
+    const isRenderConstrained = Boolean(process.env.RENDER || process.env.RENDER_SERVICE_ID || process.env.RENDER_EXTERNAL_URL);
+    if (!isRenderConstrained) {
+      // Synchronize to public bundle for 0ms offline APK performance (desktop/local build only)
+      syncLedgerToPublicBundle();
+    }
+
+    try { targetDb.pragma('shrink_memory'); } catch (_) {}
+    if (typeof global.gc === 'function') {
+      try { global.gc(); } catch (_) {}
+    }
 
     console.log(`[RollingLedger] ✅ File B (5-Day Ledger) compiled in ${Date.now() - t0}ms for ${tradingSessions.join(', ')}`);
     console.log(`[RollingLedger]    Raw: ${(rawJson.length / 1024 / 1024).toFixed(2)} MB | Gzip: ${(gzipped.length / 1024).toFixed(1)} KB`);
@@ -685,15 +693,17 @@ export async function runCalendarGuardedDailyTransition(options = {}) {
   // 2. Reset File A for the next trading day
   initLiveTodaySession();
 
-  // 3. Automatically upload today's floorsheet to the GitHub Releases cloud vault
-  try {
-    console.log(`[TransitionEngine] ☁️ Uploading ${todayIso} floorsheet to Cloud Vault...`);
-    uploadDailyFloorsheetToCloud(todayIso).then(res => {
-      console.log(`[TransitionEngine] Cloud upload result for ${todayIso}:`, res.success ? 'SUCCESS' : res.reason);
-    }).catch(e => {
-      console.warn('[TransitionEngine] Background cloud upload warning:', e.message);
-    });
-  } catch (_) {}
+  // 3. Automatically upload today's floorsheet to cloud vault if write credentials exist
+  if (isR2Configured() || isGitHubConfigured()) {
+    try {
+      console.log(`[TransitionEngine] ☁️ Uploading ${todayIso} floorsheet to Cloud Vault...`);
+      uploadDailyFloorsheetToCloud(todayIso).then(res => {
+        console.log(`[TransitionEngine] Cloud upload result for ${todayIso}:`, res.success ? 'SUCCESS' : res.reason);
+      }).catch(e => {
+        console.warn('[TransitionEngine] Background cloud upload warning:', e.message);
+      });
+    } catch (_) {}
+  }
 
   console.log(`[TransitionEngine] 🎉 Daily rollover complete. File B now holds verified 4 sessions: ${newLedger.trading_sessions.join(', ')}`);
 
