@@ -2082,7 +2082,7 @@ export async function getMarketIndicesInternal(targetDate = '') {
     return LAST_GOOD_INDICES;
   }
 
-  const overallDeadline = Date.now() + 9000;
+  const overallDeadline = Date.now() + 12000;
 
   // Helper to ensure NOTS calls don't hang serverless/cloud requests and record breaker timeouts
   const quickNots = (p, ms = 3500) => Promise.race([
@@ -2176,7 +2176,7 @@ export async function getMarketIndicesInternal(targetDate = '') {
   if (Date.now() < overallDeadline) {
   try {
     const npCtrl = new AbortController();
-    const npTimer = setTimeout(() => npCtrl.abort(), Math.min(3500, Math.max(1000, overallDeadline - Date.now())));
+    const npTimer = setTimeout(() => npCtrl.abort(), Math.min(5500, Math.max(1500, overallDeadline - Date.now())));
     const npRes = await fetch('https://nepalipaisa.com/api/GetIndexLive', {
       signal: npCtrl.signal,
       redirect: 'follow',
@@ -2346,7 +2346,7 @@ export async function getMarketIndicesInternal(targetDate = '') {
       fetchInternalMeroMarketSummary(),
       new Promise((_, reject) => setTimeout(() => reject(new Error('MeroLagani summary timeout')), 3000))
     ]).catch(() => null);
-    if (mero && mero.turnover && LAST_GOOD_INDICES?.nepse) {
+    if (mero && mero.turnover && LAST_GOOD_INDICES?.nepse && !isStaleMiddayIndexSnapshot(LAST_GOOD_INDICES, todayIso)) {
       const merged = {
         ...LAST_GOOD_INDICES,
         nepse: {
@@ -2369,7 +2369,7 @@ export async function getMarketIndicesInternal(targetDate = '') {
     }
   }
 
-  if (LAST_GOOD_INDICES?.nepse?.value > 0) {
+  if (LAST_GOOD_INDICES?.nepse?.value > 0 && !isStaleMiddayIndexSnapshot(LAST_GOOD_INDICES, todayIso)) {
     setCache(cacheKey, LAST_GOOD_INDICES, indexTtl);
   }
   return LAST_GOOD_INDICES;

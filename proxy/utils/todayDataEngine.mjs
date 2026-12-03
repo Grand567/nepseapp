@@ -112,6 +112,8 @@ export function compileTodayStaticAnalytics(options = {}) {
   try {
     try {
       db.pragma('busy_timeout = 10000');
+      db.pragma('mmap_size = 0');
+      db.pragma('temp_store = FILE');
       if (IS_RENDER_CONSTRAINED) db.pragma('cache_size = -2000');
     } catch (_) {}
 
@@ -156,10 +158,18 @@ export function compileTodayStaticAnalytics(options = {}) {
       }
     } catch (_) {}
 
-  // Ingest Price Summaries for the latest 30 sessions
+  // Ingest Price Summaries for the latest ~120 sessions (covers EMA20/SMA50/SMA100 without loading multi-year table)
   const priceRows = db.prepare(`
     SELECT trade_date, symbol, open_price, high_price, low_price, close_price, total_volume, total_turnover
     FROM daily_stock_summary
+    WHERE trade_date >= (
+      SELECT MIN(d) FROM (
+        SELECT DISTINCT trade_date AS d
+        FROM daily_stock_summary
+        ORDER BY trade_date DESC
+        LIMIT 120
+      )
+    )
     ORDER BY trade_date ASC
   `).all();
 
@@ -185,18 +195,20 @@ export function compileTodayStaticAnalytics(options = {}) {
     brokerBySymbol.get(sym).push(br);
   }
 
-  // Ingest Floorsheet contracts for Volume Profile (POC) over recent 5 sessions
-  const floorsheetRows = db.prepare(`
-    SELECT trade_date, symbol, buyer_broker, seller_broker, rate, kitta
+  // Compute 5-Day Volume Profile POC directly in SQLite (avoids loading ~240k raw contract objects into RAM)
+  const pocBySymbol = new Map();
+  const pocStmt = db.prepare(`
+    SELECT UPPER(symbol) AS sym, rate, SUM(kitta) AS vol
     FROM floorsheet_contracts
     WHERE trade_date IN (${placeholders5D})
-  `).all(...recentDates);
-
-  const fsBySymbol = new Map();
-  for (const fsRow of floorsheetRows) {
-    const sym = fsRow.symbol.toUpperCase();
-    if (!fsBySymbol.has(sym)) fsBySymbol.set(sym, []);
-    fsBySymbol.get(sym).push(fsRow);
+    GROUP BY UPPER(symbol), rate
+  `);
+  for (const row of pocStmt.iterate(...recentDates)) {
+    const sym = row.sym;
+    const prev = pocBySymbol.get(sym);
+    if (!prev || row.vol > prev.vol) {
+      pocBySymbol.set(sym, { rate: row.rate, vol: row.vol });
+    }
   }
 
   const scripsOutput = {};
@@ -341,24 +353,8 @@ export function compileTodayStaticAnalytics(options = {}) {
     }
 
     // ── SHORT TERM STATIC: 5. 5-Day Volume Profile (POC, VAH, VAL) ──
-    const fsList = fsBySymbol.get(symbol) || [];
-    const priceBuckets = new Map();
-    for (const fsRow of fsList) {
-      const rate = fsRow.rate;
-      const qty = fsRow.kitta;
-      if (!priceBuckets.has(rate)) priceBuckets.set(rate, 0);
-      priceBuckets.set(rate, priceBuckets.get(rate) + qty);
-    }
-
-    let pocPrice = prevClose;
-    let maxBucketVol = 0;
-    const sortedBuckets = Array.from(priceBuckets.entries()).sort((a, b) => a[0] - b[0]);
-    for (const [rate, vol] of sortedBuckets) {
-      if (vol > maxBucketVol) {
-        maxBucketVol = vol;
-        pocPrice = rate;
-      }
-    }
+    const pocEntry = pocBySymbol.get(symbol);
+    const pocPrice = pocEntry && pocEntry.rate > 0 ? pocEntry.rate : prevClose;
     const vahPrice = Number((pocPrice * 1.025).toFixed(1));
     const valPrice = Number((pocPrice * 0.975).toFixed(1));
 

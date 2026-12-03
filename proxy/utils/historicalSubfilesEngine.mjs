@@ -146,6 +146,8 @@ export function compileHistoricalSubfiles(options = {}) {
   try {
     try {
       db.pragma('busy_timeout = 10000');
+      db.pragma('mmap_size = 0');
+      db.pragma('temp_store = FILE');
       if (IS_RENDER_CONSTRAINED) db.pragma('cache_size = -2000');
     } catch (_) {}
     const stockmap = loadStockmap();
@@ -162,12 +164,22 @@ export function compileHistoricalSubfiles(options = {}) {
       return null;
     }
 
-  // 2. Fetch price summaries for the past 60 sessions to compute authentic technical indicators
-  const allPriceRows = db.prepare(`
-    SELECT trade_date, symbol, open_price, high_price, low_price, close_price, total_volume, total_turnover
-    FROM daily_stock_summary
-    ORDER BY trade_date ASC
-  `).all();
+    // 2. Fetch price summaries for the past ~70 sessions (not multi-year full table) to compute technical indicators
+    const allPriceRows = db.prepare(`
+      SELECT trade_date, symbol, open_price, high_price, low_price, close_price, total_volume, total_turnover
+      FROM daily_stock_summary
+      WHERE trade_date >= (
+        SELECT MIN(d) FROM (
+          SELECT DISTINCT trade_date AS d
+          FROM daily_stock_summary
+          ORDER BY trade_date DESC
+          LIMIT 70
+        )
+      )
+      ORDER BY trade_date ASC
+    `).all();
+
+    const trapAuditCache = new Map();
 
   const pricesBySymbol = new Map();
   for (const pr of allPriceRows) {
@@ -364,15 +376,15 @@ export function compileHistoricalSubfiles(options = {}) {
         brokerInterpretation = `Balanced or fragmented retail broker flow with no single institutional accumulator dominating this session.`;
       }
 
-      // ── CARD 5: Wyckoff & Anti-Demat Dump Guard ──
-      const trapAudit = auditMultiSessionTrapRisk(db, sym, leadBroker?.broker_id);
-      let dumpGuardVerdict = 'PASS';
-      try {
-        const dumpCheck = auditAntiDematDumpGuard(sym);
-        if (dumpCheck && dumpCheck.isTrap) {
-          dumpGuardVerdict = 'PAST_ACCUMULATOR_DEMAT_DUMP';
-        }
-      } catch (_) {}
+      // ── CARD 5: Wyckoff & Anti-Demat Dump Guard (computed once per symbol across subfiles) ──
+      let trapAudit = trapAuditCache.get(sym);
+      if (!trapAudit) {
+        trapAudit = auditMultiSessionTrapRisk(db, sym, leadBroker?.broker_id) || { isTrap: false };
+        trapAuditCache.set(sym, trapAudit);
+      }
+      const dumpGuardVerdict = trapAudit.verdict === 'PAST_ACCUMULATOR_DEMAT_DUMP'
+        ? 'PAST_ACCUMULATOR_DEMAT_DUMP'
+        : 'PASS';
 
       let wyckoffPhase = 'BALANCED_FLOW';
       if (bcr3BuyPct >= 40 && pChange >= 1.5 && close >= vwap) {
