@@ -674,6 +674,8 @@ export async function runPostMarketCloseAnalysis(force = false) {
 
     // Priority 1 after 3:15 PM NPT: Dispatch scheduled Telegram digests BEFORE heavy full-universe scan
     // so Render 512MB memory limits never starve post-market Telegram notifications.
+    const yieldRender = (ms = 2000) => new Promise((r) => setTimeout(r, IS_RENDER_CONSTRAINED ? ms : 20));
+    await yieldRender(1500);
     if (force || !hasSwingDispatchedForDate(targetDate)) {
       const swingRes = await run5StepSwingSelectionAndDispatch({ onTrackHolding: trackCustomHolding }).catch(e => {
         console.warn('[Post-Market Worker] 5-Step Swing dispatch notice:', e.message);
@@ -737,6 +739,7 @@ export async function runPostMarketCloseAnalysis(force = false) {
     }
 
     // Run lightweight post-market prime-pick scan only if memory budget permits
+    await yieldRender(2000);
     if (checkRenderMemoryBudget('PrimePickWorker:pre').ok) {
       await runFullUniversePrimePick();
     }
@@ -747,6 +750,7 @@ export async function runPostMarketCloseAnalysis(force = false) {
         console.warn('[Post-Market Worker] Calendar-Guarded transition notice:', e.message)
       );
       // Refresh Sub-File A1 Static Analytics with today's newly reconciled EOD session
+      await yieldRender(2000);
       if (global.gc) { try { global.gc(); } catch (_) {} }
       if (!IS_RENDER_CONSTRAINED || checkRenderMemoryBudget('PostMarket:todayStatic').ok) {
         try {
@@ -757,6 +761,7 @@ export async function runPostMarketCloseAnalysis(force = false) {
         }
       }
       // Recompile 4 Dedicated Historical Sub-Files (Day 1..4) with today's settled close
+      await yieldRender(2000);
       if (global.gc) { try { global.gc(); } catch (_) {} }
       if (!IS_RENDER_CONSTRAINED || checkRenderMemoryBudget('PostMarket:histSubfiles').ok) {
         try {
@@ -1264,7 +1269,7 @@ export function startWorkers() {
     } catch (_) {}
   }, 60000);
 
-  // Initial EOD catch-up check delayed to 90 seconds after startup so health/API probes settle first under Render 512MB limit
+  // Initial EOD catch-up check delayed to 180s on Render (90s locally) so health/API probes settle first under Render 512MB/0.1-CPU limit
   if (process.env.NODE_ENV !== 'test' && process.env.SUPPRESS_TEST_ALERTS !== 'true') {
     setTimeout(async () => {
       try {
@@ -1276,7 +1281,7 @@ export function startWorkers() {
           await runPostMarketCloseAnalysis();
         }
       } catch (_) {}
-    }, 90000);
+    }, IS_RENDER_CONSTRAINED ? 180000 : 90000);
   }
 
   console.log('Background analytical workers started (Floorsheet + Smart Alert Pipeline + Prime Pick Scanner + Telegram Bot Command Poller + News/IPO Alerts).');

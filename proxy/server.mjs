@@ -2094,12 +2094,14 @@ export async function getMarketIndicesInternal(targetDate = '') {
   ]);
 
   // Primary: Direct Official NEPSE NOTS API via nepseClient (real-time live trading values)
-  if (!nepseClient?.circuitBreaker?.isTripped?.()) {
+  // On Render/cloud hosts where NEPSE NOTS geo-filters US IPs, skip straight to NepaliPaisa when NOTS breaker is tripped or on RENDER unless NOTS already succeeded.
+  const skipColdNotsOnRender = Boolean(process.env.RENDER && nepseClient?.circuitBreaker?.isTripped?.());
+  if (!nepseClient?.circuitBreaker?.isTripped?.() && !skipColdNotsOnRender) {
   try {
     const [indicesRes, subIndicesRes, marketSummaryRes] = await Promise.allSettled([
-      quickNots(nepseClient.getNepseIndex(), 3500),
-      quickNots(nepseClient.getNepseSubIndices(), 3500),
-      quickNots(nepseClient.getMarketSummary(), 3000)
+      quickNots(nepseClient.getNepseIndex(), process.env.RENDER ? 2200 : 3500),
+      quickNots(nepseClient.getNepseSubIndices(), process.env.RENDER ? 2200 : 3500),
+      quickNots(nepseClient.getMarketSummary(), process.env.RENDER ? 2000 : 3000)
     ]);
 
     const indicesData = indicesRes.status === 'fulfilled' && Array.isArray(indicesRes.value) ? indicesRes.value : [];
@@ -16989,7 +16991,9 @@ const server = app.listen(PORT, '0.0.0.0', () => {
           }
 
           // Fix 5: Startup Catch-Up Engine - Check for and fill any missed trading sessions if server was asleep (run in background)
-          setTimeout(() => {
+          // On 512MB / 0.1-vCPU Render, let the staggered post-market collector handle catch-up so boot health checks never stall.
+          if (!process.env.RENDER && !process.env.RENDER_EXTERNAL_URL) {
+            setTimeout(() => {
             try {
               if (globalThis._nepseEodLock) {
                 console.log(`[StartupCatchUp] EOD lock held by ${globalThis._nepseEodLock}; skipping duplicate startup catch-up.`);
@@ -17031,6 +17035,7 @@ const server = app.listen(PORT, '0.0.0.0', () => {
               console.warn('[StartupCatchUp] Catch-up notice:', catchUpErr.message);
             }
           }, 15000);
+          }
           // Warm up popular brokers asynchronously only on unconstrained hosts (Render loads on demand to stay under 512MB)
           if (!process.env.RENDER && !process.env.RENDER_EXTERNAL_URL) {
             setTimeout(() => {
@@ -17046,10 +17051,13 @@ const server = app.listen(PORT, '0.0.0.0', () => {
         isWarmingUp = false;
         warmupStage = 'Ready';
         console.log(`[Proxy] ⚡ Warmup complete in ${Math.round((Date.now() - warmupStartTime)/1000)}s! Server fully operational.`);
-        setImmediate(() => {
+        const isRenderEnv = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL);
+        setTimeout(() => {
           warmBrokerHeatmapCacheFromSnapshot().catch(() => {});
+        }, isRenderEnv ? 12000 : 100);
+        setTimeout(() => {
           warmDualTierCache().catch(() => {});
-        });
+        }, isRenderEnv ? 45000 : 500);
         // Inject dependencies so workers can run full-universe Entry/Exit Analyzer scan and live News/IPO alerts
         initWorkerDependencies({
           getPriceHistoryInternal,
@@ -17357,20 +17365,24 @@ const server = app.listen(PORT, '0.0.0.0', () => {
               }
               const isRenderConstrained = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL || process.env.ENFORCE_RENDER_MEMORY_GUARD === '1');
               const checkRss = () => process.memoryUsage().rss / 1048576;
-              if (!isRenderConstrained || checkRss() < 350) {
+              const yieldEventLoop = (ms = 2500) => new Promise((r) => setTimeout(r, isRenderConstrained ? ms : 50));
+              await yieldEventLoop(2500);
+              if (!isRenderConstrained || checkRss() < 340) {
                 compileHistoricalSubfiles();
               } else {
-                console.warn(`[auto-archiver] Skipping compileHistoricalSubfiles (RSS ${checkRss().toFixed(1)} MB >= 350 MB)`);
+                console.warn(`[auto-archiver] Skipping compileHistoricalSubfiles (RSS ${checkRss().toFixed(1)} MB >= 340 MB)`);
               }
+              await yieldEventLoop(2500);
               if (global.gc) {
                 try { global.gc(); } catch (_) {}
               }
-              if (!isRenderConstrained || checkRss() < 350) {
+              if (!isRenderConstrained || checkRss() < 340) {
                 compileTodayStaticAnalytics();
               } else {
-                console.warn(`[auto-archiver] Skipping compileTodayStaticAnalytics (RSS ${checkRss().toFixed(1)} MB >= 350 MB)`);
+                console.warn(`[auto-archiver] Skipping compileTodayStaticAnalytics (RSS ${checkRss().toFixed(1)} MB >= 340 MB)`);
               }
               console.log(`[auto-archiver] ✅ Post-archive compilation check complete for ${targetDate}`);
+              await yieldEventLoop(2500);
               if (global.gc) {
                 try { global.gc(); } catch (_) {}
               }
@@ -17383,6 +17395,7 @@ const server = app.listen(PORT, '0.0.0.0', () => {
                   } else {
                     globalThis._empiricalTgDispatchedDates.add(targetDate);
                     exportEmpiricalDotsSnapshot();
+                    await yieldEventLoop(1500);
                     const empReconcile = reconcileEmpiricalDotSignals({ forceRefresh: false });
                     exportEmpiricalDotTrackerSnapshot();
                     await dispatchEmpiricalDotTelegramAlerts(empReconcile);
@@ -17412,8 +17425,8 @@ const server = app.listen(PORT, '0.0.0.0', () => {
 
     // Check every 60 seconds
     setInterval(runPostMarketFloorsheetCollector, 60 * 1000);
-    // Also run a check on startup in case server started after 3:00 PM (staggered to 30s)
-    setTimeout(runPostMarketFloorsheetCollector, 30000);
+    // Also run a check on startup in case server started after 3:00 PM (staggered to 90s so Render health probes settle first)
+    setTimeout(runPostMarketFloorsheetCollector, (process.env.RENDER || process.env.RENDER_EXTERNAL_URL) ? 90000 : 30000);
 
     // Auto-warmup on server start: ensures SQLite and broker summary caches have the latest cloud session immediately
     const autoWarmupCloudLedger = async () => {
