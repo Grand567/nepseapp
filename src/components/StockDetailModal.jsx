@@ -101,6 +101,8 @@ import StockReportsAnnouncementsCard from './StockReportsAnnouncementsCard';
 import StockTechnicalGaugeCard from './StockTechnicalGaugeCard';
 import StockYanAnalyticsCard from './StockYanAnalyticsCard';
 import { BrokerSmartMoneyCard } from './stock/BrokerSmartMoneyCard';
+import MarketDepthDecisionDesk from './stock/MarketDepthDecisionDesk';
+import { isLockInSupplyCliffTrap } from '../utils/scanners';
 import { AiGuruQuantitativeCard } from './AiGuruQuantitativeCard';
 import { runAiQuantitativeAssessment } from '../services/aiGuru/runAiQuantitativeAssessment';
 
@@ -1635,6 +1637,13 @@ export default function StockDetailModal({
     return getCachedRealBrokerAnalysis(initialSym, 5) || null;
   });
   const [broker5DLoading, setBroker5DLoading] = useState(false);
+  const [broker15DData, setBroker15DData] = useState(() => {
+    return getCachedRealBrokerAnalysis(initialSym, 15) || null;
+  });
+  const [broker30DData, setBroker30DData] = useState(() => {
+    return getCachedRealBrokerAnalysis(initialSym, 30) || null;
+  });
+  const [depthHistorySnaps, setDepthHistorySnaps] = useState([]);
   const [dividendHistory, setDividendHistory] = useState(null);
   const [dividendLoading, setDividendLoading] = useState(false);
   const [compareSymbol, setCompareSymbol] = useState('');
@@ -1825,6 +1834,9 @@ export default function StockDetailModal({
     setRealBrokerAnalysis(null);
     setBroker1DData(null);
     setBroker5DData(null);
+    setBroker15DData(null);
+    setBroker30DData(null);
+    setDepthHistorySnaps([]);
     setBrokerAnalysisLoading(true);
     setRealFloorsheet(null);
     setFloorsheetLoading(true);
@@ -1838,6 +1850,28 @@ export default function StockDetailModal({
       setBrokerDate('');
     }
   }, [resolvedStock?.symbol]);
+
+  // Rolling 25-snapshot L2 depth ring buffer for live Wall-Pull Spoof detection
+  useEffect(() => {
+    if (!realMarketDepth || realMarketDepth.isOffMarket || realMarketDepth.isUnavailable) return;
+    const bids = Array.isArray(realMarketDepth.bids) ? realMarketDepth.bids.slice(0, 5) : [];
+    const asks = Array.isArray(realMarketDepth.asks) ? realMarketDepth.asks.slice(0, 5) : [];
+    if (bids.length === 0 && asks.length === 0) return;
+    setDepthHistorySnaps(prev => {
+      const last = prev[prev.length - 1];
+      if (
+        last &&
+        last.bids?.[0]?.price === bids[0]?.price &&
+        last.bids?.[0]?.quantity === bids[0]?.quantity &&
+        last.asks?.[0]?.price === asks[0]?.price &&
+        last.asks?.[0]?.quantity === asks[0]?.quantity &&
+        (Date.now() - last.ts) < 5000
+      ) {
+        return prev;
+      }
+      return [...prev.slice(-24), { ts: Date.now(), bids, asks }];
+    });
+  }, [realMarketDepth]);
 
   // Preload verified available trading sessions on mount
   useEffect(() => {
@@ -3011,6 +3045,19 @@ export default function StockDetailModal({
           .then(b5 => { if (!isCancelled && b5) setBroker5DData(b5); })
           .catch(() => {})
           .finally(() => { if (!isCancelled) setBroker5DLoading(false); });
+      }
+      // Pre-fetch 15D & 1M (30D) institutional ledgers in parallel when Market Depth is active
+      if (activeTab === 'market_depth' || activeTab === 'depth_broker') {
+        if (!broker15DData) {
+          fetchRealBrokerAnalysis(d.symbol, 15, { refresh: false })
+            .then(b15 => { if (!isCancelled && b15) setBroker15DData(b15); })
+            .catch(() => {});
+        }
+        if (!broker30DData) {
+          fetchRealBrokerAnalysis(d.symbol, 30, { refresh: false })
+            .then(b30 => { if (!isCancelled && b30) setBroker30DData(b30); })
+            .catch(() => {});
+        }
       }
     }
     if ((activeTab === 'floorsheet' || activeTab === 'depth_broker' || activeTab === 'volume_profile' || showHubModal) && d?.symbol) {
@@ -6538,7 +6585,23 @@ export default function StockDetailModal({
 
           return (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginBottom: activeTab === 'depth_broker' ? 16 : 0 }}>
-              
+
+              {/* ════ CARD 0: EMPIRICAL EXECUTION & POSITION DECISION DESK (L2 + 5D/15D/1M + TREND + PORTFOLIO) ════ */}
+              <MarketDepthDecisionDesk
+                symbol={d?.symbol}
+                stock={d}
+                marketDepth={marketDepth}
+                depthHistory={depthHistorySnaps}
+                floorsheet={floorsheet}
+                broker5D={broker5DData || (brokerAccumData?._requestedDays === 5 ? brokerAccumData : null)}
+                broker15D={broker15DData || (brokerAccumData?._requestedDays === 15 ? brokerAccumData : null)}
+                broker30D={broker30DData || (brokerAccumData?._requestedDays === 30 ? brokerAccumData : null)}
+                candles={adjustedPriceHistory || realPriceHistory || history || []}
+                marketStatus={getDetailedMarketStatus()}
+                fundamentals={rawFundamentalsForHub}
+                lockInRisk={isLockInSupplyCliffTrap(d)}
+              />
+
               {/* ════ CARD 1: LIVE ORDER FLOW & INVESTMENT DECISION ENGINE ════ */}
               <div style={{
                 background: investVerdict.cardBg,

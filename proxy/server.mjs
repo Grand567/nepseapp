@@ -7115,10 +7115,14 @@ try {
   console.warn('[market-depth] Failed to read snapshots file:', e.message);
 }
 
+const _lastDepthHistoryWrite = new Map();
+let _lastDepthHistoryPruneMs = 0;
+
 function saveMarketDepthSnapshot(symbol, depthData) {
   try {
     const nowIso = new Date().toISOString();
-    marketDepthSnapshots[symbol] = { ...depthData, savedAt: nowIso };
+    const cleanSym = String(symbol || '').toUpperCase().trim();
+    marketDepthSnapshots[cleanSym] = { ...depthData, savedAt: nowIso };
     const dir = path.dirname(MARKET_DEPTH_SNAPSHOTS_FILE);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     fs.promises.writeFile(MARKET_DEPTH_SNAPSHOTS_FILE, JSON.stringify(marketDepthSnapshots), 'utf8').catch(() => {});
@@ -7134,13 +7138,52 @@ function saveMarketDepthSnapshot(symbol, depthData) {
           (symbol, updated_at, total_bid_kitta, total_ask_kitta, bids_json, asks_json)
           VALUES (?, ?, ?, ?, ?, ?)
         `).run(
-          String(symbol || '').toUpperCase().trim(),
+          cleanSym,
           nowIso,
           Math.round(totalBidKitta),
           Math.round(totalAskKitta),
           JSON.stringify(bids),
           JSON.stringify(asks)
         );
+        // Throttled 1-min live L2 snapshot recorder (auto-pruned after 21 days for empirical calibration)
+        const nowMs = Date.now();
+        const lastWrite = _lastDepthHistoryWrite.get(cleanSym) || 0;
+        if (!depthData?.isOffMarket && (bids.length > 0 || asks.length > 0) && (nowMs - lastWrite) >= 60 * 1000) {
+          _lastDepthHistoryWrite.set(cleanSym, nowMs);
+          if (_lastDepthHistoryWrite.size > 500) {
+            const oldest = _lastDepthHistoryWrite.keys().next().value;
+            if (oldest !== undefined) _lastDepthHistoryWrite.delete(oldest);
+          }
+          const top5Bids = bids.slice(0, 5);
+          const top5Asks = asks.slice(0, 5);
+          const top5BidKitta = top5Bids.reduce((s, b) => s + Number(b.quantity || b.qty || 0), 0);
+          const top5AskKitta = top5Asks.reduce((s, a) => s + Number(a.quantity || a.qty || 0), 0);
+          const sessionDate = depthData?.sessionDate || getNptDateIso();
+          db.prepare(`
+            INSERT INTO market_depth_history
+            (symbol, session_date, ts_iso, ltp, best_bid, best_ask, spread_pct, total_bid_kitta, total_ask_kitta, top5_bid_kitta, top5_ask_kitta, bids_json, asks_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `).run(
+            cleanSym,
+            sessionDate,
+            nowIso,
+            Number(depthData?.ltp || 0),
+            Number(top5Bids[0]?.price || 0),
+            Number(top5Asks[0]?.price || 0),
+            Number(depthData?.spreadPct || 0),
+            Math.round(totalBidKitta),
+            Math.round(totalAskKitta),
+            Math.round(top5BidKitta),
+            Math.round(top5AskKitta),
+            JSON.stringify(top5Bids),
+            JSON.stringify(top5Asks)
+          );
+          if (nowMs - _lastDepthHistoryPruneMs > 60 * 60 * 1000) {
+            _lastDepthHistoryPruneMs = nowMs;
+            const cutoffIso = new Date(nowMs - 21 * 86400 * 1000).toISOString().slice(0, 10);
+            db.prepare(`DELETE FROM market_depth_history WHERE session_date < ?`).run(cutoffIso);
+          }
+        }
       } catch (_) {}
     }
   } catch (err) {
@@ -7320,17 +7363,21 @@ app.get(['/api/nepse/market-depth/:symbol', '/api/market-depth/:symbol'], async 
   const isMarketOpen = currentStatus?.isOpen && (!targetDate || targetDate === todayIso);
 
   // Extract live intraday quote fields when available so L2 response includes OHLCV/LTP
-  const cachedPrices = getCache('today-prices');
-  const liveQuote = Array.isArray(cachedPrices)
-    ? cachedPrices.find(s => String(s?.symbol || '').toUpperCase() === symbol)
-    : null;
+  const cachedPricesRaw = getCache('today-prices') || getCache('market-summary');
+  const cachedPricesArr = Array.isArray(cachedPricesRaw)
+    ? cachedPricesRaw
+    : (Array.isArray(cachedPricesRaw?.data) ? cachedPricesRaw.data : (Array.isArray(cachedPricesRaw?.stocks) ? cachedPricesRaw.stocks : []));
+  const liveQuote =
+    cachedPricesArr.find(s => String(s?.symbol || '').toUpperCase() === symbol) ||
+    _symbolPriceMapCache.get(symbol) ||
+    null;
   const quoteEnrichment = liveQuote ? {
-    ltp: Number(liveQuote.ltp || liveQuote.close || 0),
-    openPrice: Number(liveQuote.open || liveQuote.ltp || 0),
-    highPrice: Number(liveQuote.high || liveQuote.ltp || 0),
-    lowPrice: Number(liveQuote.low || liveQuote.ltp || 0),
-    previousClose: Number(liveQuote.prevClose || liveQuote.previousClose || liveQuote.ltp || 0),
-    volume: Number(liveQuote.volume || 0)
+    ltp: Number(liveQuote.ltp || liveQuote.lastTradedPrice || liveQuote.closePrice || liveQuote.close || 0),
+    openPrice: Number(liveQuote.open || liveQuote.openPrice || liveQuote.ltp || 0),
+    highPrice: Number(liveQuote.high || liveQuote.highPrice || liveQuote.ltp || 0),
+    lowPrice: Number(liveQuote.low || liveQuote.lowPrice || liveQuote.ltp || 0),
+    previousClose: Number(liveQuote.prevClose || liveQuote.previousClose || liveQuote.previousDayClosePrice || liveQuote.ltp || 0),
+    volume: Number(liveQuote.volume || liveQuote.totalTradedQuantity || 0)
   } : {
     ltp: 0,
     openPrice: 0,

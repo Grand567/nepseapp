@@ -297,6 +297,28 @@ db.exec(`
     asks_json TEXT NOT NULL DEFAULT '[]'
   );
 
+  -- 2b. Time-series L2 Market Depth History (1-min throttled during live hours, 21-day auto-pruned for calibration)
+  CREATE TABLE IF NOT EXISTS market_depth_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    symbol TEXT NOT NULL,
+    session_date TEXT NOT NULL,
+    ts_iso TEXT NOT NULL,
+    ltp REAL DEFAULT 0,
+    best_bid REAL DEFAULT 0,
+    best_ask REAL DEFAULT 0,
+    spread_pct REAL DEFAULT 0,
+    total_bid_kitta INTEGER DEFAULT 0,
+    total_ask_kitta INTEGER DEFAULT 0,
+    top5_bid_kitta INTEGER DEFAULT 0,
+    top5_ask_kitta INTEGER DEFAULT 0,
+    bids_json TEXT NOT NULL DEFAULT '[]',
+    asks_json TEXT NOT NULL DEFAULT '[]'
+  );
+  CREATE INDEX IF NOT EXISTS idx_depth_hist_sym_ts
+    ON market_depth_history (symbol, ts_iso DESC);
+  CREATE INDEX IF NOT EXISTS idx_depth_hist_date
+    ON market_depth_history (session_date);
+
   -- 3. View: Price-by-Volume (Volume Profile & Synthetic L2 Depth Fallback)
   CREATE VIEW IF NOT EXISTS v_scrip_volume_profile_5d AS
   SELECT
