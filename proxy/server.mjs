@@ -7251,6 +7251,57 @@ function reconstructClosingOrderBook(symbol, targetDate = '') {
   };
 }
 
+const LAST_LIVE_DEPTH_CACHE = new Map();
+const LIVE_DEPTH_RETENTION_MS = 5 * 60 * 1000;
+
+function retainLiveDepthToday(symbol, todayIso, data) {
+  if (!symbol || !todayIso || !data) return;
+  if (LAST_LIVE_DEPTH_CACHE.size >= 400) {
+    const oldestKey = LAST_LIVE_DEPTH_CACHE.keys().next().value;
+    if (oldestKey !== undefined) LAST_LIVE_DEPTH_CACHE.delete(oldestKey);
+  }
+  LAST_LIVE_DEPTH_CACHE.set(symbol, { sessionDate: todayIso, savedAt: Date.now(), data });
+}
+
+function getRetainedOrUnavailableDepth(symbol, todayIso, quoteEnrichment) {
+  const retained = LAST_LIVE_DEPTH_CACHE.get(symbol);
+  if (
+    retained &&
+    retained.sessionDate === todayIso &&
+    (Date.now() - retained.savedAt) < LIVE_DEPTH_RETENTION_MS &&
+    ((retained.data?.bids?.length || 0) > 0 || (retained.data?.asks?.length || 0) > 0)
+  ) {
+    return {
+      ...retained.data,
+      ...quoteEnrichment,
+      sessionDate: todayIso,
+      isOffMarket: false,
+      isStale: true,
+      sessionLabel: `Live NEPSE NOTS Order Book (${todayIso} · Syncing)`,
+      source: 'live_depth_retained_today',
+      fetchedAt: retained.data.fetchedAt || new Date().toISOString()
+    };
+  }
+  return {
+    symbol,
+    ...quoteEnrichment,
+    bids: [],
+    asks: [],
+    totalBidQty: 0,
+    totalAskQty: 0,
+    obir: 0,
+    spread: 0,
+    spreadPct: 0,
+    sessionDate: todayIso,
+    isOffMarket: false,
+    isUnavailable: true,
+    sessionLabel: `Live L2 Order Book Unavailable (${todayIso}) — Retrying`,
+    demandStatus: 'Depth Pending',
+    source: 'live_depth_unavailable',
+    fetchedAt: new Date().toISOString()
+  };
+}
+
 /**
  * GET /api/nepse/market-depth/:symbol
  * Returns Level-2 bid/ask order book for a given stock symbol.
@@ -7345,34 +7396,18 @@ app.get(['/api/nepse/market-depth/:symbol', '/api/market-depth/:symbol'], async 
         source: 'nepse-api',
         fetchedAt: new Date().toISOString()
       };
+      retainLiveDepthToday(symbol, todayIso, data);
       saveMarketDepthSnapshot(symbol, data);
       try { ingestLiveMarketDepth(symbol, data, todayIso); } catch (_) {}
       setCache(cacheKey, data, 5 * 1000);
       return res.json({ success: true, data });
     }
 
-    // Strict live-hours guard: NEVER fall back to yesterday's closing depth when live NOTS is unavailable!
+    // Strict live-hours guard: retain last valid live today snapshot briefly on hiccups; NEVER fall back to yesterday!
     if (isMarketOpen) {
-      const liveUnavailable = {
-        symbol,
-        ...quoteEnrichment,
-        bids: [],
-        asks: [],
-        totalBidQty: 0,
-        totalAskQty: 0,
-        obir: 0,
-        spread: 0,
-        spreadPct: 0,
-        sessionDate: todayIso,
-        isOffMarket: false,
-        isUnavailable: true,
-        sessionLabel: `Live L2 Order Book Unavailable (${todayIso}) — Retrying`,
-        demandStatus: 'Depth Pending',
-        source: 'live_depth_unavailable',
-        fetchedAt: new Date().toISOString()
-      };
-      setCache(cacheKey, liveUnavailable, 3 * 1000);
-      return res.json({ success: true, data: liveUnavailable });
+      const liveFallback = getRetainedOrUnavailableDepth(symbol, todayIso, quoteEnrichment);
+      setCache(cacheKey, liveFallback, 3 * 1000);
+      return res.json({ success: true, data: liveFallback });
     }
 
     // Off-Market: serve closing session order book snapshot for latest closed session.
@@ -7382,25 +7417,8 @@ app.get(['/api/nepse/market-depth/:symbol', '/api/market-depth/:symbol'], async 
   } catch (err) {
     console.error(`[market-depth] ${symbol}:`, err.message);
     if (isMarketOpen) {
-      return res.json({
-        success: true,
-        data: {
-          symbol,
-          ...quoteEnrichment,
-          bids: [],
-          asks: [],
-          totalBidQty: 0,
-          totalAskQty: 0,
-          obir: 0,
-          spread: 0,
-          spreadPct: 0,
-          sessionDate: todayIso,
-          isOffMarket: false,
-          isUnavailable: true,
-          source: 'live_depth_unavailable',
-          fetchedAt: new Date().toISOString()
-        }
-      });
+      const liveFallback = getRetainedOrUnavailableDepth(symbol, todayIso, quoteEnrichment);
+      return res.json({ success: true, data: liveFallback });
     }
     const fallbackDepth = reconstructClosingOrderBook(symbol, targetDate);
     res.json({ success: true, data: fallbackDepth });
@@ -10546,7 +10564,7 @@ app.get('/api/market/live', async (req, res) => {
           totalTradedValue: s.turnover,
           turnover: s.turnover,
           sector: s.sector || stockMap[s.symbol]?.sector || 'Others',
-          businessDate: new Date().toISOString().split('T')[0]
+          businessDate: getNptDateIso()
         }));
         const withBroker = await enrichStocksWithBrokerSummary(rawStocks);
         const result = {

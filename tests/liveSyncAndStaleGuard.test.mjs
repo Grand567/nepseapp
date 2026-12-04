@@ -139,3 +139,34 @@ test('todayDataEngine emits live contracts & depth ticks and auto-evicts stale s
     engine.tickEventEmitter.off('tick', onTick);
   }
 });
+
+test('nepseClientManager uses resilient breaker threshold and short live cooldown, and aggregateBrokerMicrostructure counts masked live trades without fake brokers', async () => {
+  const { default: nepseClient } = await import(`../proxy/nepseClientManager.mjs?t=${Date.now()}`);
+  assert.ok(nepseClient.circuitBreaker.maxFailures >= 6, 'Circuit breaker must not trip globally on 2 transient errors');
+
+  const prevFake = process.env.APP_FAKE_NOW;
+  try {
+    process.env.APP_FAKE_NOW = '2026-12-04T12:30:00+05:45';
+    assert.equal(nepseClient.circuitBreaker.getCooldownMs(), 20000, 'Live trading hours should recover in 20s');
+    process.env.APP_FAKE_NOW = '2026-12-04T20:00:00+05:45';
+    assert.equal(nepseClient.circuitBreaker.getCooldownMs(), 180000, 'Off-market dead network uses 180s bypass');
+  } finally {
+    if (prevFake === undefined) delete process.env.APP_FAKE_NOW;
+    else process.env.APP_FAKE_NOW = prevFake;
+  }
+
+  const { aggregateBrokerMicrostructure } = await import('../src/utils/sharedBrokerAggregationEngine.js');
+  const agg = aggregateBrokerMicrostructure({
+    symbol: 'JBBL',
+    days: 1,
+    isLiveSession: true,
+    rawTrades: [
+      { contractId: 'L1', symbol: 'JBBL', buyer: '***', seller: '0', qty: 250, rate: 363, amount: 90750 },
+      { contractId: 'L2', symbol: 'JBBL', buyer: '0', seller: '***', qty: 150, rate: 364, amount: 54600 },
+    ],
+  });
+  assert.equal(agg.totalVolume, 400);
+  assert.equal(agg.totalTurnover, 145350);
+  assert.ok(agg.marketVWAP > 363 && agg.marketVWAP < 364);
+  assert.equal(agg.allBrokers.length, 0, 'Masked live trades must not invent #0 or #*** brokers');
+});

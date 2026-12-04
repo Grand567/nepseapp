@@ -822,6 +822,7 @@ export async function handleStockSmartMoney(req, res) {
 
     // Live Intraday 1D Path (11:00 AM - 3:00 PM NPT): stream live floorsheet & masked tape instead of yesterday's EOD ledger
     if (liveSessionOpen && requestedDays === 1 && !isAllTimeRequest && (!requestedDate || requestedDate === todayIso)) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       try {
         const fsRes = await getOrFetchSymbolFloorsheet(validSymbol, {
           date: todayIso,
@@ -837,8 +838,7 @@ export async function handleStockSmartMoney(req, res) {
             const s = parseInt(String(r.sellerBroker || r.sellerMemberId || r.seller || 0).replace(/\D/g, ''), 10) || 0;
             return b > 0 && s > 0;
           });
-          const liveAgg = aggregateBrokerMicrostructure({ rawTrades: liveRows, symbol: validSymbol, days: 1, isLiveSession: true });
-          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+          const liveAgg = aggregateBrokerMicrostructure({ trades: liveRows, symbol: validSymbol, days: 1, isLiveSession: true });
           return res.json({
             success: true,
             symbol: validSymbol,

@@ -147,23 +147,37 @@ export class UnifiedNepseClient {
     };
 
     // Resilient Circuit Breaker for NEPSE NOTS (nepalstock.com)
-    // Cloud datacenters (Render, AWS, DigitalOcean) are geo-blocked by NEPSE firewalls.
-    // When NOTS is unreachable, fast-trip the breaker to prevent 15-second cascading request hangs.
+    // Cloud datacenters (Render, AWS, DigitalOcean) can experience transient geo-filters/timeouts.
+    // Use an 8-failure threshold and short 20s live-market half-open recovery window so live ticks
+    // never stall for 3 minutes over brief NOTS blips, while dead networks still bypass cleanly.
     this.circuitBreaker = {
       failures: 0,
-      maxFailures: 2,
+      maxFailures: 8,
       trippedUntil: 0,
-      cooldownMs: 3 * 60 * 1000, // 3 minutes cooldown before probing NOTS again
+      cooldownMs: 3 * 60 * 1000,
+      getCooldownMs: () => {
+        try {
+          const cal = getDetailedMarketStatus();
+          if (cal?.isTradingDay) {
+            const mins = Number(cal.nptMinutesOfDay ?? -1);
+            if (cal.isOpen || cal.isPreOpen || (mins >= 615 && mins <= 930)) {
+              return 20 * 1000;
+            }
+          }
+        } catch (_) {}
+        return 3 * 60 * 1000;
+      },
       isTripped: () => Date.now() < this.circuitBreaker.trippedUntil,
       recordFailure: () => {
         this.circuitBreaker.failures++;
         if (this.circuitBreaker.failures >= this.circuitBreaker.maxFailures && !this.circuitBreaker.isTripped()) {
-          this.circuitBreaker.trippedUntil = Date.now() + this.circuitBreaker.cooldownMs;
-          console.log(`[nepse-manager] ⚡ Circuit Breaker ACTIVE: Cloud geo-filter on NEPSE NOTS detected. Operating smoothly via verified secondary feeds & database ledger (3m cooldown).`);
+          const cooldown = this.circuitBreaker.getCooldownMs();
+          this.circuitBreaker.trippedUntil = Date.now() + cooldown;
+          console.log(`[nepse-manager] ⚡ Circuit Breaker ACTIVE: NEPSE NOTS threshold reached. Fast-bypassing for ${Math.round(cooldown / 1000)}s before next probe.`);
         }
       },
       recordSuccess: () => {
-        if (this.circuitBreaker.failures > 0) {
+        if (this.circuitBreaker.failures > 0 || this.circuitBreaker.trippedUntil > 0) {
           this.circuitBreaker.failures = 0;
           this.circuitBreaker.trippedUntil = 0;
           console.log('[nepse-manager] ⚡ Circuit Breaker CLOSED: NEPSE NOTS exchange connectivity restored.');
@@ -1433,17 +1447,28 @@ export class UnifiedNepseClient {
   }
 
   async getMarketDepth(symbol, force) {
+    if (this.circuitBreaker.isTripped()) {
+      throw new Error(`Circuit breaker open for NEPSE NOTS: getMarketDepth ${symbol} fast-bypassed`);
+    }
     const withDepthTimeout = (fn) => Promise.race([
       Promise.resolve().then(fn),
-      new Promise((_, reject) => setTimeout(() => reject(new Error(`getMarketDepth ${symbol} timeout (4500ms)`)), 4500))
+      new Promise((_, reject) => setTimeout(() => reject(new Error(`getMarketDepth ${symbol} timeout (4000ms)`)), 4000))
     ]);
     try {
-      return await this.executeWithBackoff(() => withDepthTimeout(() => this.nepseman.marketDepth(symbol)), `getMarketDepth ${symbol} (Nepseman)`, 0);
+      const res = await withDepthTimeout(() => this.nepseman.marketDepth(symbol));
+      this.circuitBreaker.recordSuccess();
+      return res;
     } catch (e1) {
       try {
-        return await this.executeWithBackoff(() => withDepthTimeout(() => this.rumess.getMarketDepth(symbol, force)), `getMarketDepth ${symbol} (Rumess)`, 0);
-      } catch (_) {}
-      throw e1;
+        const res2 = await withDepthTimeout(() => this.rumess.getMarketDepth(symbol, force));
+        this.circuitBreaker.recordSuccess();
+        return res2;
+      } catch (e2) {
+        if (this.isTransientNetworkError(e1) || this.isTransientNetworkError(e2)) {
+          this.circuitBreaker.recordFailure();
+        }
+        throw e1;
+      }
     }
   }
 

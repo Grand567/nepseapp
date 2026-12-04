@@ -446,7 +446,13 @@ export function aggregateBrokerMicrostructure(params = {}) {
   const p = params || {};
   const normSym = String(p.symbol || p.targetSymbol || '').toUpperCase().trim();
   const windowData = Array.isArray(p.windowData) ? p.windowData : (Array.isArray(p.dailyHistory) ? p.dailyHistory : []);
-  const rawTrades = Array.isArray(p.contracts) ? p.contracts : (Array.isArray(p.trades) ? p.trades : (Array.isArray(p.floorsheet) ? p.floorsheet : []));
+  const rawTrades = Array.isArray(p.contracts)
+    ? p.contracts
+    : (Array.isArray(p.trades)
+      ? p.trades
+      : (Array.isArray(p.floorsheet)
+        ? p.floorsheet
+        : (Array.isArray(p.rawTrades) ? p.rawTrades : [])));
   const dailyLedgerRows = Array.isArray(p.dailyLedgerRows) ? p.dailyLedgerRows : (Array.isArray(p.brokerRows) ? p.brokerRows : []);
   const stockSummary = p.stockSummary || {};
   const days = Number(p.days || 1);
@@ -509,8 +515,10 @@ export function aggregateBrokerMicrostructure(params = {}) {
       const amt = (expectedAmt > 0 && (rawAmt <= 0 || Math.abs(rawAmt - expectedAmt) > Math.max(1, expectedAmt * 0.01)))
         ? expectedAmt
         : (rawAmt > 0 ? rawAmt : expectedAmt);
-      const bId = String(t.buyer || t.buyerBroker || t.buyer_broker || t.buyerMemberId || '').replace(/^0+/, '').trim();
-      const sId = String(t.seller || t.sellerBroker || t.seller_broker || t.sellerMemberId || '').replace(/^0+/, '').trim();
+      const rawBId = String(t.buyer || t.buyerBroker || t.buyer_broker || t.buyerMemberId || '').replace(/^0+/, '').trim();
+      const rawSId = String(t.seller || t.sellerBroker || t.seller_broker || t.sellerMemberId || '').replace(/^0+/, '').trim();
+      const bId = /^\d+$/.test(rawBId) ? rawBId : '';
+      const sId = /^\d+$/.test(rawSId) ? rawSId : '';
       const isCross = Boolean(bId && sId && bId === sId);
 
       if (qty <= 0) continue;

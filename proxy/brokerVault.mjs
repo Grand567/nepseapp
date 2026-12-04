@@ -1894,6 +1894,14 @@ export async function getOrFetchSymbolFloorsheet(symbol, optionsOrDate = {}, may
             }
           } catch (_) {}
         }
+        if (freshRows.length === 0) {
+          try {
+            const chukulRows = await fetchChukulDateFloorsheet(sym, nptDate).catch(() => []);
+            if (Array.isArray(chukulRows) && chukulRows.length > 0) {
+              freshRows = chukulRows;
+            }
+          } catch (_) {}
+        }
         if (freshRows.length > 0) {
           try { ingestFloorsheetContracts(freshRows, nptDate); } catch (_) {}
         }
@@ -1912,33 +1920,42 @@ export async function getOrFetchSymbolFloorsheet(symbol, optionsOrDate = {}, may
           } catch (_) {}
         }
         const sourceRows = (dbRows && dbRows.length > 0) ? dbRows : freshRows;
-        dayRows = sourceRows.map(t => {
-          const bBroker = String(t.buyerBroker || t.buyerMemberId || '').trim();
-          const sBroker = String(t.sellerBroker || t.sellerMemberId || '').trim();
-          const qty = Number(t.qty || t.contractQuantity || t.quantity || 0);
-          const rate = Number(t.rate || t.contractRate || 0);
-          const amount = Number(t.amount || t.contractAmount || (qty * rate) || 0);
-          return {
-            contractId: String(t.contractId || ''),
-            buyerBroker: bBroker,
-            buyerBrokerName: t.buyerBrokerName || getBrokerName(bBroker),
-            sellerBroker: sBroker,
-            sellerBrokerName: t.sellerBrokerName || getBrokerName(sBroker),
-            qty,
-            quantity: qty,
-            rate,
-            amount,
-            businessDate: nptDate,
-            tradeTime: t.tradeTime || '',
-            symbol: sym,
-            stockSymbol: sym
-          };
-        });
-        if (dayRows.length > 0) {
+        if (sourceRows.length > 0) {
+          dayRows = sourceRows.map(t => {
+            const validB = parseValidBrokerId(t.buyerBroker || t.buyerMemberId || t.buyer);
+            const validS = parseValidBrokerId(t.sellerBroker || t.sellerMemberId || t.seller);
+            const bBroker = validB > 0 ? String(validB) : '';
+            const sBroker = validS > 0 ? String(validS) : '';
+            const qty = Number(t.qty || t.contractQuantity || t.quantity || 0);
+            const rate = Number(t.rate || t.contractRate || 0);
+            const amount = Number(t.amount || t.contractAmount || (qty * rate) || 0);
+            return {
+              contractId: String(t.contractId || ''),
+              buyerBroker: bBroker,
+              buyerBrokerName: bBroker ? (t.buyerBrokerName || getBrokerName(bBroker)) : 'Live Intraday (Masked)',
+              sellerBroker: sBroker,
+              sellerBrokerName: sBroker ? (t.sellerBrokerName || getBrokerName(sBroker)) : 'Live Intraday (Masked)',
+              qty,
+              quantity: qty,
+              rate,
+              amount,
+              businessDate: nptDate,
+              tradeTime: t.tradeTime || '',
+              symbol: sym,
+              stockSymbol: sym
+            };
+          });
           memoryCache.set(liveCacheKey, { timestamp: Date.now(), rows: dayRows });
+        } else if (cachedLive?.rows?.length > 0 && (Date.now() - cachedLive.timestamp) < 10 * 60 * 1000) {
+          // Retain last known live today rows on transient upstream hiccup instead of dropping back to yesterday
+          dayRows = cachedLive.rows;
         }
       } catch (liveErr) {
-        console.warn(`[brokerVault] Live 1D symbol floorsheet fetch notice for ${sym}:`, liveErr.message);
+        if (cachedLive?.rows?.length > 0 && (Date.now() - cachedLive.timestamp) < 10 * 60 * 1000) {
+          dayRows = cachedLive.rows;
+        } else {
+          console.warn(`[brokerVault] Live 1D symbol floorsheet fetch notice for ${sym}:`, liveErr.message);
+        }
       }
     }
     if (dayRows.length > 0 || cleanDate === nptDate) {
