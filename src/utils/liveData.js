@@ -3757,8 +3757,14 @@ export async function fetchRealBrokerAnalysis(symbol, days = 1, options = {}) {
   const fromDate = String(options?.fromDate || '').trim();
   const toDate = String(options?.toDate || '').trim();
   const refresh = Boolean(options?.refresh);
-  const cached = !refresh ? getCachedRealBrokerAnalysis(sym, numDays, options) : null;
-  if (cached) return cached;
+  const isLiveNow = isNepseLiveWindowNow();
+  const todayIsoNow = getKathmanduDateIso();
+  const rawCached = !refresh ? getCachedRealBrokerAnalysis(sym, numDays, options) : null;
+  const cachedDateCheck = rawCached ? String(rawCached.businessDate || rawCached.toDate || rawCached.date || '').slice(0, 10) : '';
+  const cached = (isLiveNow && numDays === 1 && !date && !fromDate && !toDate && cachedDateCheck && cachedDateCheck < todayIsoNow)
+    ? null
+    : rawCached;
+  if (cached && !(isLiveNow && numDays === 1 && !date && !fromDate && !toDate)) return cached;
 
   const normalizeBrokerItem = (b) => {
     if (!b) return null;
@@ -3966,7 +3972,11 @@ export async function fetchRealBrokerAnalysis(symbol, days = 1, options = {}) {
     const isMaskedLive1D = Boolean(
       numDays === 1 && !date && (
         d?.isBrokerMaskedIntraday === true ||
-        ((res?.source === 'live_intraday_floorsheet' || d?.source === 'live_intraday_floorsheet') && Number(d?.totalVolume || 0) > 0)
+        res?.source === 'live_intraday_quote_tape' ||
+        d?.source === 'live_intraday_quote_tape' ||
+        res?.source === 'live_intraday_masked_tape' ||
+        d?.source === 'live_intraday_masked_tape' ||
+        ((res?.source === 'live_intraday_floorsheet' || d?.source === 'live_intraday_floorsheet') && (Number(d?.totalVolume || 0) > 0 || d?.isLiveSession === true))
       )
     );
     if (!isSyntheticFallback && d && (isMaskedLive1D || d.brokers?.length > 0 || d.topBuyers?.length > 0 || d.buyers?.length > 0 || d.dailyFlow?.length > 0 || d.topHoldings?.length > 0 || d.allHoldings?.length > 0 || d.totalSharesHeldTillNow > 0)) {
@@ -4024,8 +4034,9 @@ export async function fetchRealBrokerAnalysis(symbol, days = 1, options = {}) {
   } catch (_) {}
 
   // 0ms Offline Fallback: Synthesize authentic broker analysis from bundled historical subfiles
-  // STRICT GUARD: Bundled subfiles ONLY hold 5 days. NEVER synthesize or cache a 5-day subfile for numDays > 5 (30D / ALL)!
-  if (numDays <= 5 && !isAllTime) {
+  // STRICT GUARD: Bundled subfiles ONLY hold 5 days. NEVER synthesize or cache a 5-day subfile for numDays > 5 (30D / ALL),
+  // AND NEVER silently fall back to yesterday's bundled subfile during open NEPSE trading hours for live unpinned 1D!
+  if (numDays <= 5 && !isAllTime && !(isLive && numDays === 1 && !date)) {
     try {
       const { getHistoricalSubfileBrokerAnalysis } = await getLocalLedger();
       const subfileBa = await getHistoricalSubfileBrokerAnalysis(sym, { days: numDays, date });
@@ -4037,7 +4048,7 @@ export async function fetchRealBrokerAnalysis(symbol, days = 1, options = {}) {
   }
 
   // If cached real broker analysis exists matching the requested timeframe, return it
-  if (cached) {
+  if (cached && !(isLive && numDays === 1 && !date && cachedDateCheck && cachedDateCheck < todayKtm)) {
     const cachedDays = Number(cached.tradingDays || 1);
     if ((numDays === 1 && cachedDays === 1) || (numDays > 1 && cachedDays >= Math.min(numDays * 0.7, 20))) {
       return cached;
@@ -4048,7 +4059,7 @@ export async function fetchRealBrokerAnalysis(symbol, days = 1, options = {}) {
   // compute authentic broker analysis directly from genuine NEPSE floorsheet records (ONLY for 1D)!
   if (numDays === 1) {
     try {
-      const fs = await fetchRealFloorsheet(sym, date || '', 1, 500);
+      const fs = await fetchRealFloorsheet(sym, date || '', 1, 500, { refresh: isLive && !date });
     if (fs && fs.rows && fs.rows.length > 0) {
       const brokerMap = {};
       const dateMap = {};
@@ -4056,11 +4067,13 @@ export async function fetchRealBrokerAnalysis(symbol, days = 1, options = {}) {
       let totalTradedAmt = 0;
 
       fs.rows.forEach(r => {
-        const b = String(r.buyerBroker || '');
-        const s = String(r.sellerBroker || '');
+        const rawB = String(r.buyerBroker || '').trim();
+        const rawS = String(r.sellerBroker || '').trim();
+        const b = (/^\d+$/.test(rawB) && Number(rawB) > 0) ? rawB : '';
+        const s = (/^\d+$/.test(rawS) && Number(rawS) > 0) ? rawS : '';
         const q = Number(r.qty || 0);
         const amt = Number(r.amount || 0);
-        const d = String(r.businessDate || '');
+        const d = String(r.businessDate || (isLive && !date ? todayKtm : '')).slice(0, 10);
         const isSelf = b && s && b === s;
 
         if (b) {
@@ -4120,10 +4133,14 @@ export async function fetchRealBrokerAnalysis(symbol, days = 1, options = {}) {
         ...df,
         netFlow: Math.round(df.buyVol * adRatio)
       })).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+      const isMaskedFromFs = brokers.length === 0 && totalTradedQty > 0;
+      const computedVwap = totalTradedQty > 0 && totalTradedAmt > 0 ? +(totalTradedAmt / totalTradedQty).toFixed(2) : 0;
 
       const computedFromRealFloorsheet = {
         symbol: sym,
-        businessDate: fs.businessDate || dailyFlow[0]?.date || '',
+        date: fs.businessDate || dailyFlow[0]?.date || (isLive && !date ? todayKtm : ''),
+        businessDate: fs.businessDate || dailyFlow[0]?.date || (isLive && !date ? todayKtm : ''),
+        toDate: fs.businessDate || dailyFlow[0]?.date || (isLive && !date ? todayKtm : ''),
         availableDates: fs.availableDates || dailyFlow.map(d => d.date),
         brokers,
         topHoldings,
@@ -4132,14 +4149,20 @@ export async function fetchRealBrokerAnalysis(symbol, days = 1, options = {}) {
         topNetBuyers,
         topNetSellers,
         dailyFlow,
-        totalTrades: fs.rows.length,
+        recentContracts: fs.rows.slice(0, 60),
+        totalTrades: fs.totalElements || fs.rows.length,
         totalVolume: totalTradedQty,
+        totalTurnover: totalTradedAmt,
         totalAmount: totalTradedAmt,
+        vwap: computedVwap,
+        marketVWAP: computedVwap,
         adSignal,
         adStrength,
         adRatio,
+        isLiveSession: Boolean(isLive && !date),
+        isBrokerMaskedIntraday: isMaskedFromFs,
         isReal: true,
-        source: 'nepse_real_floorsheet_aggregation'
+        source: isMaskedFromFs ? 'live_intraday_floorsheet' : 'nepse_real_floorsheet_aggregation'
       };
 
       if (numDays === 1) {
@@ -4151,22 +4174,24 @@ export async function fetchRealBrokerAnalysis(symbol, days = 1, options = {}) {
   }
 
   // If any previous cached broker analysis exists matching the requested timeframe, return it
-  if (cached && !refresh) {
+  if (cached && !refresh && !(isLive && numDays === 1 && !date && cachedDateCheck && cachedDateCheck < todayKtm)) {
     const cachedDays = Number(cached.tradingDays || 1);
     if ((numDays === 1 && cachedDays === 1) || (numDays <= 5 && cachedDays >= Math.min(numDays, 3)) || (numDays > 5 && cachedDays >= 20)) {
       return cached;
     }
   }
 
-  // Tier 4: Check or fetch market-wide summary map
-  try {
-    const marketMap = await fetchMarketWideBrokerSummaryMap(numDays, date ? { date } : {});
-    if (marketMap && marketMap[sym]) {
-      const item = marketMap[sym];
-      setCachedRealBrokerAnalysis(sym, item, numDays, options);
-      return item;
-    }
-  } catch (_) {}
+  // Tier 4: Check or fetch market-wide summary map (never substitute yesterday's EOD map for live open-hours 1D)
+  if (!(isLive && numDays === 1 && !date)) {
+    try {
+      const marketMap = await fetchMarketWideBrokerSummaryMap(numDays, date ? { date } : {});
+      if (marketMap && marketMap[sym]) {
+        const item = marketMap[sym];
+        setCachedRealBrokerAnalysis(sym, item, numDays, options);
+        return item;
+      }
+    } catch (_) {}
+  }
 
   return null;
 }

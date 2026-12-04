@@ -1921,7 +1921,7 @@ export async function getOrFetchSymbolFloorsheet(symbol, optionsOrDate = {}, may
         }
         const sourceRows = (dbRows && dbRows.length > 0) ? dbRows : freshRows;
         if (sourceRows.length > 0) {
-          dayRows = sourceRows.map(t => {
+          const normalizedLive = sourceRows.map(t => {
             const validB = parseValidBrokerId(t.buyerBroker || t.buyerMemberId || t.buyer);
             const validS = parseValidBrokerId(t.sellerBroker || t.sellerMemberId || t.seller);
             const bBroker = validB > 0 ? String(validB) : '';
@@ -1945,26 +1945,37 @@ export async function getOrFetchSymbolFloorsheet(symbol, optionsOrDate = {}, may
               stockSymbol: sym
             };
           });
+          // Merge with prior in-memory live rows so transient paginated slices never shrink today's intraday tape
+          const seenLive = new Set();
+          const mergedLive = [];
+          for (const row of [...normalizedLive, ...(cachedLive?.rows || [])]) {
+            const k = row.contractId || `${row.tradeTime}-${row.rate}-${row.qty}`;
+            if (seenLive.has(k)) continue;
+            seenLive.add(k);
+            mergedLive.push(row);
+            if (mergedLive.length >= 5000) break;
+          }
+          dayRows = mergedLive;
           memoryCache.set(liveCacheKey, { timestamp: Date.now(), rows: dayRows });
-        } else if (cachedLive?.rows?.length > 0 && (Date.now() - cachedLive.timestamp) < 10 * 60 * 1000) {
+        } else if (cachedLive?.rows?.length > 0 && (Date.now() - cachedLive.timestamp) < 30 * 60 * 1000) {
           // Retain last known live today rows on transient upstream hiccup instead of dropping back to yesterday
           dayRows = cachedLive.rows;
         }
       } catch (liveErr) {
-        if (cachedLive?.rows?.length > 0 && (Date.now() - cachedLive.timestamp) < 10 * 60 * 1000) {
+        if (cachedLive?.rows?.length > 0 && (Date.now() - cachedLive.timestamp) < 30 * 60 * 1000) {
           dayRows = cachedLive.rows;
         } else {
           console.warn(`[brokerVault] Live 1D symbol floorsheet fetch notice for ${sym}:`, liveErr.message);
         }
       }
     }
-    if (dayRows.length > 0 || cleanDate === nptDate) {
+    if (dayRows.length > 0 || cleanDate === nptDate || isLiveToday1D) {
       activeDates = [nptDate];
       availableDates = [nptDate];
     }
   }
 
-  if (dayRows.length === 0 && (!isLiveToday1D || cleanDate !== nptDate)) {
+  if (dayRows.length === 0 && !isLiveToday1D) {
   const allTradingDates = await fetchSymbolTradingDates(sym);
   let candidateDates = [];
 

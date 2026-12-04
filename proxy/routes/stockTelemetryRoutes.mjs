@@ -802,9 +802,12 @@ export async function handleStockSmartMoney(req, res) {
       requestedTf === '2Y/ALL'
     );
 
-    // If All-Time holdings are requested, serve from authoritative all-time vault
+    // If All-Time holdings are requested, serve from authoritative all-time vault (2.5s ceiling so offline/slow upstreams fall back instantly to SQLite)
     if (isAllTimeRequest && !req.query.date) {
-      const allTimeResult = await getOrFetchAllTimeBrokerHoldings(validSymbol, { refresh: req.query.refresh === 'true' });
+      const allTimeResult = await Promise.race([
+        getOrFetchAllTimeBrokerHoldings(validSymbol, { refresh: req.query.refresh === 'true' }).catch(() => null),
+        new Promise(resolve => setTimeout(() => resolve(null), 2500))
+      ]);
       if (allTimeResult && (allTimeResult.brokers?.length > 0 || allTimeResult.totalSharesHeldTillNow > 0)) {
         res.setHeader('Cache-Control', 'public, max-age=30');
         return res.json(allTimeResult);
@@ -829,7 +832,7 @@ export async function handleStockSmartMoney(req, res) {
           refresh: req.query.refresh === 'true',
           maxPages: 6,
           size: 5000,
-          timeoutMs: 4500
+          timeoutMs: 9500
         }).catch(() => null);
         const liveRows = Array.isArray(fsRes?.rows) ? fsRes.rows : (Array.isArray(fsRes) ? fsRes : []);
         if (liveRows.length > 0) {
@@ -852,6 +855,8 @@ export async function handleStockSmartMoney(req, res) {
             isBrokerMaskedIntraday: !hasRealBrokers,
             totalVolume: liveAgg.totalVolume,
             totalTurnover: liveAgg.totalTurnover,
+            totalTrades: liveRows.length,
+            vwap: liveAgg.marketVWAP,
             marketVWAP: liveAgg.marketVWAP,
             bigBrokerVWAP: liveAgg.bigBrokerVWAP,
             bcr3BuyPct: liveAgg.bcr3BuyPct,
@@ -876,12 +881,56 @@ export async function handleStockSmartMoney(req, res) {
             topSellers: liveAgg.topSellers,
             topNetBuyers: liveAgg.topNetBuyers,
             topNetSellers: liveAgg.topNetSellers,
+            recentContracts: liveRows.slice(0, 60),
             source: hasRealBrokers ? 'live_1d_floorsheet' : 'live_intraday_masked_tape',
           });
         }
       } catch (liveErr) {
         console.warn(`[stockTelemetry] Live 1D smart-money error for ${validSymbol}:`, liveErr.message);
       }
+
+      // Strict live-hours guard: never silently fall through to yesterday's daily_broker_ledger
+      let liveQuoteRow = null;
+      for (const qt of ['market_quotes', 'stock_quotes', 'live_quotes']) {
+        if (tableExists(ledgerDb, qt)) {
+          try {
+            liveQuoteRow = ledgerDb.prepare(`SELECT * FROM ${qt} WHERE UPPER(symbol) = ? LIMIT 1`).get(validSymbol);
+            if (liveQuoteRow) break;
+          } catch (_) {}
+        }
+      }
+      const qLtp = safeNum(liveQuoteRow?.ltp ?? liveQuoteRow?.last_traded_price ?? liveQuoteRow?.close, 0);
+      const qVol = safeNum(liveQuoteRow?.volume ?? liveQuoteRow?.total_traded_quantity, 0);
+      const qTo = safeNum(liveQuoteRow?.turnover ?? liveQuoteRow?.total_traded_value, qVol > 0 && qLtp > 0 ? qVol * qLtp : 0);
+      const qVwap = qVol > 0 && qTo > 0 ? Number((qTo / qVol).toFixed(2)) : qLtp;
+      return res.json({
+        success: true,
+        symbol: validSymbol,
+        date: todayIso,
+        businessDate: todayIso,
+        fromDate: todayIso,
+        toDate: todayIso,
+        timeframe: requestedTf,
+        days: 1,
+        isLiveSession: true,
+        isBrokerMaskedIntraday: true,
+        totalVolume: qVol,
+        totalTurnover: qTo,
+        totalTrades: safeNum(liveQuoteRow?.transactions ?? liveQuoteRow?.total_trades, 0),
+        vwap: qVwap,
+        marketVWAP: qVwap,
+        data: [],
+        brokers: [],
+        allBrokers: [],
+        topAccumulators: [],
+        topDistributors: [],
+        topBuyers: [],
+        topSellers: [],
+        topNetBuyers: [],
+        topNetSellers: [],
+        recentContracts: [],
+        source: 'live_intraday_quote_tape',
+      });
     }
 
     let availableDates = [];

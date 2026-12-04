@@ -67,6 +67,8 @@ export interface BrokerSmartMoneyCardProps {
   selectedDays?: number | string;
   /** Callback fired when user changes timeframe inside the card */
   onTimeframeChange?: (timeframe: SmartMoneyTimeframe, days: number | string) => void;
+  /** Optional live intraday floorsheet rows for real-time tick-by-tick tape while NEPSE masks broker IDs */
+  floorsheetRows?: any[];
 }
 
 /**
@@ -386,6 +388,7 @@ function BrokerSmartMoneyCardInner({
   brokerBaselineShares,
   selectedDays,
   onTimeframeChange,
+  floorsheetRows = [],
 }: BrokerSmartMoneyCardProps) {
   const cleanSymbol = (symbol || '').trim().toUpperCase();
 
@@ -429,11 +432,15 @@ function BrokerSmartMoneyCardInner({
 
   const isPayloadBrokerMaskedIntraday = (payload: any) => {
     if (!payload || typeof payload !== 'object') return false;
-    const vol = Number(payload.totalVolume || payload.dailyFlow?.[0]?.totalVolume || 0);
     const hasBrokers = Array.isArray(payload.brokers) && payload.brokers.length > 0;
     const hasBuyers = Array.isArray(payload.topNetBuyers) && payload.topNetBuyers.length > 0;
-    if (payload.isBrokerMaskedIntraday === true) return true;
-    return payload.source === 'live_intraday_floorsheet' && vol > 0 && !hasBrokers && !hasBuyers;
+    if (payload.isBrokerMaskedIntraday === true && !hasBrokers && !hasBuyers) return true;
+    const src = String(payload.source || '');
+    return (
+      (src === 'live_intraday_floorsheet' || src === 'live_intraday_masked_tape' || src === 'live_intraday_quote_tape') &&
+      !hasBrokers &&
+      !hasBuyers
+    );
   };
 
   const [timeframe, setTimeframe] = useState<SmartMoneyTimeframe>(initialTf);
@@ -521,15 +528,20 @@ function BrokerSmartMoneyCardInner({
       }
 
       // If initialData already contains the requested timeframe key or matches requested timeframe, use it immediately
+      // EXCEPT during live open hours for 1D if initialData is from a prior session date or a live poll tick fired!
       const tfUpper = timeframe.toUpperCase();
       const tfLower = timeframe.toLowerCase();
-      if (isInitialMatchingTf(timeframe, initialData)) {
+      const todayIso = formatNptDateIso(new Date());
+      const initDate = String((initialData as any)?.businessDate || (initialData as any)?.toDate || (initialData as any)?.date || '').slice(0, 10);
+      const isStaleInitial1D = timeframe === '1D' && isMarketOpen() && (!initDate || initDate < todayIso || retryCount > 0);
+      if (!isStaleInitial1D && isInitialMatchingTf(timeframe, initialData)) {
         setRawPayload(initialData);
         setWarningBanner(null);
         setLoading(false);
         return;
       }
       if (
+        !isStaleInitial1D &&
         initialData &&
         typeof initialData === 'object' &&
         !Array.isArray(initialData) &&
@@ -982,6 +994,42 @@ function BrokerSmartMoneyCardInner({
               </div>
             </div>
           </div>
+
+          {(() => {
+            const liveTicks = (Array.isArray(floorsheetRows) && floorsheetRows.length > 0)
+              ? floorsheetRows.slice(0, 6)
+              : (Array.isArray((rawPayload as any)?.recentContracts) ? (rawPayload as any).recentContracts.slice(0, 6) : []);
+            if (liveTicks.length === 0) return null;
+            return (
+              <div className="bg-slate-900/75 border border-slate-800 rounded-xl p-3">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
+                    ⚡ Live Tick-by-Tick Prints (Latest {liveTicks.length})
+                  </span>
+                  <span className="text-[10px] text-slate-400 font-mono">
+                    Streaming live session
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {liveTicks.map((t: any, idx: number) => {
+                    const rate = safeNum(t.rate ?? t.contractRate, 0);
+                    const qty = safeNum(t.qty ?? t.quantity ?? t.contractQuantity, 0);
+                    const amt = safeNum(t.amount ?? t.contractAmount, rate * qty);
+                    const rawTime = String(t.tradeTime || t.trade_time || t.time || '');
+                    const timeStr = rawTime.includes('T') ? rawTime.split('T')[1].slice(0, 8) : rawTime.slice(0, 8);
+                    return (
+                      <div key={t.contractId || t.contractNo || idx} className="flex items-center justify-between text-[11px] bg-slate-950/70 border border-slate-800/80 rounded-lg px-2.5 py-1.5 font-mono">
+                        <span className="text-slate-400">{timeStr || `#${idx + 1}`}</span>
+                        <span className="text-white font-bold">Rs {rate.toFixed(1)}</span>
+                        <span className="text-emerald-400 font-semibold">{formatInt(qty)} sh</span>
+                        <span className="text-slate-300">{formatLakhs(amt)}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
         </div>
       ) : (
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">

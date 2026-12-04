@@ -1926,7 +1926,7 @@ export default function StockDetailModal({
           activeTab === 'floorsheet' ||
           activeTab === 'overview'
         )) {
-          if (!depthInFlight && (activeTab === 'market_depth' || activeTab === 'depth_broker' || (activeTab === 'overview' && liveTickCount % 4 === 0))) {
+          if (!depthInFlight && (activeTab === 'market_depth' || activeTab === 'depth_broker' || (activeTab === 'overview' && liveTickCount % 2 === 0))) {
             depthInFlight = true;
             fetchMarketDepth(sym, ms.isOpen ? '' : modalSessionDate).then(depth => {
               if (isMounted && depth) {
@@ -2743,7 +2743,7 @@ export default function StockDetailModal({
 
     // Eagerly prefetch real broker analysis so Setup Score is synchronized across Overview & Predictor
     setBrokerAnalysisLoading(true);
-    fetchRealBrokerAnalysis(d.symbol, brokerDays).then(data => {
+    fetchRealBrokerAnalysis(d.symbol, brokerDays, { refresh: isMarketOpen() && brokerDays === 1 }).then(data => {
       if (active && data) {
         setRealBrokerAnalysis(data);
         if (brokerDays === 1) {
@@ -3019,7 +3019,7 @@ export default function StockDetailModal({
   useEffect(() => {
     let isCancelled = false;
     if ((activeTab === 'overview' || activeTab === 'market_depth' || activeTab === 'depth_broker') && d?.symbol) {
-      if ((activeTab === 'market_depth' || activeTab === 'depth_broker') && (!realMarketDepth || realMarketDepth.isFallback) && !marketDepthLoading) {
+      if ((activeTab === 'overview' || activeTab === 'market_depth' || activeTab === 'depth_broker') && (!realMarketDepth || realMarketDepth.isFallback) && !marketDepthLoading) {
         setMarketDepthLoading(true);
         fetchMarketDepth(d.symbol, isMarketOpen() ? '' : modalSessionDate)
           .then(data => {
@@ -3032,7 +3032,7 @@ export default function StockDetailModal({
       }
       // Ensure 1D live broker analysis is loaded only when user is on 1D horizon
       if (brokerDays === 1 && (!realBrokerAnalysis || realBrokerAnalysis.tradingDays !== 1) && !brokerAnalysisLoading) {
-        fetchBrokerAnalysisData(1, brokerDate || modalSessionDate || '');
+        fetchBrokerAnalysisData(1, brokerDate || modalSessionDate || '', { refresh: isMarketOpen() && !brokerDate && !modalSessionDate });
       }
       // Ensure 1D live floorsheet is loaded so intraday contract microstructure is available
       if ((!realFloorsheet || !realFloorsheet.rows || realFloorsheet.rows.length === 0) && !floorsheetLoading) {
@@ -4007,17 +4007,26 @@ export default function StockDetailModal({
     if (ba.days && ba.days !== 1 && ba.days !== '1') return false;
     return true;
   };
-  const getBaDate = (ba) => String(ba?.businessDate || ba?.date || '').slice(0, 10);
+  const getBaDate = (ba) => String(ba?.businessDate || ba?.toDate || ba?.date || '').slice(0, 10);
   const pure1DBa = (() => {
     if (brokerDate && realBrokerAnalysis && getBaDate(realBrokerAnalysis) === brokerDate && isStrict1DBa(realBrokerAnalysis)) {
       return realBrokerAnalysis;
     }
+    const liveOpenNow = Boolean(marketStatus?.isOpen && !brokerDate);
+    const todayLiveIso = latestTradingSession(appNow, false);
     const candidates = [
       isStrict1DBa(broker1DData) ? broker1DData : null,
       isStrict1DBa(realBrokerAnalysis) ? realBrokerAnalysis : null,
-      getCachedRealBrokerAnalysis(d?.symbol, 1)
+      liveOpenNow ? null : getCachedRealBrokerAnalysis(d?.symbol, 1)
     ].filter(c => isStrict1DBa(c));
     if (candidates.length === 0) return null;
+    if (liveOpenNow) {
+      const todayCandidates = candidates.filter(c => getBaDate(c) === todayLiveIso || c?.isLiveSession || String(c?.source || '').startsWith('live_intraday'));
+      if (todayCandidates.length > 0) {
+        todayCandidates.sort((a, b) => Number(b?.totalVolume || 0) - Number(a?.totalVolume || 0));
+        return todayCandidates[0];
+      }
+    }
     candidates.sort((a, b) => getBaDate(b).localeCompare(getBaDate(a)));
     return candidates[0];
   })();
@@ -4959,6 +4968,7 @@ export default function StockDetailModal({
                   currentPrice={d.ltp}
                   initialData={realBrokerAnalysis}
                   selectedDays={brokerDays}
+                  floorsheetRows={floorsheet}
                   onTimeframeChange={(tf, days) => handleBrokerDaysChange(tf === 'ALL' || days === 'all' || days === 'ALL' ? 'all' : (typeof days === 'number' ? days : 1))}
                   onFetchSmartMoney={handleFetchSmartMoney}
                 />
@@ -5437,7 +5447,7 @@ export default function StockDetailModal({
                       const fsDate = String(pure1DBa?.businessDate || pure1DBa?.date || '').slice(0, 10);
                       const isMaskedLive = Boolean(
                         pure1DBa?.isBrokerMaskedIntraday ||
-                        (pure1DBa?.source === 'live_intraday_floorsheet' && Number(pure1DBa?.totalVolume || 0) > 0 && !(pure1DBa?.brokers?.length > 0))
+                        (String(pure1DBa?.source || '').startsWith('live_intraday') && !(pure1DBa?.brokers?.length > 0))
                       );
                       if (isMaskedLive) {
                         return (
@@ -5555,7 +5565,7 @@ export default function StockDetailModal({
                       const allTimeSignal = allTimeBrokerAnalysis?.adSignal || (allBuyTotal > allSellTotal * 1.15 ? 'Smart Money Accumulation' : allSellTotal > allBuyTotal * 1.15 ? 'Operator Offloading' : 'Balanced Cumulative Flow');
                       const isMasked1D = overviewBrokerTapeMode === '1D_LIVE' && Boolean(
                         pure1DBa?.isBrokerMaskedIntraday ||
-                        (pure1DBa?.source === 'live_intraday_floorsheet' && Number(pure1DBa?.totalVolume || 0) > 0 && !(pure1DBa?.brokers?.length > 0))
+                        (String(pure1DBa?.source || '').startsWith('live_intraday') && !(pure1DBa?.brokers?.length > 0))
                       );
                       const isAcc = overviewBrokerTapeMode === '1D_LIVE'
                         ? (pure1DBa?.adSignal === 'Accumulation')
@@ -5772,7 +5782,7 @@ export default function StockDetailModal({
                 {(() => {
                   const isMasked1DView = overviewBrokerTapeMode === '1D_LIVE' && Boolean(
                     pure1DBa?.isBrokerMaskedIntraday ||
-                    (pure1DBa?.source === 'live_intraday_floorsheet' && Number(pure1DBa?.totalVolume || 0) > 0 && !(pure1DBa?.brokers?.length > 0))
+                    (String(pure1DBa?.source || '').startsWith('live_intraday') && !(pure1DBa?.brokers?.length > 0))
                   );
                   if (isMasked1DView) {
                     const liveDateStr = String(pure1DBa?.businessDate || pure1DBa?.toDate || latestTradingSession(new Date(), false)).slice(0, 10);
@@ -5780,6 +5790,9 @@ export default function StockDetailModal({
                     const liveTurnover = Number(pure1DBa?.totalTurnover || pure1DBa?.totalAmount || d?.turnover || 0);
                     const liveTrades = Number(pure1DBa?.totalTrades || d?.trades || realFloorsheet?.totalElements || 0);
                     const liveVwapVal = Number(pure1DBa?.vwap || (liveVol > 0 && liveTurnover > 0 ? liveTurnover / liveVol : 0) || d?.ltp || 0);
+                    const latestTicks = (Array.isArray(floorsheet) && floorsheet.length > 0)
+                      ? floorsheet.slice(0, 5)
+                      : (Array.isArray(pure1DBa?.recentContracts) ? pure1DBa.recentContracts.slice(0, 5) : []);
                     return (
                       <div style={{
                         background: 'rgba(56, 189, 248, 0.07)',
@@ -5788,22 +5801,44 @@ export default function StockDetailModal({
                         padding: '12px 14px',
                         display: 'flex',
                         flexDirection: 'column',
-                        gap: 6
+                        gap: 8
                       }}>
                         <div style={{ fontSize: 12.5, fontWeight: 800, color: '#7dd3fc' }}>
-                          Live Intraday ({liveDateStr}) &bull; {liveVol.toLocaleString()} sh across {liveTrades.toLocaleString()} trades
+                          ⚡ Live Intraday ({liveDateStr}) &bull; {liveVol.toLocaleString()} sh across {liveTrades.toLocaleString()} trades
                           {liveTurnover > 0 ? ` (${formatBrokerAmount(liveTurnover)})` : ''}
                           {liveVwapVal > 0 ? ` • VWAP Rs. ${liveVwapVal.toFixed(1)}` : ''}
                         </div>
                         <div style={{ fontSize: 11.5, color: '#cbd5e1', lineHeight: 1.5 }}>
                           NEPSE masks buyer/seller broker IDs during open market hours (11:00 AM – 3:00 PM NPT) and discloses them after market close (~3:15 PM NPT). Switch to <strong>5D SWING</strong> or <strong>NET ACCUMULATION</strong> above to inspect active broker desks.
                         </div>
+                        {latestTicks.length > 0 && (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, borderTop: '1px solid rgba(56, 189, 248, 0.18)', paddingTop: 8 }}>
+                            <div style={{ fontSize: 10.5, fontWeight: 800, color: '#38bdf8', textTransform: 'uppercase' }}>
+                              Latest Live Tick-by-Tick Prints
+                            </div>
+                            {latestTicks.map((t, i) => {
+                              const rPx = Number(t.rate || t.contractRate || 0);
+                              const rQty = Number(t.qty || t.quantity || t.contractQuantity || 0);
+                              const rAmt = Number(t.amount || t.contractAmount || (rPx * rQty));
+                              const rawT = String(t.tradeTime || t.trade_time || t.time || '');
+                              const tStr = rawT.includes('T') ? rawT.split('T')[1].slice(0, 8) : (rawT.slice(0, 8) || 'LIVE');
+                              return (
+                                <div key={t.contractId || t.contractNo || i} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, fontFamily: 'var(--font-mono)', color: '#e2e8f0' }}>
+                                  <span style={{ color: '#94a3b8' }}>{tStr}</span>
+                                  <span style={{ fontWeight: 800, color: '#ffffff' }}>Rs. {rPx.toFixed(1)}</span>
+                                  <span style={{ color: '#34d399', fontWeight: 700 }}>{rQty.toLocaleString()} sh</span>
+                                  <span style={{ color: '#cbd5e1' }}>{formatBrokerAmount(rAmt)}</span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
                     );
                   }
                   return null;
                 })()}
-                {!(overviewBrokerTapeMode === '1D_LIVE' && (pure1DBa?.isBrokerMaskedIntraday || (pure1DBa?.source === 'live_intraday_floorsheet' && Number(pure1DBa?.totalVolume || 0) > 0 && !(pure1DBa?.brokers?.length > 0)))) && (
+                {!(overviewBrokerTapeMode === '1D_LIVE' && (pure1DBa?.isBrokerMaskedIntraday || (String(pure1DBa?.source || '').startsWith('live_intraday') && !(pure1DBa?.brokers?.length > 0)))) && (
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 12 }}>
                   {/* Buyers */}
                   <div style={{ background: 'rgba(16, 185, 129, 0.04)', border: '1px solid rgba(16, 185, 129, 0.2)', borderRadius: 12, padding: '12px 14px' }}>
@@ -6372,7 +6407,7 @@ export default function StockDetailModal({
           const isMasked1DBroker = Boolean(
             !isCrossSessionPure1D &&
             (pure1DBa?.isBrokerMaskedIntraday ||
-              (pure1DBa?.source === 'live_intraday_floorsheet' && liveAccums.length === 0 && liveDists.length === 0))
+              (String(pure1DBa?.source || '').startsWith('live_intraday') && liveAccums.length === 0 && liveDists.length === 0))
           );
           const isSyntheticOrderFlow = Boolean(pure1DBa?.isSyntheticVap || d?.isSyntheticVap || marketDepth?.isSynthetic);
 

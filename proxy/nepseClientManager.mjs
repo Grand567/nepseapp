@@ -1365,11 +1365,11 @@ export class UnifiedNepseClient {
    * Fetches live symbol-filtered NOTS floorsheet rows (using verified stockId parameter),
    * paginating within a strict total deadline (<= 8s) so active stocks never stall.
    */
-  async getSymbolLiveFloorsheet(symbol, { maxPages = 10, pageSize = 500, timeoutMs = 8000 } = {}) {
+  async getSymbolLiveFloorsheet(symbol, { maxPages = 10, pageSize = 500, timeoutMs = 8500 } = {}) {
     const cleanSym = String(symbol || '').toUpperCase().trim();
     if (!cleanSym) return { rows: [], totalElements: 0, totalPages: 0, timedOut: false };
 
-    const boundedTimeoutMs = Math.min(Math.max(Number(timeoutMs) || 8000, 1000), 8000);
+    const boundedTimeoutMs = Math.min(Math.max(Number(timeoutMs) || 8500, 1000), 9000);
     const deadline = Date.now() + boundedTimeoutMs;
     const rows = [];
     const seenIds = new Set();
@@ -1389,7 +1389,7 @@ export class UnifiedNepseClient {
           symbol: cleanSym,
           page,
           size: pageSize,
-          timeoutMs: Math.min(remainingMs, 4500)
+          timeoutMs: Math.min(remainingMs, 8500)
         });
         const content = res?.floorsheets?.content || res?.content || (Array.isArray(res) ? res : []);
         if (page === 0) {

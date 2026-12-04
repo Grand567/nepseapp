@@ -393,9 +393,15 @@ function StockBrokerAnalysisTabInner({
     if (!symbol) return;
 
     // Check if brokerData prop already matches requested timeframe and date
+    const propIsMaskedLive1D = Boolean(
+      brokerData &&
+      (effectiveDays === 1 || Number(effectiveDays) === 1) &&
+      !effectiveDate &&
+      (brokerData.isBrokerMaskedIntraday || String(brokerData.source || '').startsWith('live_intraday'))
+    );
     const propMatchesTimeframe = brokerData && (
       (brokerData.timeframeDays === effectiveDays || (!brokerData.timeframeDays && effectiveDays === 1)) &&
-      (Array.isArray(brokerData.brokers) && brokerData.brokers.length > 0)
+      ((Array.isArray(brokerData.brokers) && brokerData.brokers.length > 0) || propIsMaskedLive1D)
     );
     const propMatchesDate = !effectiveDate || (
       brokerData && (brokerData.businessDate === effectiveDate || brokerData.date === effectiveDate)
@@ -412,9 +418,9 @@ function StockBrokerAnalysisTabInner({
     }
 
     setInternalLoading(true);
-    fetchRealBrokerAnalysis(symbol, effectiveDays, { date: effectiveDate, refresh: false })
+    fetchRealBrokerAnalysis(symbol, effectiveDays, { date: effectiveDate, refresh: isMarketOpen() && Number(effectiveDays) === 1 && !effectiveDate })
       .then(res => {
-        if (active && res && (res.brokers?.length > 0 || res.topBuyers?.length > 0 || res.dailyFlow?.length > 0)) {
+        if (active && res && (res.brokers?.length > 0 || res.topBuyers?.length > 0 || res.dailyFlow?.length > 0 || res.isBrokerMaskedIntraday || String(res.source || '').startsWith('live_intraday'))) {
           setInternalBrokerData(res);
         }
       })
@@ -425,6 +431,26 @@ function StockBrokerAnalysisTabInner({
 
     return () => { active = false; };
   }, [symbol, effectiveDays, effectiveDate, brokerData, loading, onDateChange, onDaysChange]);
+
+  // Live 10s tick-by-tick refresh inside Broker Dominance 1D tab during open NEPSE trading hours
+  useEffect(() => {
+    if (!symbol || effectiveDate || Number(effectiveDays) !== 1 || !isMarketOpen()) return;
+    let active = true;
+    const pollId = setInterval(() => {
+      if (!active || !isMarketOpen()) return;
+      fetchRealBrokerAnalysis(symbol, 1, { date: '', refresh: true })
+        .then(res => {
+          if (active && res && activeSymbolRef.current === symbol) {
+            setInternalBrokerData(res);
+          }
+        })
+        .catch(() => {});
+    }, 10000);
+    return () => {
+      active = false;
+      clearInterval(pollId);
+    };
+  }, [symbol, effectiveDays, effectiveDate]);
 
   const activeBrokerData = useMemo(() => {
     // If effectiveDate is selected, ensure we strictly resolve data for this date
@@ -607,9 +633,11 @@ function StockBrokerAnalysisTabInner({
 
     if (internalBrokerData && (
       (Array.isArray(internalBrokerData.brokers) && internalBrokerData.brokers.length > 0) ||
-      (Array.isArray(internalBrokerData.dailyFlow) && internalBrokerData.dailyFlow.length > 0)
+      (Array.isArray(internalBrokerData.dailyFlow) && internalBrokerData.dailyFlow.length > 0) ||
+      internalBrokerData.isBrokerMaskedIntraday ||
+      String(internalBrokerData.source || '').startsWith('live_intraday')
     )) {
-      const dataDays = internalBrokerData.timeframeDays || internalBrokerData.tradingDays || internalBrokerData.days;
+      const dataDays = internalBrokerData.timeframeDays || internalBrokerData.tradingDays || internalBrokerData.days || 1;
       if (effectiveDays === 'all' || effectiveDays === 'ALL') {
         if (internalBrokerData.timeframe === 'ALL' || Number(dataDays) >= 30) {
           return internalBrokerData;
@@ -619,7 +647,7 @@ function StockBrokerAnalysisTabInner({
       }
     }
     if (brokerData && (brokerData.symbol === symbol || !brokerData.symbol)) {
-      const parentDays = brokerData.timeframeDays || brokerData.tradingDays || brokerData.days;
+      const parentDays = brokerData.timeframeDays || brokerData.tradingDays || brokerData.days || 1;
       if (effectiveDays === 'all' || effectiveDays === 'ALL') {
         if (brokerData.timeframe === 'ALL' || Number(parentDays) >= 30) {
           return brokerData;
@@ -629,7 +657,7 @@ function StockBrokerAnalysisTabInner({
       }
     }
     return null;
-  }, [effectiveDate, internalBrokerData, brokerData, multiDayDailyFlow, symbol]);
+  }, [effectiveDate, effectiveDays, internalBrokerData, brokerData, multiDayDailyFlow, allTimeHoldingData, symbol]);
 
   const isTabLoading = Boolean(loading || internalLoading);
 
@@ -646,7 +674,7 @@ function StockBrokerAnalysisTabInner({
       onDaysChange(d);
     }
     setInternalLoading(true);
-    fetchRealBrokerAnalysis(reqSym, d, { date: '', refresh: false })
+    fetchRealBrokerAnalysis(reqSym, d, { date: '', refresh: isMarketOpen() && Number(d) === 1 })
       .then(res => { if (res && seq === fetchSeqRef.current && activeSymbolRef.current === reqSym) setInternalBrokerData(res); })
       .catch(() => {})
       .finally(() => { if (seq === fetchSeqRef.current && activeSymbolRef.current === reqSym) setInternalLoading(false); });
@@ -1845,68 +1873,169 @@ function StockBrokerAnalysisTabInner({
         </div>
       </div>
 
-      {/* Notice banner when NEPSE masks broker IDs during live 1D trading hours (11:00 AM - 3:00 PM NPT) */}
-      {(effectiveDays === 1 || Number(effectiveDays) === 1) && !effectiveDate && brokerRecords.length === 0 && !isTabLoading && (activeBrokerData?.isBrokerMaskedIntraday || (activeBrokerData?.source === 'live_intraday_floorsheet' && Number(activeBrokerData?.totalVolume || 0) > 0)) && (
-        <div style={{
-          marginBottom: 14,
-          padding: '12px 16px',
-          borderRadius: 12,
-          background: 'rgba(56, 189, 248, 0.08)',
-          border: '1px solid rgba(56, 189, 248, 0.3)',
-          color: '#bae6fd',
-          fontSize: 12,
-          lineHeight: 1.5,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: 10
-        }}>
-          <div>
-            <strong style={{ color: '#38bdf8' }}>
-              Live Intraday ({String(activeBrokerData?.businessDate || activeBrokerData?.toDate || 'Today').slice(0, 10)}):
-            </strong>{' '}
-            {(Number(activeBrokerData?.totalVolume || 0)).toLocaleString()} shares traded
-            {Number(activeBrokerData?.totalTrades || 0) > 0 ? ` across ${Number(activeBrokerData.totalTrades).toLocaleString()} trades` : ''}
-            {Number(activeBrokerData?.vwap || 0) > 0 ? ` • Market VWAP Rs. ${Number(activeBrokerData.vwap).toFixed(2)}` : ''}.{' '}
-            NEPSE masks buyer/seller broker IDs until market close (3:00 PM NPT). Switch to <strong>5D</strong> or <strong>1M</strong> to inspect active broker desks.
+      {/* Live Tick-by-Tick Intraday Tape when NEPSE masks broker IDs during live 1D trading hours (11:00 AM - 3:00 PM NPT) */}
+      {(effectiveDays === 1 || Number(effectiveDays) === 1) && !effectiveDate && brokerRecords.length === 0 && !isTabLoading && (
+        activeBrokerData?.isBrokerMaskedIntraday ||
+        String(activeBrokerData?.source || '').startsWith('live_intraday') ||
+        isMarketOpen()
+      ) && (() => {
+        const rawFsRows = Array.isArray(floorsheetData)
+          ? floorsheetData
+          : (Array.isArray(floorsheetData?.rows) ? floorsheetData.rows : []);
+        const liveTapeRows = rawFsRows.length > 0
+          ? rawFsRows
+          : (Array.isArray(activeBrokerData?.recentContracts) ? activeBrokerData.recentContracts : []);
+        const liveVol = Number(activeBrokerData?.totalVolume || liveTapeRows.reduce((s, r) => s + Number(r.qty || r.quantity || r.contractQuantity || 0), 0) || 0);
+        const liveAmt = Number(activeBrokerData?.totalTurnover || activeBrokerData?.totalAmount || liveTapeRows.reduce((s, r) => s + Number(r.amount || r.contractAmount || 0), 0) || 0);
+        const liveTradesCount = Number(activeBrokerData?.totalTrades || floorsheetData?.totalElements || liveTapeRows.length || 0);
+        const liveVwap = Number(activeBrokerData?.vwap || activeBrokerData?.marketVWAP || (liveVol > 0 && liveAmt > 0 ? liveAmt / liveVol : 0) || ltp || 0);
+        const settledDates = availableDates.filter(dt => dt && dt < formatNptDateIso(new Date()));
+        const prevSettledDate = settledDates[0] || '';
+        // Compute Tick-Rule Buy vs Sell volume from live intraday contracts
+        let upTickVol = 0;
+        let downTickVol = 0;
+        const chronological = [...liveTapeRows].reverse();
+        let lastPx = null;
+        let lastSide = 'BUY';
+        for (const r of chronological) {
+          const px = Number(r.rate || r.contractRate || 0);
+          const q = Number(r.qty || r.quantity || r.contractQuantity || 0);
+          if (px <= 0 || q <= 0) continue;
+          if (lastPx !== null) {
+            if (px > lastPx) lastSide = 'BUY';
+            else if (px < lastPx) lastSide = 'SELL';
+          }
+          if (lastSide === 'BUY') upTickVol += q;
+          else downTickVol += q;
+          lastPx = px;
+        }
+        const tickTot = upTickVol + downTickVol;
+        const upTickPct = tickTot > 0 ? Math.round((upTickVol / tickTot) * 100) : 50;
+
+        return (
+          <div style={{
+            marginBottom: 14,
+            padding: '14px 16px',
+            borderRadius: 14,
+            background: 'linear-gradient(135deg, rgba(12, 74, 110, 0.28), rgba(15, 23, 42, 0.92))',
+            border: '1px solid rgba(56, 189, 248, 0.35)',
+            color: '#bae6fd',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 12
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+              <div style={{ fontSize: 12, lineHeight: 1.5 }}>
+                <strong style={{ color: '#38bdf8' }}>
+                  ⚡ Live Tick-by-Tick Intraday Tape ({String(activeBrokerData?.businessDate || activeBrokerData?.toDate || formatNptDateIso(new Date())).slice(0, 10)}):
+                </strong>{' '}
+                {liveVol.toLocaleString()} sh traded
+                {liveTradesCount > 0 ? ` across ${liveTradesCount.toLocaleString()} live contracts` : ''}
+                {liveVwap > 0 ? ` • Live VWAP Rs. ${liveVwap.toFixed(2)}` : ''}.{' '}
+                NEPSE masks individual broker IDs during live hours (11:00–15:00 NPT) and discloses them at ~3:15 PM NPT.
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => handleDaysSelect(5)}
+                  style={{
+                    padding: '4px 10px',
+                    borderRadius: 7,
+                    background: 'rgba(56, 189, 248, 0.2)',
+                    border: '1px solid rgba(56, 189, 248, 0.4)',
+                    color: '#7dd3fc',
+                    fontSize: 11,
+                    fontWeight: 800,
+                    cursor: 'pointer'
+                  }}
+                >
+                  5D Brokers
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDaysSelect(30)}
+                  style={{
+                    padding: '4px 10px',
+                    borderRadius: 7,
+                    background: 'rgba(16, 185, 129, 0.2)',
+                    border: '1px solid rgba(16, 185, 129, 0.4)',
+                    color: '#34d399',
+                    fontSize: 11,
+                    fontWeight: 800,
+                    cursor: 'pointer'
+                  }}
+                >
+                  1M Brokers
+                </button>
+                {prevSettledDate && (
+                  <button
+                    type="button"
+                    onClick={() => handleDateSelect(prevSettledDate)}
+                    style={{
+                      padding: '4px 10px',
+                      borderRadius: 7,
+                      background: 'rgba(245, 158, 11, 0.16)',
+                      border: '1px solid rgba(245, 158, 11, 0.35)',
+                      color: '#fcd34d',
+                      fontSize: 11,
+                      fontWeight: 800,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Prev Settled ({prevSettledDate})
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {tickTot > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, fontWeight: 700 }}>
+                  <span style={{ color: '#34d399' }}>Uptick Buy Pressure: {upTickPct}% ({upTickVol.toLocaleString()} sh)</span>
+                  <span style={{ color: '#fb7185' }}>Downtick Sell Pressure: {100 - upTickPct}% ({downTickVol.toLocaleString()} sh)</span>
+                </div>
+                <div style={{ height: 6, borderRadius: 4, background: 'rgba(244, 63, 94, 0.45)', overflow: 'hidden' }}>
+                  <div style={{ width: `${upTickPct}%`, height: '100%', background: '#10b981' }} />
+                </div>
+              </div>
+            )}
+
+            {liveTapeRows.length > 0 && (
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11.5, fontFamily: 'var(--font-mono)' }}>
+                  <thead>
+                    <tr style={{ color: '#94a3b8', borderBottom: '1px solid rgba(148,163,184,0.2)', textAlign: 'left' }}>
+                      <th style={{ padding: '5px 6px' }}>Time</th>
+                      <th style={{ padding: '5px 6px' }}>Contract</th>
+                      <th style={{ padding: '5px 6px', textAlign: 'right' }}>Rate (Rs)</th>
+                      <th style={{ padding: '5px 6px', textAlign: 'right' }}>Kitta</th>
+                      <th style={{ padding: '5px 6px', textAlign: 'right' }}>Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {liveTapeRows.slice(0, 15).map((r, idx) => {
+                      const rate = Number(r.rate || r.contractRate || 0);
+                      const qty = Number(r.qty || r.quantity || r.contractQuantity || 0);
+                      const amt = Number(r.amount || r.contractAmount || (rate * qty));
+                      const rawT = String(r.tradeTime || r.trade_time || r.time || '');
+                      const tDisp = rawT.includes('T') ? rawT.split('T')[1].slice(0, 8) : (rawT.slice(0, 8) || 'LIVE');
+                      return (
+                        <tr key={r.contractId || r.contractNo || idx} style={{ borderBottom: '1px solid rgba(148,163,184,0.08)' }}>
+                          <td style={{ padding: '4px 6px', color: '#94a3b8' }}>{tDisp}</td>
+                          <td style={{ padding: '4px 6px', color: '#cbd5e1' }}>{String(r.contractId || r.contractNo || '—').slice(-8)}</td>
+                          <td style={{ padding: '4px 6px', textAlign: 'right', color: '#ffffff', fontWeight: 700 }}>{rate.toFixed(1)}</td>
+                          <td style={{ padding: '4px 6px', textAlign: 'right', color: '#34d399', fontWeight: 700 }}>{qty.toLocaleString()}</td>
+                          <td style={{ padding: '4px 6px', textAlign: 'right', color: '#e2e8f0' }}>{formatShareHubCurrency(amt)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <button
-              type="button"
-              onClick={() => handleDaysSelect(5)}
-              style={{
-                padding: '4px 10px',
-                borderRadius: 7,
-                background: 'rgba(56, 189, 248, 0.2)',
-                border: '1px solid rgba(56, 189, 248, 0.4)',
-                color: '#7dd3fc',
-                fontSize: 11,
-                fontWeight: 800,
-                cursor: 'pointer'
-              }}
-            >
-              5D Window
-            </button>
-            <button
-              type="button"
-              onClick={() => handleDaysSelect(30)}
-              style={{
-                padding: '4px 10px',
-                borderRadius: 7,
-                background: 'rgba(16, 185, 129, 0.2)',
-                border: '1px solid rgba(16, 185, 129, 0.4)',
-                color: '#34d399',
-                fontSize: 11,
-                fontWeight: 800,
-                cursor: 'pointer'
-              }}
-            >
-              1M (30D)
-            </button>
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Notice banner when user selects a date that has no floorsheet compiled yet */}
       {effectiveDate && brokerRecords.length === 0 && !isTabLoading && (

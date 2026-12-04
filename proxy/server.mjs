@@ -59,6 +59,7 @@ import {
   HOT_CACHE,
   getLedgerStatusInfo,
   getStoredDates,
+  hasTradeDate,
   getSmartMoneyAggregatedFlow,
   getScripLedgerTelemetry,
   getScripFloorsheet,
@@ -5590,10 +5591,25 @@ function isLiveOrPostCloseSettlementWindow(now = getAppNow()) {
   return nptMins >= (15 * 60) && nptMins < (15 * 60 + 45);
 }
 
+function mergeLiveContractsById(freshList = [], existingList = [], maxCount = 5000) {
+  const seen = new Set();
+  const merged = [];
+  for (const row of [...(Array.isArray(freshList) ? freshList : []), ...(Array.isArray(existingList) ? existingList : [])]) {
+    if (!row || typeof row !== 'object') continue;
+    const cid = String(row.contractId || row.contract_no || row.contractNo || '').trim();
+    const key = cid || `${row.tradeTime || ''}-${row.contractRate || row.rate || 0}-${row.contractQuantity || row.qty || 0}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(row);
+    if (merged.length >= maxCount) break;
+  }
+  return merged;
+}
+
 async function refreshAndReadLiveSymbolContracts(symbol, todayIso, {
   forceRefresh = false,
   maxPages = 10,
-  timeoutMs = 7500
+  timeoutMs = 8500
 } = {}) {
   const cleanSym = String(symbol || '').toUpperCase().trim();
   if (!cleanSym || !todayIso) return { contracts: [], source: 'none' };
@@ -5603,10 +5619,10 @@ async function refreshAndReadLiveSymbolContracts(symbol, todayIso, {
   if (existing?.inFlight) {
     try { await existing.inFlight; } catch (_) {}
   } else {
-    const isStale = !existing || (Date.now() - existing.lastRefreshedAt >= 15 * 1000);
+    const isStale = !existing || (Date.now() - existing.lastRefreshedAt >= 12 * 1000);
     if (forceRefresh || isStale) {
       const refreshTask = (async () => {
-        const deadline = Date.now() + Math.min(Math.max(Number(timeoutMs) || 7500, 1000), 8000);
+        const deadline = Date.now() + Math.min(Math.max(Number(timeoutMs) || 8500, 1000), 9000);
         let freshContracts = [];
         try {
           const fsRes = await nepseClient.getSymbolLiveFloorsheet(cleanSym, {
@@ -5622,11 +5638,11 @@ async function refreshAndReadLiveSymbolContracts(symbol, todayIso, {
         }
 
         const remainingMs = deadline - Date.now();
-        if (freshContracts.length === 0 && remainingMs > 800) {
+        if (freshContracts.length === 0 && remainingMs > 800 && !nepseClient.circuitBreaker.isTripped()) {
           try {
             const naRes = await axios.get(
               `https://nepsealpha.com/api/smx9156/live_floorsheet?symbol=${encodeURIComponent(cleanSym)}`,
-              { timeout: Math.min(3500, remainingMs) }
+              { timeout: Math.min(2500, remainingMs) }
             );
             const naData = naRes?.data?.data || [];
             if (Array.isArray(naData) && naData.length > 0) {
@@ -5666,14 +5682,19 @@ async function refreshAndReadLiveSymbolContracts(symbol, todayIso, {
           } catch (_) {}
         }
 
-        if (liveSymbolRefreshState.size > 500) {
+        const prevFresh = liveSymbolRefreshState.get(stateKey)?.lastFresh || [];
+        const mergedFresh = todayOnlyContracts.length > 0
+          ? mergeLiveContractsById(todayOnlyContracts, prevFresh, 5000)
+          : prevFresh;
+
+        if (liveSymbolRefreshState.size > 120) {
           const oldestKey = liveSymbolRefreshState.keys().next().value;
           if (oldestKey) liveSymbolRefreshState.delete(oldestKey);
         }
         liveSymbolRefreshState.set(stateKey, {
           lastRefreshedAt: Date.now(),
           inFlight: null,
-          lastFresh: todayOnlyContracts
+          lastFresh: mergedFresh
         });
       })();
 
@@ -6671,7 +6692,10 @@ app.get(['/api/broker-analysis/:symbol', '/api/diagnostics/:symbol'], async (req
     try {
       let allTimeResult = null;
       if (!date) {
-        allTimeResult = await getOrFetchAllTimeBrokerHoldings(symbol, { refresh });
+        allTimeResult = await Promise.race([
+          getOrFetchAllTimeBrokerHoldings(symbol, { refresh }).catch(() => null),
+          new Promise(resolve => setTimeout(() => resolve(null), 2500))
+        ]);
       }
       if (!allTimeResult || (!allTimeResult.brokers?.length && !allTimeResult.totalSharesHeldTillNow)) {
         // Direct SQLite fallback from daily_broker_ledger
@@ -6835,14 +6859,15 @@ app.get(['/api/broker-analysis/:symbol', '/api/diagnostics/:symbol'], async (req
     }
   }
 
-  // Tier 0.5: During live market trading, refresh live symbol-filtered intraday floorsheet trades (15s TTL / refresh=true),
-  // upsert/deduplicate into SQLite floorsheet_contracts for todayIso, and aggregate the full deduplicated todayIso set.
+  // Tier 0.5: During live market trading, refresh live symbol-filtered intraday floorsheet trades (12s TTL / refresh=true),
+  // deduplicate in-memory + SQLite for todayIso, and NEVER silently fall back to yesterday's SQLite ledger while market is OPEN!
   if (isLiveToday1D) {
+    const isContinuousOpenNow = isMarketOpen();
     try {
       const { contracts: todayContracts } = await refreshAndReadLiveSymbolContracts(symbol, todayIso, {
         forceRefresh: refresh,
-        maxPages: 10,
-        timeoutMs: 7500
+        maxPages: isContinuousOpenNow ? 10 : 4,
+        timeoutMs: isContinuousOpenNow ? 8500 : 4000
       });
 
       if (todayContracts && todayContracts.length > 0) {
@@ -6850,15 +6875,91 @@ app.get(['/api/broker-analysis/:symbol', '/api/diagnostics/:symbol'], async (req
         if (aggregated && (aggregated.brokers?.length > 0 || aggregated.totalVolume > 0)) {
           aggregated.toDate = todayIso;
           aggregated.businessDate = todayIso;
+          aggregated.date = todayIso;
           const enrichedLive = enrichWithMicrostructure(symbol, 1, aggregated, todayIso);
           enrichedLive.toDate = todayIso;
           enrichedLive.businessDate = todayIso;
-          setCache(cacheKey, enrichedLive, 15 * 1000); // 15s short cache during live session
+          enrichedLive.date = todayIso;
+          enrichedLive.isLiveSession = true;
+          enrichedLive.recentContracts = todayContracts.slice(0, 60).map(t => ({
+            contractId: String(t.contractId || t.contract_no || ''),
+            qty: Number(t.contractQuantity || t.qty || t.quantity || 0),
+            rate: Number(t.contractRate || t.rate || 0),
+            amount: Number(t.contractAmount || t.amount || 0),
+            tradeTime: String(t.tradeTime || t.trade_time || ''),
+            businessDate: todayIso
+          }));
+          setCache(cacheKey, enrichedLive, 12 * 1000); // 12s short cache during live session
           return res.json({ success: true, data: enrichedLive, source: 'live_intraday_floorsheet' });
         }
       }
     } catch (intradayErr) {
       console.warn(`[broker-analysis] Intraday live trades lookup failed for ${symbol}:`, intradayErr.message);
+    }
+
+    // Strict live-session guard (11:00–15:00 NPT): NEVER fall through to yesterday's finalized SQLite daily_broker_ledger while market is OPEN!
+    if (isContinuousOpenNow) {
+    const livePricesRaw = getCache('today-prices') || getCache('market-summary');
+    const livePricesArr = Array.isArray(livePricesRaw)
+      ? livePricesRaw
+      : (Array.isArray(livePricesRaw?.data) ? livePricesRaw.data : (Array.isArray(livePricesRaw?.stocks) ? livePricesRaw.stocks : []));
+    const liveQ = livePricesArr.find(s => String(s?.symbol || '').toUpperCase() === symbol) || _symbolPriceMapCache.get(symbol) || null;
+    const liveLtp = Number(liveQ?.ltp || liveQ?.lastTradedPrice || liveQ?.closePrice || liveQ?.close || 0);
+    const liveVol = Number(liveQ?.volume || liveQ?.totalTradedQuantity || 0);
+    const liveTurnover = Number(liveQ?.turnover || liveQ?.totalTradedValue || (liveVol > 0 && liveLtp > 0 ? liveVol * liveLtp : 0));
+    const liveTrades = Number(liveQ?.transactions || liveQ?.totalTrades || 0);
+    const liveVwap = liveVol > 0 && liveTurnover > 0 ? Number((liveTurnover / liveVol).toFixed(2)) : liveLtp;
+    const liveQuotePayload = {
+      symbol,
+      date: todayIso,
+      businessDate: todayIso,
+      fromDate: todayIso,
+      toDate: todayIso,
+      timeframe: '1D',
+      timeframeDays: 1,
+      tradingDays: 1,
+      days: 1,
+      isLiveSession: true,
+      isBrokerMaskedIntraday: true,
+      ltp: liveLtp,
+      closePrice: liveLtp,
+      vwap: liveVwap,
+      marketVWAP: liveVwap,
+      totalVolume: liveVol,
+      totalBuyVolume: liveVol,
+      totalSellVolume: liveVol,
+      totalTurnover: liveTurnover,
+      totalAmount: liveTurnover,
+      totalTrades: liveTrades,
+      brokers: [],
+      allBrokers: [],
+      topBuyers: [],
+      topSellers: [],
+      topNetBuyers: [],
+      topNetSellers: [],
+      topAccumulators: [],
+      topDistributors: [],
+      topHoldings: [],
+      dailyFlow: [{
+        date: todayIso,
+        buyVol: liveVol,
+        sellVol: liveVol,
+        totalVolume: liveVol,
+        turnover: liveTurnover,
+        totalAmount: liveTurnover,
+        totalTrades: liveTrades,
+        vwap: liveVwap
+      }],
+      recentContracts: [],
+      availableDates: _cachedTradingDates?.dates?.length > 0 ? _cachedTradingDates.dates : [todayIso],
+      adSignal: 'Neutral',
+      phase: 'LIVE_INTRADAY_MASKED',
+      phaseLabel: 'Live Intraday Tape (Broker IDs Disclosed at 3:15 PM NPT)',
+      source: 'live_intraday_quote_tape',
+      isReal: true
+    };
+    setCache(cacheKey, liveQuotePayload, 5 * 1000);
+    return res.json({ success: true, data: liveQuotePayload, source: 'live_intraday_quote_tape' });
     }
   }
 
