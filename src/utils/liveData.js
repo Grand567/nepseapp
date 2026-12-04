@@ -15,7 +15,8 @@ import axios from 'axios';
 import { NEPSE_UNIVERSE } from '../data/nepseUniverse.js';
 import { VERIFIED_DIVIDEND_DATABASE } from '../data/nepseDividends.js';
 import { calculateEMA, calculateMACD, calculateRSI } from './indicators.js';
-import { getDetailedMarketStatus, getLastValidTradingDay, formatNptDateIso, clearDynamicMarketHalt, isNepseTradingDay, setLiveMarketOverride, clearLiveMarketOverride, generateTradingDaysSequence, latestTradingSession, getNptMinutesOfDay } from './nepseCalendar.js';
+import { getDetailedMarketStatus, getLastValidTradingDay, formatNptDateIso, clearDynamicMarketHalt, isNepseTradingDay, setLiveMarketOverride, clearLiveMarketOverride, generateTradingDaysSequence, latestTradingSession, getNptMinutesOfDay, isMarketOpen } from './nepseCalendar.js';
+import { getExpectedSessionDate, extractPayloadDate, isSessionPayloadFresh, pickNewestIndicesPayload } from './sessionFreshness.js';
 import { adjustPricesForCorporateActions, aggregateToWeeklyCandles, classifyLiquidity } from './priceAdjustment.js'; // C1 C2 C3
 import { idbGet, idbSet } from './indexedDb.js';
 import { getProxyBase, setLocalProxyState } from './proxyBase.js';
@@ -63,10 +64,7 @@ export function getKathmanduDateIso(date = new Date()) {
  * Checks whether NEPSE is currently in live market trading window (Mon–Fri 11:00–15:00 Asia/Kathmandu).
  */
 export function isNepseLiveWindowNow(date = new Date()) {
-  const d = new Date(date);
-  if (!isNepseTradingDay(d)) return false;
-  const mins = getNptMinutesOfDay(d);
-  return mins >= 660 && mins < 900;
+  return isMarketOpen(date);
 }
 
 const isLocalBrowserEnv = () => typeof window !== 'undefined' && (
@@ -85,11 +83,18 @@ let MEM_SUMMARY = null;
 let LAST_SOURCE = 'live';
 const LS_STOCKS = 'nepse_enriched_v3';
 
-// Hydrate from IndexedDB on startup
+// Hydrate from IndexedDB on startup (even if ensureSnapshot() populated cold simulated stocks)
 if (typeof window !== 'undefined') {
   idbGet(LS_STOCKS, true).then(val => {
-    if (val && Array.isArray(val) && val.length > 50 && (!MEM_STOCKS || !MEM_STOCKS.length)) {
-      MEM_STOCKS = val;
+    if (val && Array.isArray(val) && val.length > 50 && (!MEM_STOCKS || !MEM_STOCKS.length || MEM_SUMMARY?.isSimulated)) {
+      const savedSessionDate = String(localStorage.getItem('nepse_stocks_session_date') || val[0]?.businessDate || val[0]?.date || '').slice(0, 10);
+      const expectedSession = getExpectedSessionDate();
+      if (!savedSessionDate || savedSessionDate >= expectedSession) {
+        MEM_STOCKS = val;
+        if (MEM_SUMMARY?.isSimulated) {
+          MEM_SUMMARY = { ...MEM_SUMMARY, isSimulated: false, dataQuality: 'INDEXEDDB_HYDRATED' };
+        }
+      }
     }
   }).catch(() => {});
 }
@@ -217,9 +222,15 @@ if (typeof window !== 'undefined') {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export function getCachedStocks() {
-  if (MEM_STOCKS && MEM_STOCKS.length) {
+  const expectedSession = getExpectedSessionDate();
+  const savedDate = typeof localStorage !== 'undefined'
+    ? String(localStorage.getItem('nepse_stocks_session_date') || '').slice(0, 10)
+    : '';
+  const isStaleSession = savedDate && expectedSession && savedDate < expectedSession;
+  if (!isStaleSession && MEM_STOCKS && MEM_STOCKS.length) {
     const isCold = MEM_STOCKS.slice(0, 10).every(s => (s.volume || 0) === 0 && (s.pChange || 0) === 0);
-    if (!isCold) return MEM_STOCKS;
+    const sampleDate = String(MEM_STOCKS[0]?.businessDate || MEM_STOCKS[0]?.date || savedDate || '').slice(0, 10);
+    if (!isCold && (!sampleDate || !expectedSession || sampleDate >= expectedSession)) return MEM_STOCKS;
   }
   try {
     const raw = localStorage.getItem(LS_STOCKS);
@@ -227,7 +238,8 @@ export function getCachedStocks() {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 50) {
         const isCold = parsed.slice(0, 10).every(s => (s.volume || 0) === 0 && (s.pChange || 0) === 0);
-        if (!isCold) {
+        const sampleDate = String(parsed[0]?.businessDate || parsed[0]?.date || savedDate || '').slice(0, 10);
+        if (!isCold && (!sampleDate || !expectedSession || sampleDate >= expectedSession)) {
           MEM_STOCKS = parsed;
           return parsed;
         }
@@ -266,11 +278,15 @@ function persistStocks(s) {
   const nowIso = new Date().toISOString();
   const nowNpt = nowNptFormatted();
   const now = Date.now();
+  const payloadDate = Array.isArray(s) && s.length > 0
+    ? String(s[0]?.businessDate || s[0]?.date || '').slice(0, 10)
+    : '';
+  const sessionDateStr = /^\d{4}-\d{2}-\d{2}$/.test(payloadDate) ? payloadDate : getExpectedSessionDate();
   try {
     localStorage.setItem('nepse_stocks_saved_at', nowIso);
     // C4: Human-readable NPT timestamp — shown in "Last updated" UI labels
     localStorage.setItem('nepse_stocks_saved_at_npt', nowNpt);
-    localStorage.setItem('nepse_stocks_session_date', getLatestTradingDateStr());
+    localStorage.setItem('nepse_stocks_session_date', sessionDateStr);
     if (now - _lastLocalStorageSave >= LS_THROTTLE_MS) {
       _lastLocalStorageSave = now;
       localStorage.setItem(LS_STOCKS, JSON.stringify(s));
@@ -721,13 +737,9 @@ const isValid1DObj = (obj) => {
   if (obj.timeframe === 'ALL' || obj.timeframe === 'all' || obj.isAllTime || obj.isCumulativeBaseline) return false;
   if (Number(obj.tradingDays || 0) > 1 || Number(obj.timeframeDays || 0) > 1) return false;
   if (obj.days && obj.days !== 1 && obj.days !== '1') return false;
-  const cachedDate = String(obj.businessDate || obj.toDate || obj.date || '').slice(0, 10);
-  if (cachedDate) {
-    const expectedMinDate = isNepseLiveWindowNow()
-      ? getKathmanduDateIso()
-      : latestTradingSession(new Date(), true);
-    if (expectedMinDate && cachedDate < expectedMinDate) return false;
-  }
+  const cachedDate = extractPayloadDate(obj);
+  const expectedMinDate = getExpectedSessionDate();
+  if (expectedMinDate && (!cachedDate || cachedDate < expectedMinDate)) return false;
   return true;
 };
 
@@ -798,9 +810,16 @@ export async function fetchStockFundamentals(symbol, forceRefresh = false) {
   if (!sym) return null;
 
   const cached = getCachedStockFundamentals(sym);
-  // Accept cache if it has any fundamental data — including negative EPS companies
-  // Do NOT filter out negative EPS here; that is the screener's job
-  if (!forceRefresh && cached && (cached.bookValue !== undefined || cached.eps !== undefined || cached.pe !== undefined)) {
+  // Only short-circuit if cached came from live/session fetch (not the stale APK static baseline JSON)
+  if (!forceRefresh && cached && !cached._isBundledBaseline && (cached.bookValue !== undefined || cached.eps !== undefined || cached.pe !== undefined)) {
+    cached.data = cached;
+    return cached;
+  }
+  if (!forceRefresh && cached?._isBundledBaseline) {
+    if (!cached._bgRefreshStarted) {
+      cached._bgRefreshStarted = true;
+      fetchStockFundamentals(sym, true).catch(() => {});
+    }
     cached.data = cached;
     return cached;
   }
@@ -1376,12 +1395,15 @@ function normalizeLiveArray(arr) {
     // C3: Classify liquidity based on today's turnover
     const liquidity = classifyLiquidity({ turnover });
 
+    const resolvedRowDate = String(r.businessDate || r.date || '').slice(0, 10) || getExpectedSessionDate();
     out.push({
       ...(prev || {}),
       symbol: sym,
       name: companyName,
       companyName,
       sector,
+      businessDate: resolvedRowDate,
+      date: resolvedRowDate,
       ltp, closePrice: ltp, latestPrice: ltp,
       open, high, low, prevClose, previousClose: prevClose,
       change: chg,
@@ -1561,6 +1583,7 @@ export async function fetchLiveMarket(date = '') {
           return { data: arr, source: 'historical', marketStatus: getDetailedMarketStatus(), isFreshFeed: false, date: reqDate };
         }
       } catch (_) {}
+      return { data: [], source: 'historical_unavailable', marketStatus: getDetailedMarketStatus(), isFreshFeed: false, date: reqDate, isEmpty: true };
     }
 
     const live = await attemptLiveMarket();
@@ -1969,13 +1992,17 @@ export async function fetchPriceHistory(symbol, days = 365) {
   };
 
   // 1. Check local persistent cache of real historical candles (IDB-aware async read)
+  // Only short-circuit if cached history reaches expected session date (prevents frozen baseline e.g. 2026-11-05!)
   const cachedHistory = await getCachedRealPriceHistoryAsync(symKey);
   if (cachedHistory && cachedHistory.length >= Math.min(days, 20)) {
     const full = appendTodayIfMissing(cachedHistory);
-    full.isRealData = true;
-    full.dataSource = 'nepse_cached_real_fast';
-    // Trigger background refresh silently if online without blocking initial paint
-    return full;
+    const lastCandleDate = String(full[full.length - 1]?.date || '').slice(0, 10);
+    const expectedMinDate = getExpectedSessionDate();
+    if (!expectedMinDate || (lastCandleDate && lastCandleDate >= expectedMinDate)) {
+      full.isRealData = true;
+      full.dataSource = 'nepse_cached_real_fast';
+      return full;
+    }
   }
 
   // 1B. 0ms Fast Path: Check local File B 5-day ledger first (instant offline render)
@@ -2389,7 +2416,10 @@ export function saveCachedStocks(stocks) {
   if (Array.isArray(stocks) && stocks.length > 0) {
     MEM_STOCKS = stocks;
     const now = Date.now();
+    const payloadDate = String(stocks[0]?.businessDate || stocks[0]?.date || '').slice(0, 10);
+    const sessionDateStr = /^\d{4}-\d{2}-\d{2}$/.test(payloadDate) ? payloadDate : getExpectedSessionDate();
     try {
+      localStorage.setItem('nepse_stocks_session_date', sessionDateStr);
       if (now - _lastLocalStorageSave >= LS_THROTTLE_MS) {
         _lastLocalStorageSave = now;
         localStorage.setItem(LS_STOCKS, JSON.stringify(stocks));
@@ -2567,26 +2597,31 @@ export function calculateIndices(stocks) {
 }
 
 export function getCachedIndices() {
-  const todayIso = formatNptDateIso(new Date());
+  const expectedSession = getExpectedSessionDate();
   if (MEM_INDICES && MEM_INDICES.nepse && Number(MEM_INDICES.nepse.value) > 1000) {
-    return MEM_INDICES;
+    const memDate = extractPayloadDate(MEM_INDICES);
+    if (memDate && (!expectedSession || memDate >= expectedSession)) {
+      return MEM_INDICES;
+    }
+    MEM_INDICES = null;
   }
   try {
     const raw = localStorage.getItem(INDICES_CACHE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && parsed.nepse && Number(parsed.nepse.value) > 1000) {
-        parsed.data = parsed;
-        parsed.asOfDate = parsed.asOfDate || todayIso;
-        MEM_INDICES = parsed;
-        return parsed;
+        const parsedDate = extractPayloadDate(parsed);
+        if (parsedDate && (!expectedSession || parsedDate >= expectedSession)) {
+          parsed.data = parsed;
+          MEM_INDICES = parsed;
+          return parsed;
+        }
       }
     }
   } catch (_) {}
 
-  const fallback = { ...DEFAULT_OFFICIAL_INDICES, asOfDate: todayIso };
+  const fallback = { ...DEFAULT_OFFICIAL_INDICES, asOfDate: expectedSession || formatNptDateIso(new Date()), isStaleFallback: true };
   fallback.data = fallback;
-  MEM_INDICES = fallback;
   return fallback;
 }
 
@@ -2858,18 +2893,19 @@ export async function fetchMarketIndices(targetDate) {
       return null;
     };
 
-    // Execute concurrently, prioritizing live feeds ONLY for live session requests
+    // Execute concurrently, picking the candidate with the newest authentic asOfDate
     const directResults = await Promise.allSettled([
       isLive ? tryNepaliPaisa() : Promise.resolve(null),
       tryFastBackend(),
       isLive ? tryIntradayTicks() : Promise.resolve(null),
       isLive ? tryShareSansar() : Promise.resolve(null)
     ]);
-    for (const r of directResults) {
-      if (r.status === 'fulfilled' && r.value?.nepse?.value > 0) {
-        indicesData = r.value;
-        break;
-      }
+    const validCandidates = directResults
+      .filter(r => r.status === 'fulfilled' && r.value?.nepse?.value > 0)
+      .map(r => r.value);
+    const newestPicked = pickNewestIndicesPayload(validCandidates);
+    if (newestPicked) {
+      indicesData = newestPicked;
     }
 
     // Consistency reconciliation guard: if intraday ticks for today's session have a closing tick, reconcile
@@ -3766,12 +3802,14 @@ export async function fetchRealBrokerAnalysis(symbol, days = 1, options = {}) {
     };
   };
 
-  // Tier -1 Fast Path for 'all': 0ms Offline All-Time Ledger synthesis
+  // Tier -1 Fast Path for 'all': Only short-circuit with offline ledger if its coverage already reaches latest settled session
   if (isAllTime && !refresh) {
     try {
       const { getHistoricalSubfileBrokerAnalysis } = await getLocalLedger();
       const allTimeBa = await getHistoricalSubfileBrokerAnalysis(sym, { days: 'all' });
-      if (allTimeBa && (allTimeBa.brokers?.length > 0 || allTimeBa.topAccumulators?.length > 0 || allTimeBa.totalSharesHeldTillNow > 0)) {
+      const endDate = String(allTimeBa?.coverage?.endDate || allTimeBa?.toDate || allTimeBa?.businessDate || '').slice(0, 10);
+      const expectedSettled = latestTradingSession(new Date(), true);
+      if (allTimeBa && (!expectedSettled || (endDate && endDate >= expectedSettled)) && (allTimeBa.brokers?.length > 0 || allTimeBa.topAccumulators?.length > 0 || allTimeBa.totalSharesHeldTillNow > 0)) {
         setCachedRealBrokerAnalysis(sym, allTimeBa, 'all', options);
         return allTimeBa;
       }
@@ -4352,7 +4390,7 @@ export async function fetchLiveStockQuote(symbol) {
         volume: Number(d.totalTradedQuantity || d.volume || 0),
         turnover: Number(d.totalTradedValue || d.turnover || 0),
         ...(tradesVal > 0 ? { trades: tradesVal, totalTrades: tradesVal, totalTransactions: tradesVal } : {}),
-        businessDate: d.businessDate || new Date().toISOString().split('T')[0],
+        businessDate: d.businessDate || formatNptDateIso(new Date()),
         source: res.source || 'live',
         lastUpdatedMs: Date.now(),
         lastUpdated: new Date().toISOString()

@@ -1833,6 +1833,12 @@ function Dashboard({
   // Real-time Hero History fetched from verified exchange records
   const [heroHistory, setHeroHistory] = useState([]);
   const heroQueryKeyRef = useRef('');
+  const latestNepseIndexRef = useRef(indices?.nepse || null);
+  useEffect(() => {
+    if (indices?.nepse && Number(indices.nepse.value) > 0 && !indices?.isPlaceholder) {
+      latestNepseIndexRef.current = indices.nepse;
+    }
+  }, [indices?.nepse, indices?.isPlaceholder]);
 
   useEffect(() => {
     let active = true;
@@ -1850,8 +1856,8 @@ function Dashboard({
           : ((activeHeroIndex.key === 'nepse' || activeHeroIndex.name === 'NEPSE Index') ? 'NEPSE' : (activeHeroIndex.key || 'NEPSE'));
         if (heroTimeframe === '1D') {
           if (sym === 'NEPSE') {
-            const officialNepse = (indices?.nepse && Number(indices.nepse.value) > 0 && !indices?.isPlaceholder)
-              ? indices.nepse
+            const officialNepse = (latestNepseIndexRef.current && Number(latestNepseIndexRef.current.value) > 0)
+              ? latestNepseIndexRef.current
               : (getCachedIndices()?.nepse?.value > 0 ? getCachedIndices().nepse : null);
             const officialVal = Number(officialNepse?.value || 0);
             const officialDate = String(officialNepse?.date || officialNepse?.asOfDate || getCachedIndices()?.asOfDate || '').slice(0, 10);
@@ -2690,11 +2696,15 @@ function Dashboard({
 
     loadDepth();
 
-    // If in pre-open session (10:30–11:00 AM), poll every 12 seconds
+    // Poll every 10s during live market hours and every 12s during pre-open
     const status = getDetailedMarketStatus();
     let interval = null;
-    if (status.isPreOpen || status.session === 'PRE_OPEN' || status.session === 'PRE_OPEN_MATCH') {
-      interval = setInterval(loadDepth, 12000);
+    if (status.isOpen || status.isPreOpen || status.session === 'PRE_OPEN' || status.session === 'PRE_OPEN_MATCH') {
+      interval = setInterval(() => {
+        if (typeof document === 'undefined' || !document.hidden) {
+          loadDepth();
+        }
+      }, status.isOpen ? 10000 : 12000);
     }
 
     return () => {

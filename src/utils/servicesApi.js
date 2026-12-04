@@ -5,6 +5,7 @@ import { fetchMerolaganiNews } from '../services/merolaganiNewsService.js';
 import { sortNewsByNepseImpact, deduplicateNews, sortNews } from './newsImpactScorer.js';
 import { getProxyBase } from './proxyBase.js';
 import { formatNptDateIso, isMarketOpen, getAppNow, latestTradingSession, getNptMinutesOfDay, isNepseTradingDay } from './nepseCalendar.js';
+import { getExpectedSessionDate, extractPayloadDate, isSessionPayloadFresh } from './sessionFreshness.js';
 import { getCachedIndices, getCachedMarketSummary } from './liveData.js';
 
 const getProxy = () => getProxyBase();
@@ -17,8 +18,12 @@ const _getCache = (key) => { const item = _cache.get(key); if (item && item.expi
 const _setCache = (key, data, ttlMs = 60000) => { _cache.set(key, { data, expiresAt: Date.now() + ttlMs }); };
 
 const _proxyFetch = async (path, options = {}, ttlMs = 60000, forceRefresh = false) => {
-  const cacheKey = path + (options.body ? JSON.stringify(options.body) : '');
-  const isIntradayOrLive = path.includes('intraday-graph') || path.includes('market-indices') || path.includes('/indices');
+  const expectedSession = getExpectedSessionDate();
+  const isVolatileMarketRoute = /broker|floorsheet|today-prices|market-summary|indices|intraday-graph|price-history|stock-detail|smart-money/i.test(path);
+  const rawKeyPath = options.cacheKey || path.replace(/([?&])refresh=true(&|$)/, (_, p1, p2) => (p2 ? p1 : '')).replace(/[?&]$/, '');
+  const sessionSuffix = isVolatileMarketRoute && !rawKeyPath.includes('date=') ? `@${expectedSession}` : '';
+  const cacheKey = rawKeyPath + sessionSuffix + (options.body ? JSON.stringify(options.body) : '');
+  const isIntradayOrLive = path.includes('intraday-graph') || path.includes('market-indices') || path.includes('/indices') || isMarketOpen();
   
   if (forceRefresh) {
     _cache.delete(cacheKey);
@@ -28,13 +33,15 @@ const _proxyFetch = async (path, options = {}, ttlMs = 60000, forceRefresh = fal
     const cached = _getCache(cacheKey);
     if (cached !== null) return cached;
 
-    // 2. Fast IndexedDB persistent cache check (only for non-intraday or when explicitly enabled)
+    // 2. Fast IndexedDB persistent cache check (only for non-intraday or when session is fresh)
     if (!isIntradayOrLive) {
       try {
         const idbCached = await idbGet(cacheKey, false);
         if (idbCached !== null) {
-          // Invalidate legacy cached matrix that lacks authentic topAccumulation arrays or contains buggy A-B alphabetical slice
-          if (path.includes('broker-heatmap')) {
+          const idbDate = extractPayloadDate(idbCached);
+          if (isVolatileMarketRoute && idbDate && expectedSession && idbDate < expectedSession) {
+            idbDel(cacheKey).catch(() => {});
+          } else if (path.includes('broker-heatmap')) {
             const isAbBug = Array.isArray(idbCached?.topScrips) &&
               idbCached.topScrips.length > 5 &&
               idbCached.topScrips.every((s) => s.startsWith('A') || s.startsWith('B'));
@@ -145,10 +152,15 @@ const _proxyFetch = async (path, options = {}, ttlMs = 60000, forceRefresh = fal
     }
   }
 
-  // Offline resilience: provide cached data from IndexedDB if all bases failed
+  // Offline resilience: provide cached data from IndexedDB if all bases failed (only if session-fresh or non-volatile)
   try {
     const stale = await idbGet(cacheKey, true);
-    if (stale !== null) return stale;
+    if (stale !== null) {
+      const staleDate = extractPayloadDate(stale);
+      if (!isVolatileMarketRoute || !staleDate || !expectedSession || staleDate >= expectedSession) {
+        return stale;
+      }
+    }
   } catch (_) {}
   return null;
 };
@@ -278,14 +290,12 @@ export const fetchNepseIntradayGraph = async (symbol, forceRefresh = false) => {
   // Tier 1: Query proxy intraday route (supports NEPSE, sub-indices, and equities)
   const basePath = sym === 'NEPSE' ? '/api/nepse/intraday-graph' : `/api/nepse/intraday-graph/${encodeURIComponent(sym)}`;
   const path = forceRefresh ? `${basePath}?refresh=true` : basePath;
-  const res = await _proxyFetch(path, {}, 15000, forceRefresh);
+  const res = await _proxyFetch(path, { cacheKey: basePath }, 15000, forceRefresh);
   const data = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : []);
   const hasTicks = Array.isArray(data) && data.length > 1 && data.some(d => d && (d.timestamp || d.time || Array.isArray(d)));
   if (hasTicks) {
-    if (sym === 'NEPSE') {
-      if (!validateNepseTicks(data) || res?.staleRejected) {
-        return null;
-      }
+    if (!validateNepseTicks(data) || res?.staleRejected) {
+      return null;
     }
     return data;
   }

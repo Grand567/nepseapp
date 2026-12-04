@@ -179,9 +179,12 @@ import {
   readTodayTickStream,
   ingestLiveTick,
   ingestLiveMarketSnapshotTicks,
+  ingestLiveFloorsheetContracts,
+  ingestLiveMarketDepth,
   compileTodayStaticAnalytics,
   tickEventEmitter
 } from './utils/todayDataEngine.mjs';
+import { shouldSeedBootPriceCache, getNptDateIso } from './utils/liveSyncGuard.mjs';
 import { generateEntryExitPlan } from '../src/utils/setupAnalyzer.js';
 import { 
   adToBs, 
@@ -339,16 +342,16 @@ app.use((req, res, next) => {
       p === '/api/broker-holdings-alltime' ||
       p === '/api/broker-matrix-latest'
     ) {
-      const isPastDateQuery = req.query?.date && req.query.date < new Date().toISOString().slice(0, 10);
+      const isPastDateQuery = req.query?.date && req.query.date < getNptDateIso();
       if (isPastDateQuery) {
         // Historical sessions never change; cache for 24h
         res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=86400');
       } else if (marketOpen) {
-        // During trading: rolling analysis updates every 30s
-        res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=60, stale-while-revalidate=120');
+        // During trading: rolling analysis updates frequently; disallow stale edge caching
+        res.setHeader('Cache-Control', 'public, max-age=5, s-maxage=10, stale-while-revalidate=15');
       } else {
-        // Off-hours: cache for 30m at browser, 1h at CDN
-        res.setHeader('Cache-Control', 'public, max-age=1800, s-maxage=3600, stale-while-revalidate=7200');
+        // Off-hours: cache briefly at edge so newly settled EOD data propagates fast
+        res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=120, stale-while-revalidate=300');
       }
       return next();
     }
@@ -394,7 +397,11 @@ const apiLimiter = rateLimit({
       p.startsWith('/market/summary') || orig.startsWith('/api/market/summary') ||
       p.startsWith('/live-market') || orig.startsWith('/api/live-market') ||
       p.startsWith('/today-prices') || orig.startsWith('/api/today-prices') ||
-      p.startsWith('/market-summary') || orig.startsWith('/api/market-summary')
+      p.startsWith('/market-summary') || orig.startsWith('/api/market-summary') ||
+      p.startsWith('/securities/') || orig.startsWith('/api/securities/') ||
+      p.startsWith('/nepse/market-depth/') || orig.startsWith('/api/nepse/market-depth/') ||
+      p.startsWith('/today/ticks') || orig.startsWith('/api/today/ticks') ||
+      p.startsWith('/stocks/') || orig.startsWith('/api/stocks/')
     ) return true;
     return false;
   }
@@ -406,7 +413,7 @@ const scrapeLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { success: false, error: 'Too many requests to data endpoints. Please wait.' },
-  skip: (req) => isLoopbackRequest(req)
+  skip: (req) => isLoopbackRequest(req) || String(req.originalUrl || req.url || '').includes('/stream')
 });
 app.use('/api', apiLimiter);
 app.use('/admin', apiLimiter);
@@ -1766,6 +1773,8 @@ export function getFallbackTodayPrices() {
               car: fund?.car_pct != null && Number.isFinite(Number(fund.car_pct)) ? Number(fund.car_pct) : null,
               distributableEps: fund?.distributable_eps != null && Number.isFinite(Number(fund.distributable_eps)) ? Number(fund.distributable_eps) : null,
               promoterHolding: fund?.promoter_share_pct != null && Number.isFinite(Number(fund.promoter_share_pct)) ? Number(fund.promoter_share_pct) : null,
+              date: latestDateRow.trade_date,
+              businessDate: latestDateRow.trade_date,
               source: 'drabyashree_ledger_db'
             };
           });
@@ -1800,7 +1809,8 @@ try {
     setCache('market-indices', LAST_GOOD_INDICES, 60000);
   }
   const bootPrices = getFallbackTodayPrices();
-  if (bootPrices.length > 0) {
+  const bootFallbackDate = _fallbackPricesCache?.tradeDate || bootPrices?.[0]?.businessDate || '';
+  if (bootPrices.length > 0 && shouldSeedBootPriceCache({ fallbackTradeDate: bootFallbackDate, currentSessionDate: bootSessionDate, isMarketOpenNow: isMarketOpen() })) {
     setCache('today-prices', bootPrices, 60000);
     setCache('market-summary', bootPrices, 60000);
   }
@@ -1874,7 +1884,9 @@ app.get('/api/market-summary', async (req, res) => {
   if (cached) return res.json({ success: true, data: cached, source: 'live', cached: true });
 
   const currentStatus = getProxyMarketStatus();
-  if (!currentStatus?.isOpen && !currentStatus?.isPreOpen) {
+  const detailedStatus = getDetailedMarketStatus();
+  const inClosingGrace = Boolean(detailedStatus?.isTradingDay && detailedStatus?.nptTotalMinutes >= 900 && detailedStatus?.nptTotalMinutes < 940 && !hasTradeDate(todayIso));
+  if (!currentStatus?.isOpen && !currentStatus?.isPreOpen && !inClosingGrace) {
     const fallbackList = getFallbackTodayPrices();
     if (fallbackList.length > 0) {
       setCache(cacheKey, fallbackList, 45000);
@@ -2530,7 +2542,9 @@ app.get(['/api/today-prices', '/api/live-market'], async (req, res) => {
   }
 
   const currentStatus = getProxyMarketStatus();
-  if (!currentStatus?.isOpen && !currentStatus?.isPreOpen) {
+  const detailedStatus = getDetailedMarketStatus();
+  const inClosingGrace = Boolean(detailedStatus?.isTradingDay && detailedStatus?.nptTotalMinutes >= 900 && detailedStatus?.nptTotalMinutes < 940 && !hasTradeDate(todayIso));
+  if (!currentStatus?.isOpen && !currentStatus?.isPreOpen && !inClosingGrace) {
     const fallbackList = getFallbackTodayPrices();
     if (fallbackList.length > 0) {
       setCache(cacheKey, fallbackList, 60000);
@@ -4144,9 +4158,12 @@ export async function fetchInternalMeroMarketSummary() {
     return cached;
   }
 
-  // When market is closed or offline, immediately return fallback prices from SQLite
+  // When market is closed or offline outside post-close grace, immediately return fallback prices from SQLite
   const currentStatus = getCachedMarketStatus();
-  if (!currentStatus?.isOpen && !currentStatus?.isPreOpen) {
+  const detailedMeroStatus = getDetailedMarketStatus();
+  const todayIsoMero = getNptDateIso();
+  const inClosingGraceMero = Boolean(detailedMeroStatus?.isTradingDay && detailedMeroStatus?.nptTotalMinutes >= 900 && detailedMeroStatus?.nptTotalMinutes < 940 && !hasTradeDate(todayIsoMero));
+  if (!currentStatus?.isOpen && !currentStatus?.isPreOpen && !inClosingGraceMero) {
     const fallbackList = getFallbackTodayPrices();
     if (fallbackList && fallbackList.length > 0) {
       const totalTurnover = fallbackList.reduce((sum, s) => sum + (s.turnover || 0), 0);
@@ -5643,6 +5660,10 @@ async function refreshAndReadLiveSymbolContracts(symbol, todayIso, {
           } catch (ingestErr) {
             console.warn(`[live-floorsheet] SQLite upsert notice for ${cleanSym}:`, ingestErr.message);
           }
+          try {
+            ingestLiveFloorsheetContracts(cleanSym, todayOnlyContracts, todayIso);
+            broadcastSseContracts(todayOnlyContracts);
+          } catch (_) {}
         }
 
         if (liveSymbolRefreshState.size > 500) {
@@ -7100,7 +7121,7 @@ function saveMarketDepthSnapshot(symbol, depthData) {
     marketDepthSnapshots[symbol] = { ...depthData, savedAt: nowIso };
     const dir = path.dirname(MARKET_DEPTH_SNAPSHOTS_FILE);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(MARKET_DEPTH_SNAPSHOTS_FILE, JSON.stringify(marketDepthSnapshots, null, 2), 'utf8');
+    fs.promises.writeFile(MARKET_DEPTH_SNAPSHOTS_FILE, JSON.stringify(marketDepthSnapshots), 'utf8').catch(() => {});
     // Also persist into SQLite market_depth_cache for telemetry/audit parity (BUG-032)
     if (db) {
       try {
@@ -7128,7 +7149,7 @@ function saveMarketDepthSnapshot(symbol, depthData) {
 }
 
 function reconstructClosingOrderBook(symbol, targetDate = '') {
-  const todayIso = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kathmandu' });
+  const todayIso = getNptDateIso();
   let latestTradingDate = todayIso;
   try {
     const row = db.prepare(`SELECT MAX(trade_date) as max_d FROM daily_stock_summary WHERE COALESCE(is_quarantined, 0) = 0 AND calendar_status != 'PARTIAL_SESSION'`).get();
@@ -7140,14 +7161,16 @@ function reconstructClosingOrderBook(symbol, targetDate = '') {
   if (marketDepthSnapshots[symbol] && marketDepthSnapshots[symbol].bids?.length > 0) {
     const snapFetchedAt = marketDepthSnapshots[symbol].fetchedAt;
     const snapDate = snapFetchedAt
-      ? new Date(snapFetchedAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Kathmandu' })
+      ? getNptDateIso(new Date(snapFetchedAt))
       : '';
-    if (snapDate === activeDate && (!targetDate || snapDate === targetDate)) {
+    const isFreshTodayClosingSnap = !targetDate && snapDate === todayIso;
+    if ((snapDate === activeDate || isFreshTodayClosingSnap) && (!targetDate || snapDate === targetDate)) {
+      const resolvedSnapDate = snapDate || activeDate;
       return {
         ...marketDepthSnapshots[symbol],
         isOffMarket: true,
-        sessionDate: activeDate,
-        sessionLabel: `Closing Session Snapshot (${activeDate} 3:00 PM NPT)`,
+        sessionDate: resolvedSnapDate,
+        sessionLabel: `Closing Session Snapshot (${resolvedSnapDate} 3:00 PM NPT)`,
         source: 'closing_snapshot'
       };
     }
@@ -7323,6 +7346,7 @@ app.get(['/api/nepse/market-depth/:symbol', '/api/market-depth/:symbol'], async 
         fetchedAt: new Date().toISOString()
       };
       saveMarketDepthSnapshot(symbol, data);
+      try { ingestLiveMarketDepth(symbol, data, todayIso); } catch (_) {}
       setCache(cacheKey, data, 5 * 1000);
       return res.json({ success: true, data });
     }
@@ -10661,14 +10685,16 @@ app.get('/api/audit/broker-verify/:symbol', async (req, res) => {
 // ============================================================
 const _symbolPriceMapCache = new Map();
 let _symbolPriceMapLastUpdate = 0;
+let _symbolLiveFetchPromise = null;
 
 function buildSingleStockPriceResponse(rawSymbol, stock) {
   const ltp = Number(stock.ltp ?? stock.lastTradedPrice ?? stock.closePrice ?? 0);
   const volume = Number(stock.volume ?? stock.totalTradedQuantity ?? 0);
   const turnover = Number(stock.turnover ?? stock.totalTradedValue ?? 0);
   const tradesCount = Number(stock.totalTrades ?? stock.totalTransactions ?? stock.trades ?? 0);
+  const resolvedDate = String(stock.businessDate || stock.date || '').slice(0, 10) || getNptDateIso();
   return {
-    etag: `W/"${rawSymbol}-${ltp}-${volume}-${tradesCount}"`,
+    etag: `W/"${rawSymbol}-${ltp}-${volume}-${tradesCount}-${resolvedDate}"`,
     payload: {
       success: true,
       isMockData: false,
@@ -10689,7 +10715,7 @@ function buildSingleStockPriceResponse(rawSymbol, stock) {
         totalTrades: tradesCount,
         totalTransactions: tradesCount,
         trades: tradesCount,
-        businessDate: formatNptDateIso(new Date())
+        businessDate: resolvedDate
       }
     }
   };
@@ -10704,9 +10730,10 @@ app.get('/api/securities/:symbol/price', async (req, res) => {
 
     const now = Date.now();
     const fastMarket = getCache('market-live-fast');
-    const cachedMarketStock = Array.isArray(fastMarket?.data)
-      ? fastMarket.data.find(s => s?.symbol === rawSymbol)
-      : null;
+    const cachedTodayPrices = getCache('today-prices');
+    const cachedMarketStock =
+      (Array.isArray(fastMarket?.data) ? fastMarket.data.find(s => s?.symbol === rawSymbol) : null) ||
+      (Array.isArray(cachedTodayPrices) ? cachedTodayPrices.find(s => s?.symbol === rawSymbol) : null);
 
     const cachedSingleStock = cachedMarketStock ||
       (_symbolPriceMapCache.has(rawSymbol) && (now - _symbolPriceMapLastUpdate < 5000) ? _symbolPriceMapCache.get(rawSymbol) : null);
@@ -10723,15 +10750,19 @@ app.get('/api/securities/:symbol/price', async (req, res) => {
     let stock = null;
     if (getProxyMarketStatus()?.isOpen) {
       try {
-        const marketPayload = await Promise.race([
-          nepseManager.getLiveOrClosingMarket(),
-          new Promise((_, reject) => setTimeout(() => reject(new Error('NOTS live timeout')), 4000))
-        ]);
+        if (!_symbolLiveFetchPromise) {
+          _symbolLiveFetchPromise = Promise.race([
+            nepseManager.getLiveOrClosingMarket(),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('NOTS live timeout')), 4000))
+          ]).finally(() => { _symbolLiveFetchPromise = null; });
+        }
+        const marketPayload = await _symbolLiveFetchPromise;
         if (marketPayload?.isOpen && Array.isArray(marketPayload.data) && marketPayload.data.length > 0) {
           for (const item of marketPayload.data) {
             if (item?.symbol) _symbolPriceMapCache.set(item.symbol, item);
           }
           _symbolPriceMapLastUpdate = Date.now();
+          setCache('market-live-fast', marketPayload, 8000);
           stock = marketPayload.data.find(s => s?.symbol === rawSymbol) || null;
         }
       } catch (_) {}
@@ -11072,18 +11103,60 @@ app.get('/api/market/floorsheet', async (req, res) => {
   try {
     const page = Math.max(0, parseInt(req.query.page || '0', 10));
     const size = Math.min(Math.max(parseInt(req.query.size || '20', 10), 1), 5000);
-    const symbol = (req.query.symbol || '').toUpperCase();
+    const symbol = sanitizeSymbol(req.query.symbol || '') || '';
 
     const options = { page, size };
     if (symbol) options.symbol = symbol;
 
-    const result = await nepseClient.getFloorSheet(options);
-    const raw = result?.floorsheets?.content || result?.content || (Array.isArray(result) ? result : []);
+    let result = null;
+    let raw = [];
+    let feedSource = 'LIVE - NEPSE NOTS API';
+    try {
+      result = await nepseClient.getFloorSheet(options);
+      raw = result?.floorsheets?.content || result?.content || (Array.isArray(result) ? result : []);
+    } catch (_) {}
+
+    if ((!raw || raw.length === 0) && symbol) {
+      try {
+        const naRes = await axios.get(`https://nepsealpha.com/api/smx9156/live_floorsheet?symbol=${encodeURIComponent(symbol)}`, { timeout: 5000 });
+        const naData = naRes?.data?.data || [];
+        if (Array.isArray(naData) && naData.length > 0) {
+          raw = naData.slice(page * size, (page + 1) * size).map(t => ({
+            contractId: t.id,
+            stockSymbol: symbol,
+            buyerMemberId: t.buyer_broker,
+            sellerMemberId: t.seller_broker,
+            contractQuantity: Number(t.quantity || 0),
+            contractRate: Number(t.rate || 0),
+            contractAmount: Number(t.amount || 0),
+            businessDate: t.date || getNptDateIso()
+          }));
+          feedSource = 'LIVE - NEPSEALPHA FALLBACK';
+        }
+      } catch (_) {}
+    }
+
+    if ((!raw || raw.length === 0) && db) {
+      try {
+        const latestDtRow = db.prepare(`SELECT MAX(trade_date) AS max_d FROM floorsheet_contracts WHERE COALESCE(is_quarantined, 0) = 0`).get();
+        const fallbackDt = latestDtRow?.max_d;
+        if (fallbackDt) {
+          const offset = page * size;
+          const dbRows = symbol
+            ? db.prepare(`SELECT contract_no AS contractId, symbol AS stockSymbol, buyer_broker AS buyerMemberId, seller_broker AS sellerMemberId, kitta AS contractQuantity, rate AS contractRate, amount AS contractAmount, trade_date AS businessDate FROM floorsheet_contracts WHERE UPPER(symbol) = ? AND trade_date = ? AND COALESCE(is_quarantined, 0) = 0 ORDER BY contract_no DESC LIMIT ? OFFSET ?`).all(symbol, fallbackDt, size, offset)
+            : db.prepare(`SELECT contract_no AS contractId, symbol AS stockSymbol, buyer_broker AS buyerMemberId, seller_broker AS sellerMemberId, kitta AS contractQuantity, rate AS contractRate, amount AS contractAmount, trade_date AS businessDate FROM floorsheet_contracts WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0 ORDER BY contract_no DESC LIMIT ? OFFSET ?`).all(fallbackDt, size, offset);
+          if (dbRows.length > 0) {
+            raw = dbRows;
+            feedSource = `LEDGER_DB (${fallbackDt})`;
+          }
+        }
+      } catch (_) {}
+    }
 
     res.json({
       success: true,
       isMockData: false,
-      source: 'LIVE - NEPSE NOTS API',
+      source: feedSource,
       totalPages: result?.floorsheets?.totalPages || result?.totalPages || 1,
       totalElements: result?.floorsheets?.totalElements || result?.totalElements || raw.length,
       data: raw.map(f => ({
@@ -17223,36 +17296,42 @@ const server = app.listen(PORT, '0.0.0.0', () => {
           console.log('[warm-cache] Market data pre-fetched into cache');
         }
 
-        // Continuously collect live tick-by-tick snapshots (Sub-File A2) during open trading hours
+        // Continuously collect fresh live tick-by-tick snapshots (Sub-File A2) during open trading hours
         if (status.isOpen) {
           try {
-            let liveList = getCache('today-prices');
-            if (!Array.isArray(liveList) || liveList.length === 0) {
-              const market = await Promise.race([
-                nepseManager.getLiveOrClosingMarket(),
-                new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 4500))
-              ]).catch(() => null);
-              if (market && Array.isArray(market.data) && market.data.length > 50) {
-                liveList = market.data.map(item => {
-                  const sym = item.symbol;
-                  const ltp = Number(item.lastTradedPrice || item.closePrice || 0);
-                  const prevClose = Number(item.previousClose || item.previousDayClosePrice || item.prevClose || ltp);
-                  return {
-                    symbol: sym,
-                    ltp,
-                    open: Number(item.openPrice || item.open || ltp),
-                    high: Number(item.highPrice || item.high || ltp),
-                    low: Number(item.lowPrice || item.low || ltp),
-                    prevClose,
-                    volume: Number(item.totalTradeQuantity || item.totalTradedQuantity || item.volume || 0),
-                    turnover: Number(item.totalTradeValue || item.totalTradedValue || item.turnover || 0),
-                  };
-                }).filter(s => s.symbol && s.ltp > 0);
-              } else {
-                const meroCached = getCache('internal-mero-market-summary');
-                if (Array.isArray(meroCached?.stocks) && meroCached.stocks.length > 0) {
-                  liveList = meroCached.stocks;
-                }
+            let liveList = [];
+            const market = await Promise.race([
+              nepseManager.getLiveOrClosingMarket(),
+              new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 4500))
+            ]).catch(() => null);
+            if (market && Array.isArray(market.data) && market.data.length > 50) {
+              liveList = market.data.map(item => {
+                const sym = item.symbol;
+                const ltp = Number(item.lastTradedPrice || item.closePrice || 0);
+                const prevClose = Number(item.previousClose || item.previousDayClosePrice || item.prevClose || ltp);
+                return {
+                  symbol: sym,
+                  ltp,
+                  open: Number(item.openPrice || item.open || ltp),
+                  high: Number(item.highPrice || item.high || ltp),
+                  low: Number(item.lowPrice || item.low || ltp),
+                  prevClose,
+                  volume: Number(item.totalTradeQuantity || item.totalTradedQuantity || item.volume || 0),
+                  turnover: Number(item.totalTradeValue || item.totalTradedValue || item.turnover || 0),
+                  trades: Number(item.totalTrades || item.totalTransactions || 0),
+                  businessDate: status.dateIso || getNptDateIso(),
+                  source: 'live'
+                };
+              }).filter(s => s.symbol && s.ltp > 0);
+              if (liveList.length > 0) {
+                setCache('market-live-fast', { isOpen: true, data: liveList }, 15000);
+                setCache('today-prices', liveList, 20000);
+              }
+            } else {
+              const meroFresh = await fetchInternalMeroMarketSummary().catch(() => null);
+              if (Array.isArray(meroFresh?.stocks) && meroFresh.stocks.length > 0) {
+                liveList = meroFresh.stocks.map(s => ({ ...s, businessDate: status.dateIso || getNptDateIso() }));
+                setCache('today-prices', liveList, 20000);
               }
             }
             if (Array.isArray(liveList) && liveList.length > 0) {

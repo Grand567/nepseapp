@@ -282,11 +282,12 @@ function StockBrokerAnalysisTabInner({
             : (Array.isArray(resSm?.dailyFlow) ? resSm.dailyFlow : []));
 
       const combinedFlowMap = new Map();
+      // Local 5D subfile seeds first, then authoritative remote flows overwrite matching dates
       localFlow.forEach(f => {
         if (f?.date) combinedFlowMap.set(f.date, f);
       });
       rawRemoteFlow.forEach(f => {
-        if (f?.date && !combinedFlowMap.has(f.date)) {
+        if (f?.date) {
           const topB = f.topBuyer || f.topAccumulator;
           const topS = f.topSeller || f.topDistributor;
           const bQty = Number(topB?.buyQty || topB?.netQty || 0);

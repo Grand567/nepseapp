@@ -31,6 +31,7 @@ import { calculateStealthAccumulationScore, detectSyndicateCluster, getBrokerNam
 import { sortNewsByNepseImpact, deduplicateNews, sortNews } from '../utils/newsImpactScorer';
 import sebonPipelineData from '../data/sebonPipelineData.json';
 import latestBrokerMatrix from '../data/broker_matrix_latest.json';
+import { isSessionPayloadFresh } from '../utils/sessionFreshness';
 import { DataTable, InfoBanner, Insight, NoData, SourceBar, Spinner, TableSkeleton, StatCard, TimeframeFilterBar, StockSearchSelect, type ColDef } from './ui';
 import BrokerSmartFlowTracker from './BrokerSmartFlowTracker';
 
@@ -1170,7 +1171,7 @@ export function TopPerformersService({
     let cancelled = false;
     loadData(timeframe, () => cancelled);
     return () => { cancelled = true; };
-  }, [type, timeframe, activeDate]);
+  }, [type, timeframe, activeDate, propStocks]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -2350,9 +2351,9 @@ export function SectorHeatmapService({
     try {
       const hasMatchingProps = Array.isArray(propStocks) && propStocks.length > 20;
       const cached = activeDate ? null : getCachedStocks();
-      let rawStocks = (activeDate && hasMatchingProps)
-        ? propStocks
-        : (!activeDate && cached && cached.length > 20 ? cached : null);
+      let rawStocks = !activeDate
+        ? (hasMatchingProps ? propStocks : (cached && cached.length > 20 ? cached : null))
+        : null;
       if (!rawStocks) {
         const res = await Promise.race([
           loadNepseData(activeDate),
@@ -3105,9 +3106,10 @@ export function BrokerHeatmapService({
       );
 
       const isAllSector = !activeSector || activeSector === 'ALL';
+      const isFreshMatrixSeed = Boolean(latestBrokerMatrix && Array.isArray((latestBrokerMatrix as any)?.matrix) && (latestBrokerMatrix as any).matrix.length > 0 && isSessionPayloadFresh(latestBrokerMatrix));
       if (isAlphabeticalBug) {
-        if (!activeDate && isAllSector && latestBrokerMatrix && Array.isArray((latestBrokerMatrix as any)?.matrix) && (latestBrokerMatrix as any).matrix.length > 0) {
-          setData(latestBrokerMatrix);
+        if (!activeDate && isAllSector && isFreshMatrixSeed) {
+          setData(latestBrokerMatrix as any);
           setIsBundledFallback(activeTf !== '1D');
         } else if (Array.isArray(d?.matrix) && d.matrix.length > 0) {
           setData(d);
@@ -3119,8 +3121,8 @@ export function BrokerHeatmapService({
       } else if (Array.isArray(d?.matrix) && d.matrix.length > 0) {
         setData(d);
         setIsBundledFallback(false);
-      } else if (!activeDate && isAllSector && latestBrokerMatrix && Array.isArray((latestBrokerMatrix as any)?.matrix)) {
-        setData(latestBrokerMatrix);
+      } else if (!activeDate && isAllSector && isFreshMatrixSeed) {
+        setData(latestBrokerMatrix as any);
         setIsBundledFallback(activeTf !== '1D');
       } else if (d && (d.matrix || d.topBrokers)) {
         setData(d);
@@ -3131,8 +3133,9 @@ export function BrokerHeatmapService({
       }
     } catch (_) {
       if (seq !== heatmapLoadSeqRef.current) return;
-      if (!activeDate && (!activeSector || activeSector === 'ALL') && latestBrokerMatrix && Array.isArray((latestBrokerMatrix as any)?.matrix)) {
-        setData(latestBrokerMatrix);
+      const isFreshMatrixFallback = Boolean(latestBrokerMatrix && Array.isArray((latestBrokerMatrix as any)?.matrix) && isSessionPayloadFresh(latestBrokerMatrix));
+      if (!activeDate && (!activeSector || activeSector === 'ALL') && isFreshMatrixFallback) {
+        setData(latestBrokerMatrix as any);
         setIsBundledFallback(activeTf !== '1D');
       } else if (activeDate || (activeSector && activeSector !== 'ALL')) {
         setData({ businessDate: activeDate, matrix: [], availableDates: availableTradingDates });
@@ -3964,8 +3967,8 @@ export function BrokerFavouritesService({
       const heatmapRes = await fetchBrokerHeatmap({ days: tfDays, date: activeDate }).catch(() => null);
       let heatmapData = heatmapRes?.data || heatmapRes;
       if (!Array.isArray(heatmapData?.matrix) || heatmapData.matrix.length === 0) {
-        if (!activeDate && latestBrokerMatrix && Array.isArray((latestBrokerMatrix as any)?.matrix)) {
-          heatmapData = latestBrokerMatrix;
+        if (!activeDate && latestBrokerMatrix && Array.isArray((latestBrokerMatrix as any)?.matrix) && isSessionPayloadFresh(latestBrokerMatrix)) {
+          heatmapData = latestBrokerMatrix as any;
         }
       }
       const matrix = heatmapData?.matrix || [];
@@ -5782,22 +5785,29 @@ export function MarketDepthService({ initialSymbol = 'NABIL', stocks = [] }: { i
     '2Y/All': 500,
   };
 
-  const loadDepth = async (sym: string) => {
+  const loadDepth = async (sym: string, silent = false) => {
     if (!sym) return;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const res = await Promise.race([
         fetchMarketDepth(sym),
-        new Promise<any>((resolve) => setTimeout(() => resolve({ bids: [], asks: [] }), 4000))
+        new Promise<any>((resolve) => setTimeout(() => resolve(null), 12000))
       ]);
-      const data = res?.data || res || {};
-      setDepthData(data);
+      const data = res?.data || res;
+      if (data && (Array.isArray(data.bids) || Array.isArray(data.asks))) {
+        setDepthData(prev => (prev && !prev.isFallback && data.isFallback) ? prev : data);
+      }
     } catch (_) {}
-    setLoading(false);
+    if (!silent) setLoading(false);
   };
 
   useEffect(() => {
-    loadDepth(symbol);
+    loadDepth(symbol, false);
+    if (!symbol) return;
+    const pollId = setInterval(() => {
+      loadDepth(symbol, true);
+    }, 5000);
+    return () => clearInterval(pollId);
   }, [symbol]);
 
   const handleHorizonClick = async (hId: HorizonType) => {

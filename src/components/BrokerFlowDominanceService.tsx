@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Users, Crown, ArrowLeftRight, Search, RefreshCw, TrendingUp, TrendingDown, Shield, ShieldCheck, Eye, Target, LayoutGrid, List, X, ChevronRight, BarChart3, ExternalLink, Download, Share2, Copy, Check, Globe, Building2, Flame } from 'lucide-react';
 import { loadNepseData, fetchFloorSheet, fetchRealFloorsheet, getCachedRealBrokerAnalysis, fetchMarketWideBrokerSummaryMap, fetchAvailableTradingDates } from '../utils/liveData';
 import { isNepseTradingDay, formatNptDateIso, isMarketOpen, latestTradingSession } from '../utils/nepseCalendar';
+import { isSessionPayloadFresh } from '../utils/sessionFreshness';
 import { fetchBrokerAnalysis, fetchBrokerHeatmap, fetchBrokerHoldings } from '../utils/servicesApi';
 import { exportMarketBrokerSurveillance } from '../utils/floorsheetExport';
 import { StatCard, InfoBanner, Insight, Spinner, TimeframeFilterBar } from './ui';
@@ -181,7 +182,11 @@ export function BrokerFlowDominanceService({
   const [smartMoneyFilter, setSmartMoneyFilter] = useState<'ALL' | 'ACCUMULATION' | 'TRAP' | 'RETAIL'>('ALL');
   const [stocks, setStocks] = useState<any[]>([]);
   const [floorsheet, setFloorsheet] = useState<any[]>([]);
-  const [heatmapData, setHeatmapData] = useState<any>(() => (!initialDateProp && latestBrokerMatrix ? latestBrokerMatrix : null));
+  const [heatmapData, setHeatmapData] = useState<any>(() => (
+    !initialDateProp && latestBrokerMatrix && isSessionPayloadFresh(latestBrokerMatrix)
+      ? latestBrokerMatrix
+      : null
+  ));
   const [fetchedDates, setFetchedDates] = useState<string[]>([]);
   const [selectedBrokerModal, setSelectedBrokerModal] = useState<BrokerStat | null>(null);
   const [selectedTop10BrokerId, setSelectedTop10BrokerId] = useState<string>('58');
@@ -705,9 +710,9 @@ export function BrokerFlowDominanceService({
     try {
       let hmResolved = false;
 
-      // Instant baseline for Latest 1D when no date filter is active
-      if (days === 1 && !effDate && !targetFrom && !targetTo && latestBrokerMatrix && Array.isArray((latestBrokerMatrix as any)?.matrix)) {
-        setHeatmapData(latestBrokerMatrix);
+      // Only use bundled matrix immediately if its businessDate is already current and heatmap state isn't yet loaded
+      if (days === 1 && !effDate && !targetFrom && !targetTo && !heatmapData && latestBrokerMatrix && Array.isArray((latestBrokerMatrix as any)?.matrix) && isSessionPayloadFresh(latestBrokerMatrix)) {
+        setHeatmapData(latestBrokerMatrix as any);
         hmResolved = true;
       }
 
@@ -760,9 +765,9 @@ export function BrokerFlowDominanceService({
                 scrips: found.scrips || prev.scrips
               };
             });
-          } else if (!effDate && !hmResolved && latestBrokerMatrix && Array.isArray((latestBrokerMatrix as any)?.matrix)) {
+          } else if (!effDate && !hmResolved && latestBrokerMatrix && Array.isArray((latestBrokerMatrix as any)?.matrix) && isSessionPayloadFresh(latestBrokerMatrix)) {
             hmResolved = true;
-            setHeatmapData(latestBrokerMatrix);
+            setHeatmapData(latestBrokerMatrix as any);
           }
           return hmData;
         })
@@ -4815,8 +4820,11 @@ export function BrokerFlowDominanceService({
                           const netKitta = sc.netQty != null ? sc.netQty : (buyKitta - sellKitta);
                           const bNorm = String(selectedBrokerModal.brokerId || '').replace(/^0+/, '');
                           const sSym = String(sc.symbol || '').toUpperCase().trim();
-                          const fBroker = Array.isArray((latestBrokerMatrix as any)?.matrix)
-                            ? (latestBrokerMatrix as any).matrix.find((bm: any) => String(bm.broker || bm.id || '').replace(/^0+/, '') === bNorm)
+                          const fallbackMatrix = Array.isArray(heatmapData?.matrix)
+                            ? heatmapData.matrix
+                            : (isSessionPayloadFresh(latestBrokerMatrix) ? (latestBrokerMatrix as any)?.matrix : []);
+                          const fBroker = Array.isArray(fallbackMatrix)
+                            ? fallbackMatrix.find((bm: any) => String(bm.broker || bm.id || '').replace(/^0+/, '') === bNorm)
                             : null;
                           const fScrip = fBroker?.topAccumulation?.find((fs: any) => String(fs.symbol).toUpperCase() === sSym)
                             || fBroker?.scrips?.find((fs: any) => String(fs.symbol).toUpperCase() === sSym);

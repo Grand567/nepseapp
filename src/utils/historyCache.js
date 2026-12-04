@@ -65,11 +65,11 @@ if (Array.isArray(nepseIndexBaseline) && nepseIndexBaseline.length > 0) {
   memHistCache.set('NEPSE INDEX', nepseIndexBaseline);
 }
 
-// Pre-seed in-memory fundamentals cache synchronously from verified baseline
+// Pre-seed in-memory fundamentals cache from bundled baseline (flagged so live fetch can refresh once)
 if (latestFundamentals && typeof latestFundamentals === 'object') {
   for (const [sym, fund] of Object.entries(latestFundamentals)) {
     if (sym && fund) {
-      memFundCache.set(sym.toUpperCase(), fund);
+      memFundCache.set(sym.toUpperCase(), { ...fund, _isBundledBaseline: true });
     }
   }
 }
@@ -469,7 +469,7 @@ export function getCachedStockFundamentals(sym) {
   } catch (_) {}
 
   if (latestFundamentals && latestFundamentals[key]) {
-    const f = latestFundamentals[key];
+    const f = { ...latestFundamentals[key], _isBundledBaseline: true };
     memFundCache.set(key, f);
     return f;
   }

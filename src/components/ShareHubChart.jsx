@@ -330,11 +330,16 @@ export default function ShareHubChart({
     };
   }, [symbol, history]);
 
+  // Keep rawHistory in ref so live price ticks do not tear down and restart the 15s intraday poller
+  const rawHistoryRef = useRef(rawHistory);
+  useEffect(() => { rawHistoryRef.current = rawHistory; }, [rawHistory]);
+
   // Autonomous Intraday Fetch
   useEffect(() => {
     if (activeTf !== '1D') return;
 
-    const hasIntradayInHistory = Array.isArray(rawHistory) && rawHistory.length > 2 && !rawHistory.some(pt => pt?.isSessionAnchor) && rawHistory.some(pt => {
+    const curRawHistory = rawHistoryRef.current;
+    const hasIntradayInHistory = Array.isArray(curRawHistory) && curRawHistory.length > 2 && !curRawHistory.some(pt => pt?.isSessionAnchor) && curRawHistory.some(pt => {
       const timeStr = String(pt.time || pt.date || '');
       if (/\d{1,2}:\d{2}/.test(timeStr)) return true;
       if (pt.timestamp && pt.timestamp > 1e8) {
@@ -345,14 +350,14 @@ export default function ShareHubChart({
     });
 
     if (hasIntradayInHistory) {
-      setIntradayData(rawHistory);
+      setIntradayData(curRawHistory);
       setLoading(false);
       return;
     }
 
     let isMounted = true;
     const reqId = ++intradayReqRef.current;
-    if (rawHistory.length === 0) setLoading(true);
+    if (!curRawHistory || curRawHistory.length === 0) setLoading(true);
 
     async function loadIntraday(forceRefresh = false) {
       try {
@@ -374,18 +379,17 @@ export default function ShareHubChart({
     }
 
     loadIntraday(false);
-    const pollInterval = isMarketOpen()
-      ? setInterval(() => {
-          if (isMounted && isMarketOpen()) {
-            loadIntraday(true);
-          }
-        }, 15000)
-      : null;
+    // Keep checking market status inside interval so pre-open mounts auto-start ticking at 11:00 AM NPT
+    const pollInterval = setInterval(() => {
+      if (isMounted && isMarketOpen()) {
+        loadIntraday(true);
+      }
+    }, 15000);
     return () => {
       isMounted = false;
-      if (pollInterval) clearInterval(pollInterval);
+      clearInterval(pollInterval);
     };
-  }, [activeTf, symbol, rawHistory]);
+  }, [activeTf, symbol]);
 
   const activeDataset = useMemo(() => {
     if (activeTf === '1D') {

@@ -92,8 +92,8 @@ function saveSnapshot(data) {
         inferredDate = String(nep.generatedTime).slice(0, 10);
       }
     }
-    if (!inferredDate && (data?.indices || data?.todayPrices || data?.summary)) {
-      inferredDate = new Date(Date.now() + (5 * 60 + 45) * 60 * 1000).toISOString().slice(0, 10);
+    if (!inferredDate && (data?.todayPrices || data?.summary) && getDetailedMarketStatus()?.isOpen) {
+      inferredDate = formatNptDateIso(new Date());
     }
     const merged = {
       ...existing,
@@ -102,7 +102,7 @@ function saveSnapshot(data) {
       timestamp: Date.now(),
       savedAt: new Date().toISOString()
     };
-    fs.writeFileSync(SNAPSHOT_FILE, JSON.stringify(merged, null, 2), 'utf8');
+    fs.promises.writeFile(SNAPSHOT_FILE, JSON.stringify(merged), 'utf8').catch(() => {});
   } catch (err) {
     console.warn('[nepse-manager] Failed to persist market snapshot:', err.message);
   }
@@ -125,9 +125,12 @@ export class UnifiedNepseClient {
     this.nepseman = new NepsemanClient();
     this.rumess = new RumessNepse();
     
-    // Explicitly enforce TLS settings on rumess client
+    // Explicitly enforce TLS settings and bounded 7.5s timeout (avoid BaseNepse 100s hang) on rumess client
     try {
       this.rumess.setTLSVerification(false);
+      if (this.rumess?.client?.defaults) {
+        this.rumess.client.defaults.timeout = 7500;
+      }
     } catch (_) {}
 
     // Primary engine: nepseman-api (working WASM-powered client)
@@ -1430,11 +1433,15 @@ export class UnifiedNepseClient {
   }
 
   async getMarketDepth(symbol, force) {
+    const withDepthTimeout = (fn) => Promise.race([
+      Promise.resolve().then(fn),
+      new Promise((_, reject) => setTimeout(() => reject(new Error(`getMarketDepth ${symbol} timeout (4500ms)`)), 4500))
+    ]);
     try {
-      return await this.executeWithBackoff(() => this.nepseman.marketDepth(symbol), `getMarketDepth ${symbol} (Nepseman)`);
+      return await this.executeWithBackoff(() => withDepthTimeout(() => this.nepseman.marketDepth(symbol)), `getMarketDepth ${symbol} (Nepseman)`, 0);
     } catch (e1) {
       try {
-        return await this.rumess.getMarketDepth(symbol, force);
+        return await this.executeWithBackoff(() => withDepthTimeout(() => this.rumess.getMarketDepth(symbol, force)), `getMarketDepth ${symbol} (Rumess)`, 0);
       } catch (_) {}
       throw e1;
     }

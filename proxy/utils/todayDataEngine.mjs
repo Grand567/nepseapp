@@ -634,20 +634,31 @@ export function initTodayTickStream(targetDate = null) {
 }
 
 export function readTodayStaticAnalytics() {
-  if (_cachedStaticAnalytics) return _cachedStaticAnalytics;
+  const mkt = getDetailedMarketStatus();
+  const expectedSession = latestTradingSession(new Date(), !mkt.isOpen);
+  if (_cachedStaticAnalytics && (!_cachedStaticAnalytics.session_date || _cachedStaticAnalytics.session_date >= expectedSession)) {
+    return _cachedStaticAnalytics;
+  }
+  _cachedStaticAnalytics = null;
   if (fs.existsSync(TODAY_STATIC_ANALYTICS_GZ)) {
     try {
       const gz = fs.readFileSync(TODAY_STATIC_ANALYTICS_GZ);
       const unzipped = zlib.gunzipSync(gz).toString('utf8');
-      _cachedStaticAnalytics = JSON.parse(unzipped);
-      return _cachedStaticAnalytics;
+      const parsed = JSON.parse(unzipped);
+      if (parsed?.session_date && parsed.session_date >= expectedSession) {
+        _cachedStaticAnalytics = parsed;
+        return _cachedStaticAnalytics;
+      }
     } catch (_) {}
   }
   if (fs.existsSync(TODAY_STATIC_ANALYTICS_JSON)) {
     try {
       const raw = fs.readFileSync(TODAY_STATIC_ANALYTICS_JSON, 'utf8');
-      _cachedStaticAnalytics = JSON.parse(raw);
-      return _cachedStaticAnalytics;
+      const parsed = JSON.parse(raw);
+      if (parsed?.session_date && parsed.session_date >= expectedSession) {
+        _cachedStaticAnalytics = parsed;
+        return _cachedStaticAnalytics;
+      }
     } catch (_) {}
   }
   return compileTodayStaticAnalytics();
@@ -717,10 +728,22 @@ function upsertTickEntry(stream, sym, tickPayload, nowIso) {
   const dayRangePct = (high - low) > 0 ? Number((((ltp - low) / (high - low)) * 100).toFixed(1)) : 50;
 
   // Level-2 Depth compilation
-  const bids = Array.isArray(tickPayload.bids) ? tickPayload.bids : (prevTick.level2_depth?.bids || []);
-  const asks = Array.isArray(tickPayload.asks) ? tickPayload.asks : (prevTick.level2_depth?.asks || []);
-  const totalBuyQty = bids.reduce((acc, b) => acc + (b.qty || 0), 0);
-  const totalSellQty = asks.reduce((acc, a) => acc + (a.qty || 0), 0);
+  const rawBids = Array.isArray(tickPayload.bids) ? tickPayload.bids : (prevTick.level2_depth?.bids || []);
+  const rawAsks = Array.isArray(tickPayload.asks) ? tickPayload.asks : (prevTick.level2_depth?.asks || []);
+  const bids = rawBids.map((b) => ({
+    ...b,
+    price: Number(b.price || b.orderBookOrderPrice || b.rate || 0),
+    qty: Number(b.qty ?? b.quantity ?? 0),
+    orders: Number(b.orders ?? b.orderCount ?? 1)
+  }));
+  const asks = rawAsks.map((a) => ({
+    ...a,
+    price: Number(a.price || a.orderBookOrderPrice || a.rate || 0),
+    qty: Number(a.qty ?? a.quantity ?? 0),
+    orders: Number(a.orders ?? a.orderCount ?? 1)
+  }));
+  const totalBuyQty = Number(tickPayload.totalBidQty || tickPayload.total_buy_qty || 0) || bids.reduce((acc, b) => acc + (b.qty || 0), 0);
+  const totalSellQty = Number(tickPayload.totalAskQty || tickPayload.total_sell_qty || 0) || asks.reduce((acc, a) => acc + (a.qty || 0), 0);
   const depthTot = totalBuyQty + totalSellQty;
   const orderBookImbalancePct = depthTot > 0 ? Number((((totalBuyQty - totalSellQty) / depthTot) * 100).toFixed(1)) : 0;
 
@@ -729,15 +752,30 @@ function upsertTickEntry(stream, sym, tickPayload, nowIso) {
   const spreadNpr = Number(Math.max(0, bestAsk - bestBid).toFixed(1));
   const spreadBps = ltp > 0 ? Number(((spreadNpr / ltp) * 10000).toFixed(1)) : 0;
 
-  // Contracts Stream
+  // Contracts Stream (deduplicated by contractId)
   const incomingContracts = Array.isArray(tickPayload.contracts) ? tickPayload.contracts : [];
   const existingContracts = prevTick.recent_contract_stream || [];
-  const updatedContracts = [...incomingContracts, ...existingContracts]
-    .slice(0, 25)
-    .map(c => ({
+  const seenContractIds = new Set();
+  const mergedContracts = [];
+  for (const c of [...incomingContracts, ...existingContracts]) {
+    if (!c || typeof c !== 'object') continue;
+    const cid = String(c.contractId || c.contractNo || c.id || '').trim();
+    if (cid) {
+      if (seenContractIds.has(cid)) continue;
+      seenContractIds.add(cid);
+    }
+    const q = Number(c.qty ?? c.quantity ?? c.contractQuantity ?? 0);
+    mergedContracts.push({
       ...c,
-      trade_type: c.qty >= 1000 ? 'Whale' : c.qty >= 500 ? 'Institutional' : 'Retail'
-    }));
+      symbol: c.symbol || c.stockSymbol || sym,
+      qty: q,
+      quantity: q,
+      rate: Number(c.rate ?? c.contractRate ?? 0),
+      trade_type: q >= 1000 ? 'Whale' : q >= 500 ? 'Institutional' : 'Retail'
+    });
+    if (mergedContracts.length >= 25) break;
+  }
+  const updatedContracts = mergedContracts;
 
   stream.ticks[sym] = {
     symbol: sym,
@@ -795,6 +833,56 @@ export function ingestLiveTick(symbol, tickPayload) {
   if (!sym) return;
 
   upsertTickEntry(stream, sym, tickPayload || {}, new Date().toISOString());
+  scheduleTickStreamFlush(stream);
+}
+
+export function ingestLiveMarketDepth(symbol, depthData = {}, _sessionDate = null) {
+  const sym = String(symbol || '').toUpperCase().trim();
+  if (!sym || !depthData || typeof depthData !== 'object') return;
+  const stream = readTodayTickStream();
+  upsertTickEntry(stream, sym, {
+    bids: Array.isArray(depthData.bids) ? depthData.bids : [],
+    asks: Array.isArray(depthData.asks) ? depthData.asks : [],
+    totalBidQty: depthData.totalBidQty ?? depthData.total_buy_qty,
+    totalAskQty: depthData.totalAskQty ?? depthData.total_sell_qty,
+    ...(depthData.ltp ? { ltp: depthData.ltp } : {}),
+  }, new Date().toISOString());
+  scheduleTickStreamFlush(stream);
+}
+
+export function ingestLiveFloorsheetContracts(symbol, contracts = [], _sessionDate = null) {
+  const sym = String(symbol || '').toUpperCase().trim();
+  if (!sym || !Array.isArray(contracts) || contracts.length === 0) return;
+  const stream = readTodayTickStream();
+  const prevIds = new Set(
+    (stream.ticks[sym]?.recent_contract_stream || [])
+      .map((c) => String(c?.contractId || c?.contractNo || c?.id || '').trim())
+      .filter(Boolean)
+  );
+  const normalized = contracts.slice(0, 25).map((c) => {
+    const qty = Number(c.qty ?? c.quantity ?? c.contractQuantity ?? 0);
+    const rate = Number(c.rate ?? c.contractRate ?? 0);
+    const cid = String(c.contractId || c.contractNo || c.id || '').trim();
+    return {
+      contractId: cid,
+      symbol: sym,
+      buyerBroker: String(c.buyerBroker || c.buyerMemberId || c.buyer || ''),
+      sellerBroker: String(c.sellerBroker || c.sellerMemberId || c.seller || ''),
+      qty,
+      quantity: qty,
+      rate,
+      amount: Number(c.amount ?? c.contractAmount ?? (qty * rate) ?? 0),
+      tradeTime: c.tradeTime || c.trade_time || '',
+    };
+  });
+  const freshOnly = normalized.filter((c) => !c.contractId || !prevIds.has(c.contractId));
+  if (freshOnly.length === 0 && stream.ticks[sym]?.recent_contract_stream?.length > 0) return;
+
+  const latestRate = freshOnly[0]?.rate || normalized[0]?.rate || 0;
+  upsertTickEntry(stream, sym, {
+    ...(latestRate > 0 ? { ltp: latestRate } : {}),
+    contracts: freshOnly.length > 0 ? freshOnly : normalized,
+  }, new Date().toISOString());
   scheduleTickStreamFlush(stream);
 }
 

@@ -819,6 +819,25 @@ export async function runPostMarketCloseAnalysis(force = false) {
 
     if (brokerLedgerVerifiedCount > 0 && validContractVerifiedCount >= 1000) {
       lastPostMarketSessionAnalyzed = targetDate;
+      if (!IS_RENDER_CONSTRAINED) {
+        try {
+          const [{ exportLedgerSnapshotGzAsync }, { isR2Configured, uploadLedgerSnapshotToR2 }] = await Promise.all([
+            import('./db/ledgerStore.js'),
+            import('./utils/cloudFloorsheetVault.mjs'),
+          ]);
+          if (isR2Configured()) {
+            const exportedPath = await exportLedgerSnapshotGzAsync();
+            const gzCandidate = typeof exportedPath === 'string' && exportedPath.endsWith('.gz')
+              ? exportedPath
+              : path.join(__dirname, 'data', 'drabyashree_ledger.db.gz');
+            if (fs.existsSync(gzCandidate)) {
+              await uploadLedgerSnapshotToR2(gzCandidate).catch(() => {});
+            }
+          }
+        } catch (r2UpErr) {
+          console.warn('[Post-Market Worker] R2 SQLite snapshot auto-upload notice:', r2UpErr?.message || r2UpErr);
+        }
+      }
     } else {
       console.warn(`[Post-Market Worker] Deferring session lock for ${targetDate}: broker_ledger=${brokerLedgerVerifiedCount}, validContracts=${validContractVerifiedCount} — retry enabled.`);
     }

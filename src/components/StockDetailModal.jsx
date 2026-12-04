@@ -44,8 +44,10 @@ import {
   getCachedRealFloorsheet,
   getCachedStockFundamentals,
   getProxyBase,
-  getLastDataUpdateTime
+  getLastDataUpdateTime,
+  subscribeToFloorsheetStream
 } from '../utils/liveData';
+import { useTodayLiveTickStream } from '../utils/localLedgerManager';
 import { fetchStockSnapshot, getSnapshotCache } from '../services/stockSnapshot';
 import { fetchNepseIntradayGraph, fetchCompanyQuarterlyReports, fetchMarketNews } from '../utils/servicesApi';
 import { getCorporateAlertForSymbol } from '../services/merolaganiNewsService.js';
@@ -1652,10 +1654,12 @@ export default function StockDetailModal({
   const brokerDaysRef = useRef(brokerDays);
   const brokerDateRef = useRef(brokerDate);
   const floorsheetRef = useRef(realFloorsheet);
+  const floorsheetDateRef = useRef(floorsheetDate);
   const activeSymbolRef = useRef(initialSym);
   useEffect(() => { brokerDaysRef.current = brokerDays; }, [brokerDays]);
   useEffect(() => { brokerDateRef.current = brokerDate; }, [brokerDate]);
   useEffect(() => { floorsheetRef.current = realFloorsheet; }, [realFloorsheet]);
+  useEffect(() => { floorsheetDateRef.current = floorsheetDate; }, [floorsheetDate]);
   const [liveQuote, setLiveQuote] = useState(null);
   const [clockTime, setClockTime] = useState(() => getDetailedMarketStatus().nptTime);
   const [quarterlyReports, setQuarterlyReports] = useState([]);
@@ -1708,6 +1712,90 @@ export default function StockDetailModal({
     }
     return null;
   }, [stock, allStocks]);
+
+  // Real-time Push SSE Subscriptions for Live Trading Hours (0ms push for Quote, L2 Depth & Floorsheet Tape)
+  const { quote: sseQuote, depth: sseDepth, recentTrades: sseTrades } = useTodayLiveTickStream(
+    isMarketOpen() ? (resolvedStock?.symbol || initialSym) : null
+  );
+  useEffect(() => {
+    if (!isMarketOpen() || !sseQuote || !(Number(sseQuote.ltp) > 0)) return;
+    setLiveQuote(prev => {
+      const ltp = Number(sseQuote.ltp);
+      if (prev && prev.ltp === ltp && prev.volume === Number(sseQuote.total_volume || 0) && prev.high === Number(sseQuote.high || ltp) && prev.low === Number(sseQuote.low || ltp)) {
+        return prev;
+      }
+      return {
+        ...(prev || {}),
+        symbol: resolvedStock?.symbol || initialSym,
+        ltp,
+        closePrice: ltp,
+        open: Number(sseQuote.open || prev?.open || ltp),
+        high: Number(sseQuote.high || prev?.high || ltp),
+        low: Number(sseQuote.low || prev?.low || ltp),
+        previousClose: Number(sseQuote.prev_close || prev?.previousClose || ltp),
+        change: Number(sseQuote.point_change ?? prev?.change ?? 0),
+        pChange: Number(sseQuote.p_change ?? prev?.pChange ?? 0),
+        volume: Number(sseQuote.total_volume ?? prev?.volume ?? 0),
+        turnover: Number(sseQuote.total_turnover ?? prev?.turnover ?? 0),
+        trades: Number(sseQuote.total_trades ?? prev?.trades ?? 0),
+        source: 'sse_live_tick',
+        lastUpdatedMs: Date.now()
+      };
+    });
+  }, [sseQuote, resolvedStock?.symbol, initialSym]);
+
+  useEffect(() => {
+    if (!isMarketOpen() || !sseDepth || (!Array.isArray(sseDepth.bids) && !Array.isArray(sseDepth.asks))) return;
+    if ((sseDepth.bids?.length || 0) === 0 && (sseDepth.asks?.length || 0) === 0) return;
+    setRealMarketDepth(prev => ({
+      ...(prev || {}),
+      symbol: resolvedStock?.symbol || initialSym,
+      bids: sseDepth.bids || [],
+      asks: sseDepth.asks || [],
+      totalBidQty: Number(sseDepth.total_buy_qty || 0),
+      totalAskQty: Number(sseDepth.total_sell_qty || 0),
+      obir: Number(((sseDepth.order_book_imbalance_pct || 0) / 100).toFixed(4)),
+      spread: Number(sseDepth.spread_npr || 0),
+      isOffMarket: false,
+      isFallback: false,
+      source: 'sse_live_depth',
+      fetchedAt: new Date().toISOString()
+    }));
+  }, [sseDepth, resolvedStock?.symbol, initialSym]);
+
+  useEffect(() => {
+    const sym = resolvedStock?.symbol || initialSym;
+    if (!sym || !isMarketOpen() || floorsheetDate) return;
+    return subscribeToFloorsheetStream(sym, (incomingContracts) => {
+      if (!Array.isArray(incomingContracts) || incomingContracts.length === 0) return;
+      setRealFloorsheet(prev => {
+        const existing = prev?.rows || [];
+        const seen = new Set(existing.map(r => String(r.contractId || r.contractNo)));
+        const fresh = incomingContracts.filter(r => {
+          const cid = String(r.contractId || r.contractNo || r.id || '').trim();
+          return cid ? !seen.has(cid) : false;
+        });
+        if (fresh.length === 0) return prev;
+        const mergedRows = [...fresh, ...existing];
+        const freshQty = fresh.reduce((sum, r) => sum + Number(r.qty || r.quantity || r.contractQuantity || 0), 0);
+        const freshAmt = fresh.reduce((sum, r) => sum + Number(r.amount || r.contractAmount || (Number(r.qty || r.quantity || 0) * Number(r.rate || r.contractRate || 0))), 0);
+        const prevBulk = Array.isArray(prev?.bulkTransactions) ? prev.bulkTransactions : [];
+        const freshBulk = fresh.filter(r => Number(r.qty || r.quantity || r.contractQuantity || 0) >= 1000 || Number(r.amount || r.contractAmount || 0) >= 500000);
+        return {
+          ...(prev || {}),
+          rows: mergedRows,
+          trades: mergedRows,
+          totalElements: Number(prev?.totalElements || existing.length) + fresh.length,
+          totalTrades: Number(prev?.totalTrades || prev?.totalElements || existing.length) + fresh.length,
+          totalQty: Number(prev?.totalQty || prev?.totalQuantity || 0) + freshQty,
+          totalQuantity: Number(prev?.totalQuantity || prev?.totalQty || 0) + freshQty,
+          totalAmount: +(Number(prev?.totalAmount || 0) + freshAmt).toFixed(2),
+          bulkTransactions: [...freshBulk, ...prevBulk].slice(0, 100),
+          source: 'sse_live_floorsheet'
+        };
+      });
+    });
+  }, [resolvedStock?.symbol, initialSym, floorsheetDate]);
 
   // Sync watchlist status dynamically
   useEffect(() => {
@@ -1804,7 +1892,7 @@ export default function StockDetailModal({
           activeTab === 'floorsheet' ||
           activeTab === 'overview'
         )) {
-          if (!depthInFlight && (activeTab === 'market_depth' || activeTab === 'depth_broker')) {
+          if (!depthInFlight && (activeTab === 'market_depth' || activeTab === 'depth_broker' || (activeTab === 'overview' && liveTickCount % 4 === 0))) {
             depthInFlight = true;
             fetchMarketDepth(sym, ms.isOpen ? '' : modalSessionDate).then(depth => {
               if (isMounted && depth) {
@@ -1825,7 +1913,7 @@ export default function StockDetailModal({
           }
 
           // Refresh live intraday floorsheet tape every 5 seconds ONLY during live active session when no past date is selected
-          if (!fsInFlight && ms.isOpen && !floorsheetDate && liveTickCount % 2 === 0 && (activeTab === 'overview' || activeTab === 'floorsheet' || activeTab === 'market_depth' || activeTab === 'depth_broker')) {
+          if (!fsInFlight && ms.isOpen && !floorsheetDateRef.current && liveTickCount % 2 === 0 && (activeTab === 'overview' || activeTab === 'floorsheet' || activeTab === 'market_depth' || activeTab === 'depth_broker')) {
             fsInFlight = true;
             const lastSeenId = floorsheetRef.current?.rows?.[0]?.contractId || floorsheetRef.current?.rows?.[0]?.contractNo || '';
             fetchRealFloorsheet(sym, '', 1, 500, { refresh: true, sinceContractId: lastSeenId }).then(fs => {
@@ -1842,6 +1930,22 @@ export default function StockDetailModal({
                     const freshAmt = fresh.reduce((sum, r) => sum + Number(r.amount || (Number(r.qty || r.quantity || 0) * Number(r.rate || 0))), 0);
                     const prevBulk = Array.isArray(prev?.bulkTransactions) ? prev.bulkTransactions : [];
                     const freshBulk = fresh.filter(r => Number(r.qty || r.quantity || 0) >= 1000 || Number(r.amount || 0) >= 500000);
+                    const pvMap = new Map();
+                    for (const br of (prev?.priceVolumeBreakdown || [])) {
+                      if (br?.price != null) pvMap.set(Number(br.price), { ...br });
+                    }
+                    for (const r of fresh) {
+                      const px = Number(r.rate || r.contractRate || 0);
+                      const q = Number(r.qty || r.quantity || 0);
+                      const a = Number(r.amount || (px * q) || 0);
+                      if (px > 0 && q > 0) {
+                        const ex = pvMap.get(px) || { price: px, volume: 0, trades: 0, amount: 0 };
+                        ex.volume += q;
+                        ex.trades += 1;
+                        ex.amount += a;
+                        pvMap.set(px, ex);
+                      }
+                    }
                     return {
                       ...prev,
                       ...fs,
@@ -1852,7 +1956,7 @@ export default function StockDetailModal({
                       totalQty: Number(prev?.totalQty || prev?.totalQuantity || 0) + freshQty,
                       totalQuantity: Number(prev?.totalQuantity || prev?.totalQty || 0) + freshQty,
                       totalAmount: +(Number(prev?.totalAmount || 0) + freshAmt).toFixed(2),
-                      priceVolumeBreakdown: prev?.priceVolumeBreakdown || fs.priceVolumeBreakdown,
+                      priceVolumeBreakdown: Array.from(pvMap.values()).sort((a, b) => b.volume - a.volume),
                       bulkTransactions: [...freshBulk, ...prevBulk].slice(0, 100)
                     };
                   });
@@ -2455,7 +2559,7 @@ export default function StockDetailModal({
       }).catch(() => {});
     });
 
-    const cachedFloorsheet = getCachedRealFloorsheet(d.symbol);
+    const cachedFloorsheet = getCachedRealFloorsheet(d.symbol, modalSessionDate);
     if (cachedFloorsheet && (Number(cachedFloorsheet.totalElements || 0) >= 15 || (Array.isArray(cachedFloorsheet.rows) && cachedFloorsheet.rows.length >= 15))) {
       setRealFloorsheet(cachedFloorsheet);
     } else {
@@ -2786,11 +2890,14 @@ export default function StockDetailModal({
 
   const handleFetchSmartMoney = useCallback(async (sym, tf, days, externalSignal) => {
     const isAll = tf === 'ALL' || days === 'all' || days === 'ALL';
-    if (isAll && allTimeBrokerAnalysis && (allTimeBrokerAnalysis.topHoldings?.length > 0 || allTimeBrokerAnalysis.brokers?.length > 0)) {
+    const isLive1D = isMarketOpen() && (tf === '1D' || Number(days) === 1);
+    const expectedSettled = latestTradingSession(new Date(), true);
+    const allTimeEnd = String(allTimeBrokerAnalysis?.coverage?.endDate || allTimeBrokerAnalysis?.toDate || '').slice(0, 10);
+    if (isAll && allTimeBrokerAnalysis && (!expectedSettled || (allTimeEnd && allTimeEnd >= expectedSettled)) && (allTimeBrokerAnalysis.topHoldings?.length > 0 || allTimeBrokerAnalysis.brokers?.length > 0)) {
       return allTimeBrokerAnalysis;
     }
-    // Instant offline/in-memory cache fast-path (< 1ms)
-    const localFast = await fetchRealBrokerAnalysis(sym, days, { refresh: false }).catch(() => null);
+    // Instant offline/in-memory cache fast-path (< 1ms) — bypassed for live 1D ticks so Broker Flow updates real-time
+    const localFast = isLive1D ? null : await fetchRealBrokerAnalysis(sym, days, { refresh: false }).catch(() => null);
     if (externalSignal?.aborted) return null;
     const localFastDays = Number(localFast?.tradingDays || localFast?.timeframeDays || 0);
     const isLocalFastValid = Boolean(
@@ -2812,7 +2919,7 @@ export default function StockDetailModal({
       if (externalSignal) externalSignal.addEventListener('abort', onExternalAbort, { once: true });
       const timer = setTimeout(() => controller.abort(), 8000);
       const base = getProxyBase();
-      const resp = await fetch(`${base}/api/stocks/${encodeURIComponent(sym)}/smart-money?timeframe=${tf}&days=${days}`, {
+      const resp = await fetch(`${base}/api/stocks/${encodeURIComponent(sym)}/smart-money?timeframe=${tf}&days=${days}${isLive1D ? '&refresh=true' : ''}`, {
         headers: { Accept: 'application/json' },
         signal: controller.signal
       });
@@ -2825,6 +2932,10 @@ export default function StockDetailModal({
         }
       }
     } catch (_) {}
+    if (isLive1D) {
+      const liveBa = await fetchRealBrokerAnalysis(sym, 1, { refresh: true }).catch(() => null);
+      if (liveBa) return liveBa;
+    }
     return isLocalFastValid ? localFast : null;
   }, [allTimeBrokerAnalysis]);
 
@@ -8702,7 +8813,7 @@ export default function StockDetailModal({
               <div style={{ marginBottom: 16 }}>
                 <CardLocalErrorBoundary>
                   <StockBrokerAnalysisTab
-                    key={`broker-${d.symbol}-${brokerDays}-${brokerDate || 'all'}`}
+                    key={`broker-${d.symbol}`}
                     brokerData={realBrokerAnalysis}
                     allTimeHoldingData={allTimeBrokerAnalysis}
                     floorsheetData={realFloorsheet}

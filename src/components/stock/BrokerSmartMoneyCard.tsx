@@ -636,9 +636,18 @@ function BrokerSmartMoneyCardInner({
     }
 
     loadTimeframeData();
+    // Auto-poll live 1D broker flow every 12s during active market hours if component owns its feed
+    const livePollTimer = (timeframe === '1D' && isMarketOpen())
+      ? setInterval(() => {
+          if (isMounted && isMarketOpen()) {
+            setRetryCount(c => c + 1);
+          }
+        }, 12000)
+      : null;
     return () => {
       isMounted = false;
       abortController.abort();
+      if (livePollTimer) clearInterval(livePollTimer);
     };
   }, [cleanSymbol, timeframe, onFetchSmartMoney, brokerBaselineShares, retryCount]);
 

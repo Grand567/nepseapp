@@ -1499,7 +1499,7 @@ export default function ServicesHub({
     return () => { active = false; };
   }, [selectedSessionDate]);
 
-  const activeStocks = (selectedSessionDate && dateStocks.length > 0) ? dateStocks : stocks;
+  const activeStocks = selectedSessionDate ? dateStocks : stocks;
   const [selectedService, setSelectedService] = useState<ServiceDef | null>(() => {
     try {
       const openId = typeof window !== 'undefined' ? localStorage.getItem('open_service_id') : null;

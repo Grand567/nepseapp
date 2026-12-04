@@ -1,6 +1,6 @@
 // proxy/routes/stockTelemetryRoutes.mjs
 import express from 'express';
-import { db, getScripVolumeProfile, auditAntiDematDumpGuard } from '../db/ledgerStore.js';
+import { db, HOT_CACHE, getScripVolumeProfile, auditAntiDematDumpGuard } from '../db/ledgerStore.js';
 import { safeNum, resolveValidNepseSymbol, resolveVerifiedPrice } from './aiGuruRoutes.mjs';
 import { getBrokerName, getOrFetchAllTimeBrokerHoldings, getOrFetchSymbolFloorsheet } from '../brokerVault.mjs';
 import { aggregateBrokerMicrostructure } from '../utils/sharedBrokerAggregationEngine.js';
@@ -598,13 +598,16 @@ export function handleStockTelemetry(req, res) {
               nodes: [],
             };
       })(),
-      smartMoney5D: {
-        dominantRegime: antiDematDump.isTrap ? 'DISTRIBUTION' : 'MODERATE_ACCUMULATION',
-        dematDumpWarning: antiDematDump.isTrap ? antiDematDump.reason : null,
-        netAccumulationRatio: antiDematDump.isTrap ? 25.0 : 62.5,
-        topAccumulators: [],
-        topDistributors: [],
-      },
+      smartMoney5D: (() => {
+        const d5 = HOT_CACHE?.stockDiagnostics?.get(`${validSymbol}_5`) || null;
+        return {
+          dominantRegime: antiDematDump.isTrap ? 'DISTRIBUTION' : (d5?.phase || 'NEUTRAL_RETAIL'),
+          dematDumpWarning: antiDematDump.isTrap ? antiDematDump.reason : null,
+          netAccumulationRatio: antiDematDump.isTrap ? 25.0 : Number(d5?.smartMoneyNetFlowPct ?? 0),
+          topAccumulators: Array.isArray(d5?.topAccumulators) ? d5.topAccumulators.slice(0, 5) : [],
+          topDistributors: Array.isArray(d5?.topDistributors) ? d5.topDistributors.slice(0, 5) : [],
+        };
+      })(),
     };
 
     // Fundamentals & Regulatory evaluation
@@ -820,9 +823,11 @@ export async function handleStockSmartMoney(req, res) {
     // Live Intraday 1D Path (11:00 AM - 3:00 PM NPT): stream live floorsheet & masked tape instead of yesterday's EOD ledger
     if (liveSessionOpen && requestedDays === 1 && !isAllTimeRequest && (!requestedDate || requestedDate === todayIso)) {
       try {
-        const fsRes = await getOrFetchSymbolFloorsheet(validSymbol, todayIso, {
+        const fsRes = await getOrFetchSymbolFloorsheet(validSymbol, {
+          date: todayIso,
           refresh: req.query.refresh === 'true',
           maxPages: 6,
+          size: 5000,
           timeoutMs: 4500
         }).catch(() => null);
         const liveRows = Array.isArray(fsRes?.rows) ? fsRes.rows : (Array.isArray(fsRes) ? fsRes : []);

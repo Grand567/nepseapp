@@ -268,11 +268,13 @@ export default function PredictorHub({
         const list = Array.isArray(res) ? res : (res?.stocks || res?.data || []);
         if (active && Array.isArray(list) && list.length > 0) {
           setDateStocks(list);
+          dateStocksRef.current = list;
+          fallbackStockScoring(list);
         }
       })
       .catch(() => {});
     return () => { active = false; };
-  }, [selectedSessionDate]);
+  }, [selectedSessionDate, fallbackStockScoring]);
 
   const fallbackStockScoring = React.useCallback((overrideStocks = null) => {
     const currentStocks = Array.isArray(overrideStocks) && overrideStocks.length > 0
@@ -1038,7 +1040,7 @@ export default function PredictorHub({
     const status = getDetailedMarketStatus();
     // Prioritize authoritative backend-verified post-market pick
     if (hydratedPrimePick && hydratedPrimePick.symbol && isActionableBuySignal(hydratedPrimePick)) {
-      if (!hydratedPrimePick.sessionDate || hydratedPrimePick.sessionDate === status.targetSessionDate) {
+      if (hydratedPrimePick.sessionDate && hydratedPrimePick.sessionDate === status.targetSessionDate) {
         return hydratedPrimePick;
       }
     }
@@ -1048,10 +1050,10 @@ export default function PredictorHub({
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed?.plan?.symbol && parsed?.plan?.levels && isActionableBuySignal(parsed.plan)) {
-          if (!parsed.sessionDate || parsed.sessionDate === status.targetSessionDate) {
+          if (parsed.sessionDate && parsed.sessionDate === status.targetSessionDate) {
             return {
               ...parsed.plan,
-              sessionDate: parsed.sessionDate || status.targetSessionDate,
+              sessionDate: parsed.sessionDate,
               isLockedForSession: true
             };
           }

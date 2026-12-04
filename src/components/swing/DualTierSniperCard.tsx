@@ -1,7 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ShieldCheck, Crosshair, RefreshCw, AlertTriangle, ArrowUpRight, CheckCircle2, Compass, Zap } from 'lucide-react';
 import { fetchFromBackend } from '../../utils/liveData';
+import { getExpectedSessionDate } from '../../utils/sessionFreshness.js';
 import { getSniperFocusMode, setSniperFocusMode, SNIPER_MODE_EVENT } from '../../utils/sniperModePreference.js';
+
+const DUAL_TIER_LS_KEY = 'nepse_dual_tier_cache_v1';
 
 interface DualTierSniperCandidate {
   symbol: string;
@@ -83,8 +86,20 @@ export function PracticalPlaybookStrip() {
  * NEPSE regime context, Cash Preservation state, and Practical 4-Step Execution Checklist on Dashboard.
  */
 export default function DualTierSniperCard({ onSelectStock, onOpenScreener }: DualTierSniperCardProps) {
-  const [data, setData] = useState<DualTierApiResponse | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [data, setData] = useState<DualTierApiResponse | null>(() => {
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(DUAL_TIER_LS_KEY) : null;
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      const expectedSession = getExpectedSessionDate();
+      if (parsed && parsed.success && parsed.asOfDate && (!expectedSession || String(parsed.asOfDate).slice(0, 10) >= expectedSession)) {
+        return parsed;
+      }
+    } catch (_) {}
+    return null;
+  });
+  const [loading, setLoading] = useState<boolean>(() => !data);
+  const [manualRefreshing, setManualRefreshing] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [sniperFocus, setSniperFocus] = useState<boolean>(() => getSniperFocusMode());
   const mountedRef = useRef<boolean>(true);
@@ -108,7 +123,8 @@ export default function DualTierSniperCard({ onSelectStock, onOpenScreener }: Du
 
   const loadRadar = async (refresh = false) => {
     const seq = ++reqSeqRef.current;
-    setLoading(true);
+    if (refresh) setManualRefreshing(true);
+    if (!data) setLoading(true);
     setErrorMsg(null);
     try {
       const qs = `/api/radar/dual-tier?maxPrice=650&limit=6${refresh ? '&refresh=true' : ''}`;
@@ -121,16 +137,22 @@ export default function DualTierSniperCard({ onSelectStock, onOpenScreener }: Du
       if (!mountedRef.current || seq !== reqSeqRef.current) return;
       if (res && res.success) {
         setData(res);
-      } else {
+        try {
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(DUAL_TIER_LS_KEY, JSON.stringify(res));
+          }
+        } catch (_) {}
+      } else if (!data) {
         setData(null);
         setErrorMsg(res?.error || 'Dual-Tier Sniper scanner warming up');
       }
     } catch (err: any) {
       if (!mountedRef.current || seq !== reqSeqRef.current) return;
-      setErrorMsg(err?.message || 'Unable to reach Dual-Tier Sniper endpoint');
+      if (!data) setErrorMsg(err?.message || 'Unable to reach Dual-Tier Sniper endpoint');
     } finally {
       if (mountedRef.current && seq === reqSeqRef.current) {
         setLoading(false);
+        setManualRefreshing(false);
       }
     }
   };
@@ -229,10 +251,10 @@ export default function DualTierSniperCard({ onSelectStock, onOpenScreener }: Du
           <button
             type="button"
             onClick={() => loadRadar(true)}
-            disabled={loading}
+            disabled={loading || manualRefreshing}
             className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/90 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:bg-slate-700 disabled:opacity-50 cursor-pointer"
           >
-            <RefreshCw size={11} className={loading ? 'animate-spin' : ''} />
+            <RefreshCw size={11} className={manualRefreshing ? 'animate-spin' : ''} />
             <span>Scan</span>
           </button>
         </div>

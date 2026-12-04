@@ -871,13 +871,21 @@ function AppInner() {
         let hasFreshData = false;
 
         const pStatus = fetchMarketStatus().catch(() => null);
+        // Resolve authoritative status early before stock state transition logic
+        const resolvedStatus = (await pStatus) || status;
+        const isLiveNow = Boolean(resolvedStatus?.isOpen);
+        if (resolvedStatus && resolvedStatus.isOpen !== undefined) {
+          if (resolvedStatus.isOpen) setLiveMarketOverride({ isOpen: true, status: 'OPEN' });
+          else clearLiveMarketOverride();
+          setMarketStatus(resolvedStatus);
+        }
 
         const pLiveMarket = fetchLiveMarketData().then(res => {
           if (!isMounted || !res) return res;
           const isFreshFeed = res.isFreshFeed === true || res.source === 'live' || res.source === 'closing';
           const isReal = res.data && res.data.length > 0 && res.source !== 'simulated-live' && res.source !== 'yesterday';
           const hasExistingReal = liveStocksRef.current && liveStocksRef.current.length > 0;
-          const isMarketOpenNow = Boolean(status?.isOpen);
+          const isMarketOpenNow = isLiveNow;
 
           // If market is open and we already have real live stocks, NEVER regress to yesterday's snapshot!
           const shouldUpdate = isFreshFeed || isReal || (!hasExistingReal && res.data?.length > 0);
@@ -893,11 +901,11 @@ function AppInner() {
                 const prevVol = prev.reduce((acc, s) => acc + (Number(s.volume) || 0), 0);
                 const curVol = currentStocks.reduce((acc, s) => acc + (Number(s.volume) || 0), 0);
                 const prevPriceChecksum = prev.reduce(
-                  (acc, s) => acc + (Number(s.ltp || s.close) || 0) + (Number(s.pChange) || 0),
+                  (acc, s) => acc + (Number(s.ltp || s.close) || 0) + (Number(s.pChange) || 0) + (Number(s.high) || 0) + (Number(s.low) || 0) + (Number(s.transactions) || 0),
                   0
                 );
                 const curPriceChecksum = currentStocks.reduce(
-                  (acc, s) => acc + (Number(s.ltp || s.close) || 0) + (Number(s.pChange) || 0),
+                  (acc, s) => acc + (Number(s.ltp || s.close) || 0) + (Number(s.pChange) || 0) + (Number(s.high) || 0) + (Number(s.low) || 0) + (Number(s.transactions) || 0),
                   0
                 );
                 if (prevVol === curVol && Math.abs(prevPriceChecksum - curPriceChecksum) < 0.001) {

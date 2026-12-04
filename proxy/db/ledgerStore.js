@@ -8,6 +8,7 @@ import { pipeline } from "stream/promises";
 const gzipAsync = util.promisify(zlib.gzip);
 import { fileURLToPath } from "url";
 import { calculateMultiDayDiagnostics, evaluateEarlyIgnition, PHASE_DEFINITIONS } from "../utils/microstructureEngine.js";
+import { parseValidBrokerId, shouldRestoreBootstrapGz } from "../utils/liveSyncGuard.mjs";
 import {
   rebuildSignalTrackRecord,
   initSignalLedgerTable,
@@ -106,13 +107,32 @@ for (const gzFile of candidateGzFiles) {
   }
 }
 
-const needsRestore = Boolean(
+let shouldAllowSeedRestore = Boolean(
   primaryGzFile && (
     existingDbSize < 100000 ||
     !appliedStamp ||
     appliedStamp !== targetGzSig
   )
 );
+const hasPersistentDisk = Boolean(process.env.RENDER_DISK_PATH || process.env.NEPSE_DATA_DIR);
+if (shouldAllowSeedRestore && existingDbSize >= 100000 && hasPersistentDisk && primaryGzFile !== path.join(DATA_DIR, "drabyashree_ledger.db.gz")) {
+  try {
+    const existingRo = new Database(dbPath, { readonly: true, fileMustExist: true });
+    const existingLatestDate = existingRo.prepare("SELECT MAX(trade_date) AS latest FROM daily_stock_summary WHERE COALESCE(is_quarantined, 0) = 0").get()?.latest || null;
+    existingRo.close();
+    if (existingLatestDate) {
+      shouldAllowSeedRestore = shouldRestoreBootstrapGz({
+        existingDbSize,
+        existingLatestDate,
+        seedLatestDate: existingLatestDate,
+        appliedStamp,
+        targetGzSig,
+        hasPersistentDisk: true,
+      });
+    }
+  } catch (_) {}
+}
+const needsRestore = shouldAllowSeedRestore;
 
 if (needsRestore && primaryGzFile) {
   const lockPath = `${dbPath}.restore.lock`;
@@ -738,10 +758,7 @@ function isNonEquityScrip(symbol) {
 }
 
 function parseBrokerInt(val) {
-  if (typeof val === 'number') return Number.isFinite(val) && val > 0 ? Math.round(val) : 0;
-  const cleaned = String(val || '').replace(/\D/g, '').trim();
-  const parsed = parseInt(cleaned, 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  return parseValidBrokerId(val);
 }
 
 /**
@@ -1352,7 +1369,7 @@ export const ingestFloorsheetContractsTransaction = db.transaction((tradeDate, r
 
       if (
         !cid || !sym || !date ||
-        buyer < 0 || seller < 0 || qty <= 0 ||
+        buyer <= 0 || seller <= 0 || qty <= 0 ||
         isNaN(rate) || rate <= 0 || isNaN(amt) || amt <= 0
       ) {
         continue;

@@ -12,6 +12,7 @@ import { fetchWithRetryBackoff } from './utils/retryHelper.mjs';
 import { deduplicateFloorsheetContracts } from './utils/floorsheetDeduplicator.mjs';
 import { recordScraperMetric } from './utils/monitoringService.mjs';
 import { isNepseTradingDay, formatNptDateIso } from '../src/utils/nepseCalendar.js';
+import { parseValidBrokerId } from './utils/liveSyncGuard.mjs';
 import { 
   fetchFloorsheetFromCloud, 
   listAvailableCloudFloorsheetDates 
@@ -976,8 +977,10 @@ export function aggregateFloorsheetRows(rows, symbol, availableDates = []) {
   };
 
   uniqueRows.forEach(r => {
-    const b = String(r.buyerBroker || r.buyerMemberId || r.buyer || '').replace(/^0+/, '').trim();
-    const s = String(r.sellerBroker || r.sellerMemberId || r.seller || '').replace(/^0+/, '').trim();
+    const bNum = parseValidBrokerId(r.buyerBroker || r.buyerMemberId || r.buyer);
+    const sNum = parseValidBrokerId(r.sellerBroker || r.sellerMemberId || r.seller);
+    const b = bNum > 0 ? String(bNum) : '';
+    const s = sNum > 0 ? String(sNum) : '';
     const q = Number(r.qty || r.contractQuantity || r.quantity || 0);
     const rate = Number(r.rate || r.contractRate || 0);
     const amt = Number(r.amount || r.contractAmount || (q * rate) || 0);
@@ -1813,22 +1816,30 @@ export function getFastVaultSnapshot(symbol, numDays = 30) {
  * Retrieves paginated, filterable floorsheet transactions for a symbol
  * (single date, multi-day horizon, date range, buyer/seller/either broker, bulk, price-vs-volume).
  */
-export async function getOrFetchSymbolFloorsheet(symbol, {
-  date = '',
-  days = 1,
-  fromDate = '',
-  toDate = '',
-  buyer = '',
-  seller = '',
-  broker = '',
-  minQty = 0,
-  minAmount = 0,
-  selfMatchedOnly = false,
-  page = 1,
-  size = 50
-} = {}) {
+export async function getOrFetchSymbolFloorsheet(symbol, optionsOrDate = {}, maybeOptions = {}) {
   const sym = String(symbol || '').toUpperCase().trim();
   if (!sym) return null;
+
+  const optsObj = (optionsOrDate && typeof optionsOrDate === 'object' && !Array.isArray(optionsOrDate))
+    ? optionsOrDate
+    : { ...(maybeOptions || {}), date: String(optionsOrDate || maybeOptions?.date || '') };
+  const {
+    date = '',
+    days = 1,
+    fromDate = '',
+    toDate = '',
+    buyer = '',
+    seller = '',
+    broker = '',
+    minQty = 0,
+    minAmount = 0,
+    selfMatchedOnly = false,
+    page = 1,
+    size = 50,
+    refresh = false,
+    maxPages = 8,
+    timeoutMs = 7000
+  } = optsObj;
 
   const cleanDate = String(date || '').trim();
   const cleanFrom = String(fromDate || '').trim();
@@ -1857,12 +1868,32 @@ export async function getOrFetchSymbolFloorsheet(symbol, {
   if (isLiveToday1D) {
     const liveCacheKey = `live-sym-fs-${sym}-${nptDate}`;
     const cachedLive = memoryCache.get(liveCacheKey);
-    if (cachedLive && (Date.now() - cachedLive.timestamp < 15 * 1000)) {
+    if (!refresh && cachedLive && (Date.now() - cachedLive.timestamp < 15 * 1000)) {
       dayRows = cachedLive.rows;
     } else {
       try {
-        const liveRes = await nepseClient.getSymbolLiveFloorsheet(sym, { maxPages: 8, pageSize: 500, timeoutMs: 7000 });
-        const freshRows = (liveRes?.rows || []).filter(t => !t.businessDate || String(t.businessDate).slice(0, 10) === nptDate);
+        const liveRes = await nepseClient.getSymbolLiveFloorsheet(sym, { maxPages, pageSize: 500, timeoutMs }).catch(() => null);
+        let freshRows = (liveRes?.rows || []).filter(t => !t.businessDate || String(t.businessDate).slice(0, 10) === nptDate);
+        if (freshRows.length === 0) {
+          try {
+            const naRes = await axios.get(`https://nepsealpha.com/api/smx9156/live_floorsheet?symbol=${encodeURIComponent(sym)}`, { timeout: Math.min(timeoutMs || 7000, 6000) });
+            const naData = naRes?.data?.data || [];
+            if (Array.isArray(naData) && naData.length > 0) {
+              freshRows = naData.map(t => ({
+                contractId: String(t.id || t.contract_no || ''),
+                buyerMemberId: String(t.buyer_broker || ''),
+                buyerBroker: String(t.buyer_broker || ''),
+                sellerMemberId: String(t.seller_broker || ''),
+                sellerBroker: String(t.seller_broker || ''),
+                contractQuantity: Number(t.quantity || 0),
+                contractAmount: Number(t.amount || 0),
+                contractRate: Number(t.rate || 0),
+                businessDate: t.date || nptDate,
+                stockSymbol: sym
+              })).filter(t => String(t.businessDate).slice(0, 10) === nptDate);
+            }
+          } catch (_) {}
+        }
         if (freshRows.length > 0) {
           try { ingestFloorsheetContracts(freshRows, nptDate); } catch (_) {}
         }
@@ -1875,7 +1906,7 @@ export async function getOrFetchSymbolFloorsheet(symbol, {
                      buyer_broker as buyerBroker, seller_broker as sellerBroker,
                      kitta as qty, kitta as quantity, rate, amount
               FROM floorsheet_contracts
-              WHERE UPPER(symbol) = ? AND trade_date = ?
+              WHERE UPPER(symbol) = ? AND trade_date = ? AND buyer_broker > 0 AND seller_broker > 0
               ORDER BY contract_no DESC
             `).all(sym, nptDate);
           } catch (_) {}

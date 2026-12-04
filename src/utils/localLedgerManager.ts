@@ -365,25 +365,53 @@ let _bundledTodayStaticAll: any = null;
  */
 export async function getTodayStaticAnalyticsDirect(symbol?: string | null): Promise<any> {
   const cleanSym = symbol ? String(symbol).toUpperCase().trim() : null;
+  const targetSession = latestTradingSession(new Date(), !isMarketOpen(new Date()));
   if (cleanSym && _staticAnalyticsCache.has(cleanSym)) {
-    return _staticAnalyticsCache.get(cleanSym);
+    const cached = _staticAnalyticsCache.get(cleanSym);
+    if (cached?.session_date && cached.session_date >= targetSession) {
+      return cached;
+    }
+    _staticAnalyticsCache.delete(cleanSym);
   }
 
-  if (!_bundledTodayStaticAll && typeof fetch !== 'undefined') {
+  if ((!_bundledTodayStaticAll || !_bundledTodayStaticAll.session_date || _bundledTodayStaticAll.session_date < targetSession) && typeof fetch !== 'undefined') {
+    _bundledTodayStaticAll = null;
     for (const candidate of ['./data/today_static_analytics.json', '/data/today_static_analytics.json']) {
       try {
         const localRes = await fetch(candidate);
         if (localRes.ok) {
-          _bundledTodayStaticAll = await localRes.json();
-          break;
+          const parsed = await localRes.json();
+          if (parsed?.session_date && parsed.session_date >= targetSession) {
+            _bundledTodayStaticAll = parsed;
+            break;
+          }
+        }
+      } catch (_) {}
+    }
+    if (!_bundledTodayStaticAll?.scrips) {
+      try {
+        const base = getProxyBase();
+        const netRes = await fetch(`${base}/api/today/static-analytics${cleanSym ? `?symbol=${encodeURIComponent(cleanSym)}` : ''}`);
+        if (netRes.ok) {
+          const netJson = await netRes.json();
+          const payload = netJson?.data || netJson;
+          if (payload?.scrips) {
+            _bundledTodayStaticAll = payload;
+          } else if (cleanSym && payload?.symbol) {
+            const withDate = { ...payload, session_date: payload.session_date || targetSession };
+            _staticAnalyticsCache.set(cleanSym, withDate);
+            return withDate;
+          }
         }
       } catch (_) {}
     }
   }
 
   if (_bundledTodayStaticAll?.scrips) {
+    const sessDate = _bundledTodayStaticAll.session_date || targetSession;
     if (cleanSym) {
-      const scripData = _bundledTodayStaticAll.scrips[cleanSym] || null;
+      const rawScrip = _bundledTodayStaticAll.scrips[cleanSym] || null;
+      const scripData = rawScrip ? { ...rawScrip, session_date: rawScrip.session_date || sessDate } : null;
       if (scripData) _staticAnalyticsCache.set(cleanSym, scripData);
       return scripData;
     }
@@ -412,19 +440,19 @@ export function useTodayStaticAnalytics(symbol?: string | null) {
     async function loadStatic() {
       const targetSession = latestTradingSession(new Date(), !isMarketOpen(new Date()));
 
-      // 1. Check in-memory cache (verify session freshness if session_date present)
+      // 1. Check in-memory cache (strictly require valid non-stale session_date)
       const memCached = _staticAnalyticsCache.get(cleanSym);
-      if (memCached && (!memCached.session_date || memCached.session_date === targetSession)) {
+      if (memCached?.session_date && memCached.session_date >= targetSession) {
         setData(memCached);
         setIsLoading(false);
         return;
       }
 
-      // 2. Check IndexedDB (verify session freshness)
+      // 2. Check IndexedDB (strictly require valid non-stale session_date)
       try {
         const idbKey = `today_static_${cleanSym}`;
         const cachedIdb = await idbGet(idbKey);
-        if (cachedIdb && (!cachedIdb.session_date || cachedIdb.session_date === targetSession) && isMounted) {
+        if (cachedIdb?.session_date && cachedIdb.session_date >= targetSession && isMounted) {
           _staticAnalyticsCache.set(cleanSym, cachedIdb);
           setData(cachedIdb);
           setIsLoading(false);
@@ -432,7 +460,7 @@ export function useTodayStaticAnalytics(symbol?: string | null) {
         }
       } catch (_) {}
 
-      // 3. Local bundled asset check (only accept if session_date matches targetSession)
+      // 3. Local bundled asset check (only accept if session_date matches/exceeds targetSession)
       try {
         let raw: any = null;
         for (const candidate of ['./data/today_static_analytics.json', '/data/today_static_analytics.json']) {
@@ -440,16 +468,17 @@ export function useTodayStaticAnalytics(symbol?: string | null) {
             const localRes = await fetch(candidate);
             if (localRes.ok) {
               const parsed = await localRes.json();
-              if (parsed?.session_date === targetSession) {
+              if (parsed?.session_date && parsed.session_date >= targetSession) {
                 raw = parsed;
                 break;
               }
             }
           } catch (_) {}
         }
-        if (raw && raw.scrips && (!raw.session_date || raw.session_date === targetSession)) {
-          const scripData = raw.scrips[cleanSym];
-          if (scripData && isMounted) {
+        if (raw?.scrips && raw.session_date && raw.session_date >= targetSession) {
+          const rawScrip = raw.scrips[cleanSym];
+          if (rawScrip && isMounted) {
+            const scripData = { ...rawScrip, session_date: rawScrip.session_date || raw.session_date };
             _staticAnalyticsCache.set(cleanSym, scripData);
             setData(scripData);
             setIsLoading(false);
@@ -692,13 +721,26 @@ const _subfileMemoryCache = new Map<string | number, HistoricalDaySubfile>();
  */
 export async function getHistoricalSubfileDirect(dateOrOffset: string | number): Promise<HistoricalDaySubfile | null> {
   const cacheKey = dateOrOffset || 1;
+  const expectedLatestClosed = latestTradingSession(new Date(), true);
+  const isFreshSubfile = (sf: any) => {
+    if (!sf || !sf.scrips || !sf.session_date) return false;
+    if (typeof dateOrOffset === 'string' && dateOrOffset.includes('-')) {
+      return sf.session_date === dateOrOffset;
+    }
+    if (cacheKey === 1 || cacheKey === '1') {
+      return sf.session_date >= expectedLatestClosed;
+    }
+    return true;
+  };
   if (_subfileMemoryCache.has(cacheKey)) {
-    return _subfileMemoryCache.get(cacheKey)!;
+    const cachedMem = _subfileMemoryCache.get(cacheKey);
+    if (isFreshSubfile(cachedMem)) return cachedMem!;
+    _subfileMemoryCache.delete(cacheKey);
   }
   const idbKey = `drabyashree_subfile_${cacheKey}`;
   try {
     const cached = await idbGet(idbKey);
-    if (cached) {
+    if (isFreshSubfile(cached)) {
       _subfileMemoryCache.set(cacheKey, cached);
       return cached;
     }
@@ -780,10 +822,7 @@ export async function getHistoricalSubfileDirect(dateOrOffset: string | number):
         const localRes = await fetch(candidate);
         if (localRes.ok) {
           const json = await localRes.json();
-          if (json && json.scrips) {
-            if (typeof dateOrOffset === 'string' && json.session_date && json.session_date !== dateOrOffset) {
-              continue;
-            }
+          if (isFreshSubfile(json)) {
             _subfileMemoryCache.set(cacheKey, json);
             if (json.session_date) _subfileMemoryCache.set(json.session_date, json);
             if (json.day_offset) _subfileMemoryCache.set(json.day_offset, json);
