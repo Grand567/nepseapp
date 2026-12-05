@@ -23,6 +23,10 @@ import {
   sendTelegramMessage,
   auditMultiSessionTrapRisk
 } from './telegramNotifier.mjs';
+import {
+  dispatchUnifiedEodStrategy,
+  hasUnifiedEodDispatchedForDate,
+} from './utils/unifiedEodStrategy.mjs';
 import { sendDiscordPrimePickAlert } from './discordNotifier.mjs';
 import { getOrFetchSymbolFloorsheet, getFullSessionFloorsheet, aggregateMarketFloorsheet, getBrokerName } from './brokerVault.mjs';
 import { ingestDailyStockPrices, ingestFloorsheetContracts, getDailyCompletenessStatus, db } from './db/ledgerStore.js';
@@ -686,77 +690,19 @@ export async function runPostMarketCloseAnalysis(force = false) {
       maxRssMb: 245,
     });
 
-    if (allowHeavyScans && (force || !hasSwingDispatchedForDate(targetDate))) {
-      const swingRes = await run5StepSwingSelectionAndDispatch({ onTrackHolding: trackCustomHolding }).catch(e => {
-        console.warn('[Post-Market Worker] 5-Step Swing dispatch notice:', e.message);
-        return null;
-      });
-      if (swingRes?.telegramResult?.success) {
-        markSwingDispatchedForDate(targetDate, {
-          actionTier: swingRes.actionTier,
-          symbol: swingRes.topPick?.symbol || 'NONE'
-        });
-      }
-      if (swingRes && swingRes.topPick && swingRes.topPick.isPrimeBuy === true) {
-        setVerifiedPostMarketPrimePick(swingRes.topPick);
-        try {
-          const tp = swingRes.topPick;
-          broadcastAlert({
-            id: `flowchart_v2_prime_${tp.symbol}_${targetDate}`,
-            symbol: tp.symbol,
-            type: 'INSTITUTIONAL_ENTRY',
-            category: 'pro',
-            tier: 'pro',
-            isPro: true,
-            skipTelegram: true,
-            action: 'OPEN_STOCK_DETAIL',
-            ltp: tp.ltp,
-            title: `👑 Dual-Tier Prime Sniper: ${tp.symbol}`,
-            body: `${tp.dualTierBadge || tp.rallyHorizonLabel || 'Dual-Tier Sniper'} | Buy Zone: Rs. ${tp.entryLow}–${tp.entryHigh} | SL: Rs. ${tp.stopLoss} | T1: Rs. ${tp.target1}`,
-            rallyTrack: tp.rallyTrack,
-            rallyHorizonLabel: tp.rallyHorizonLabel,
-            isDualTierSniper: Boolean(tp.isDualTierSniper),
-            isDualTierBalanced: Boolean(tp.isDualTierBalanced),
-            triggeredAt: new Date().toISOString(),
-          });
-        } catch (_) {}
-      }
+    // Unified 3-Tier EOD Strategy Dispatch (P1 Dot A+/A -> P2 Two-Pillar v2 -> P3 6-Stage Tier 1 Only)
+    // Replaces fragmented 3:15 PM+ EOD Telegram dispatches (5-Step Swing, 4-Gate Guide, standalone Two-Pillar).
+    if (allowHeavyScans && (force || !hasUnifiedEodDispatchedForDate(targetDate))) {
+      await dispatchUnifiedEodStrategy({ db, targetDate }).catch(e =>
+        console.warn('[Post-Market Worker] Unified 3-Tier EOD dispatch notice:', e.message)
+      );
       if (IS_RENDER_CONSTRAINED) {
         try { db?.pragma?.('shrink_memory'); } catch (_) {}
         if (global.gc) { try { global.gc(); } catch (_) {} }
       }
       await yieldRender(1500);
     } else if (!allowHeavyScans) {
-      console.log(`[Post-Market Worker] Skipping heavy swing/selection scan on Render (alreadyInSqlite=${alreadyInSqlite}, rss=${preScanMem.rssMb.toFixed(1)}MB).`);
-    }
-
-    // Daily 4-Gate Stock Selection Guide EOD Notification (Selected Pick or Explicit Hold-Cash Alert)
-    if (allowHeavyScans && (force || !hasSelectionGuideDispatchedForDate(targetDate))) {
-      let liveIndexQuote = null;
-      try {
-        let idx = _getCache ? _getCache('market-indices') : null;
-        if (!idx?.nepse && _getMarketIndicesInternal) {
-          idx = await _getMarketIndicesInternal().catch(() => null);
-        }
-        if (idx?.nepse && Number(idx.nepse.value) > 0) {
-          liveIndexQuote = {
-            value: Number(idx.nepse.value),
-            change: Number(idx.nepse.change || 0),
-            pChange: Number(idx.nepse.pChange || 0),
-            date: idx.asOfDate || targetDate
-          };
-        }
-      } catch (_) {}
-      await dispatchScheduledDailySelectionGuide({ targetDate, liveIndexQuote }).catch(e =>
-        console.warn('[Post-Market Worker] Daily Stock Selection Guide dispatch notice:', e.message)
-      );
-      await dispatchScheduledTwoPillarQuantAlert({ targetDate }).catch(e =>
-        console.warn('[Post-Market Worker] Two-Pillar Quant dispatch notice:', e.message)
-      );
-      if (IS_RENDER_CONSTRAINED) {
-        try { db?.pragma?.('shrink_memory'); } catch (_) {}
-        if (global.gc) { try { global.gc(); } catch (_) {} }
-      }
+      console.log(`[Post-Market Worker] Skipping heavy Unified EOD scan on Render (alreadyInSqlite=${alreadyInSqlite}, rss=${preScanMem.rssMb.toFixed(1)}MB).`);
     }
 
     // Run lightweight post-market prime-pick scan only if memory budget permits and not already synced on Render
@@ -1234,13 +1180,8 @@ export function startWorkers() {
       // STRICT TIMING: Run AFTER market close (>= 15:15 NPT on Monday to Friday, excl. holidays)
       // Once analyzed, remains locked for sessionDate until next trading session.
       if (kt.isEodWindow) {
-        if (lastPostMarketSessionAnalyzed !== sessionDate || (!IS_RENDER_CONSTRAINED && !hasSwingDispatchedForDate(sessionDate))) {
+        if (lastPostMarketSessionAnalyzed !== sessionDate || (!IS_RENDER_CONSTRAINED && !hasUnifiedEodDispatchedForDate(sessionDate))) {
           runPostMarketCloseAnalysis();
-        } else if (!IS_RENDER_CONSTRAINED && !hasSelectionGuideDispatchedForDate(sessionDate)) {
-          dispatchScheduledDailySelectionGuide({ targetDate: sessionDate }).catch(() => {});
-        }
-        if (!IS_RENDER_CONSTRAINED && !hasTwoPillarDispatchedForDate(sessionDate)) {
-          dispatchScheduledTwoPillarQuantAlert({ targetDate: sessionDate }).catch(() => {});
         }
       }
     } catch (_) {}

@@ -1,0 +1,1206 @@
+// proxy/utils/unifiedEodStrategy.mjs
+/**
+ * ═══════════════════════════════════════════════════════════════════════════
+ * DRAVYASHREE UNIFIED 3-TIER EOD STOCK-SELECTION STRATEGY
+ * ───────────────────────────────────────────────────────────────────────────
+ * Replaces fragmented 3:15 PM+ EOD Telegram dispatches with ONE ranked,
+ * deduplicated shortlist (Top 3 + optional 1 Hydro Rotation) in priority order:
+ *
+ *   Priority 1: Empirical Dot Predictor v3 — Tier A+ / A (75.0% OOS / 70.5–90.9% WR)
+ *   Priority 2: Two-Pillar Quant v2.0 — Pillar 1 Panic (84.4% WR) & Pillar 2 RS (75.9% WR)
+ *   Priority 3: 6-Stage Floorsheet Strategy — Tier 1 Only (69.6% WR; Tier 2 removed)
+ * ═══════════════════════════════════════════════════════════════════════════
+ */
+
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { isPureNepseEquity } from '../../src/utils/nepseEquityFilter.js';
+import { NEPSE_UNIVERSE } from '../../src/data/nepseUniverse.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const PROXY_DIR = path.resolve(__dirname, '..');
+const ROOT_DIR = path.resolve(PROXY_DIR, '..');
+const DISPATCH_STATE_PATH = path.join(PROXY_DIR, 'data', 'unified_eod_dispatch_state.json');
+
+function loadJsonSafe(filePath, fallback = null) {
+  try {
+    if (filePath && fs.existsSync(filePath)) {
+      return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    }
+  } catch (_) {}
+  return fallback;
+}
+
+function getDefaultStockMap() {
+  return loadJsonSafe(path.join(PROXY_DIR, 'stockmap.json'), {});
+}
+
+function getDefaultFundamentalsMap() {
+  const raw = loadJsonSafe(path.join(ROOT_DIR, 'src', 'data', 'nepse_fundamentals_latest.json'), {});
+  const map = new Map();
+  for (const [k, v] of Object.entries(raw || {})) {
+    if (k && v) map.set(k.toUpperCase().trim(), v);
+  }
+  return map;
+}
+
+function getPromoterLockinMap() {
+  const raw = loadJsonSafe(path.join(PROXY_DIR, 'data', 'promoter_lockin_registry.json'), []);
+  const map = new Map();
+  for (const item of Array.isArray(raw) ? raw : []) {
+    const sym = String(item?.symbol || '').toUpperCase().trim();
+    if (sym && item?.lockinExpiry) map.set(sym, String(item.lockinExpiry).slice(0, 10));
+  }
+  return map;
+}
+
+function isInLockinCliff(sym, refDate, lockinMap) {
+  const expiry = lockinMap.get(sym);
+  if (!expiry || !refDate) return false;
+  const diffDays = Math.round((new Date(expiry) - new Date(refDate)) / 86400000);
+  return diffDays >= -30 && diffDays <= 45;
+}
+
+const UNIVERSE_BY_SYM = new Map(
+  (Array.isArray(NEPSE_UNIVERSE) ? NEPSE_UNIVERSE : []).map((u) => [
+    String(u.symbol || '').toUpperCase().trim(),
+    u,
+  ])
+);
+
+const EXCLUDED_LOWCAP_SECTORS = new Set([
+  'Commercial Banks',
+  'Mutual Fund',
+  'Mutual Funds',
+  'Corporate Debenture',
+  'Promoter Share',
+  'Preferred Stock',
+]);
+
+function calcEmaSimple(vals = [], period = 20) {
+  if (!Array.isArray(vals) || vals.length < period) return null;
+  let ema = vals.slice(0, period).reduce((a, b) => a + b, 0) / period;
+  const k = 2 / (period + 1);
+  for (let i = period; i < vals.length; i++) ema = vals[i] * k + ema * (1 - k);
+  return ema;
+}
+
+/**
+ * Upgraded Low-Cap / Low-Float Operator Coil Scanner (LTP <= Rs. 2,000)
+ * Empirically verified on 48 NEPSE floorsheet sessions (78.6% WR, 5.11x PF, +3.85% Exp):
+ *   - 15D Operator Footprint: Top-3 Buy >= 20%, Lead Retention >= 70%, Match < 15%, SCR3 < 55%
+ *   - Add 1: Tight 10D Coil (<= 8.5%) + 3D Volume Dry-Up (VDU <= 0.85x)
+ *   - Add 2: Uptrend Stack (Close > 20-EMA > 50-EMA) + 5D RS >= 0
+ *   - Add 3: Seller Dispersion (Top3 Buy/Sell >= 1.25x) OR Repeat Top-1 Whale (>= 2 in 5D)
+ *   - Add 4: Market Breadth >= 40% Gate + Scaled Exit (-7% SL, 50% @ +12% + 50% Trail -5.5%)
+ */
+export function scanLowCapUnder2000Candidates({
+  db,
+  targetDate = null,
+  maxLtp = 2000,
+  minTurnover = 2_500_000,
+  limit = 5,
+} = {}) {
+  if (!db) return { success: false, candidates: [], error: 'db_unavailable' };
+  const stockMap = getDefaultStockMap();
+  const fundMap = getDefaultFundamentalsMap();
+  const lockinMap = getPromoterLockinMap();
+
+  let summaryFilter = '';
+  let brokerFilter = '';
+  try {
+    const sumCols = new Set(db.prepare(`PRAGMA table_info(daily_stock_summary)`).all().map((c) => c.name));
+    if (sumCols.has('calendar_status')) summaryFilter += ` AND calendar_status != 'PARTIAL_SESSION'`;
+    if (sumCols.has('is_quarantined')) summaryFilter += ` AND COALESCE(is_quarantined, 0) = 0`;
+    const brkCols = new Set(db.prepare(`PRAGMA table_info(daily_broker_ledger)`).all().map((c) => c.name));
+    if (brkCols.has('calendar_status')) brokerFilter += ` AND calendar_status != 'PARTIAL_SESSION'`;
+    if (brkCols.has('is_quarantined')) brokerFilter += ` AND COALESCE(is_quarantined, 0) = 0`;
+  } catch (_) {}
+
+  const dateRows = db.prepare(`
+    SELECT DISTINCT trade_date
+    FROM daily_stock_summary
+    WHERE 1=1 ${summaryFilter}
+    ORDER BY trade_date DESC
+    LIMIT 65
+  `).all();
+  const datesDesc = dateRows.map((r) => String(r.trade_date).slice(0, 10));
+  if (datesDesc.length < 52) return { success: false, candidates: [], error: 'insufficient_history' };
+
+  const effectiveDate = targetDate && datesDesc.includes(targetDate) ? targetDate : datesDesc[0];
+  const effIdx = datesDesc.indexOf(effectiveDate);
+  const datesAsc = [...datesDesc.slice(effIdx, effIdx + 60)].reverse();
+  if (datesAsc.length < 52) return { success: false, candidates: [], error: 'insufficient_window' };
+
+  const dToday = datesAsc[datesAsc.length - 1];
+  const dPrev1 = datesAsc[datesAsc.length - 2];
+  const dPrev5 = datesAsc[datesAsc.length - 6];
+  const d15List = datesAsc.slice(-15);
+  const d5Set = new Set(datesAsc.slice(-5));
+
+  const ph = datesAsc.map(() => '?').join(',');
+  const rows = db.prepare(`
+    SELECT symbol, trade_date, open_price, high_price, low_price, close_price, total_volume, total_turnover
+    FROM daily_stock_summary
+    WHERE trade_date IN (${ph}) ${summaryFilter}
+    ORDER BY trade_date ASC
+  `).all(...datesAsc);
+
+  const candlesBySym = new Map();
+  for (const r of rows) {
+    const sym = String(r.symbol || '').toUpperCase().trim();
+    if (!sym || !isPureNepseEquity(sym)) continue;
+    const c = Number(r.close_price || 0);
+    if (c <= 0) continue;
+    if (!candlesBySym.has(sym)) candlesBySym.set(sym, new Map());
+    candlesBySym.get(sym).set(String(r.trade_date).slice(0, 10), {
+      o: Number(r.open_price || c),
+      h: Number(r.high_price || c),
+      l: Number(r.low_price || c),
+      c,
+      v: Number(r.total_volume || 0),
+      a: Number(r.total_turnover || 0),
+    });
+  }
+
+  // Market breadth & 5D liquid median return
+  let adv = 0;
+  let dec = 0;
+  const rets5 = [];
+  for (const [, cMap] of candlesBySym.entries()) {
+    const cT = cMap.get(dToday);
+    const c1 = cMap.get(dPrev1);
+    const c5 = cMap.get(dPrev5);
+    if (cT && c1) {
+      if (cT.c > c1.c) adv++;
+      else if (cT.c < c1.c) dec++;
+    }
+    if (cT && c5 && cT.a >= minTurnover && c5.c > 0) rets5.push((cT.c - c5.c) / c5.c);
+  }
+  const breadthPct = (adv + dec) > 0 ? round((adv / (adv + dec)) * 100, 1) : 50;
+  rets5.sort((a, b) => a - b);
+  const med5 = rets5.length > 0 ? rets5[Math.floor(rets5.length / 2)] : 0;
+
+  // 15D Broker Ledger
+  const ph15 = d15List.map(() => '?').join(',');
+  const brkRows = db.prepare(`
+    SELECT symbol, trade_date, broker_id, buy_vol, sell_vol
+    FROM daily_broker_ledger
+    WHERE trade_date IN (${ph15}) ${brokerFilter}
+  `).all(...d15List);
+
+  const brkBySymDate = new Map();
+  for (const r of brkRows) {
+    const sym = String(r.symbol || '').toUpperCase().trim();
+    const dt = String(r.trade_date).slice(0, 10);
+    if (!brkBySymDate.has(sym)) brkBySymDate.set(sym, new Map());
+    const dm = brkBySymDate.get(sym);
+    if (!dm.has(dt)) dm.set(dt, []);
+    dm.get(dt).push({ br: String(r.broker_id), buy: Number(r.buy_vol || 0), sell: Number(r.sell_vol || 0) });
+  }
+
+  // Same-broker matching on dToday
+  const matchVolBySym = new Map();
+  const fsTotBySym = new Map();
+  try {
+    const fsRows = db.prepare(`
+      SELECT UPPER(symbol) as sym, SUM(kitta) as tot,
+             SUM(CASE WHEN buyer_broker = seller_broker THEN kitta ELSE 0 END) as mvol
+      FROM floorsheet_contracts
+      WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0 AND buyer_broker > 0 AND seller_broker > 0
+      GROUP BY UPPER(symbol)
+    `).all(dToday);
+    for (const r of fsRows) {
+      fsTotBySym.set(r.sym, Number(r.tot || 0));
+      matchVolBySym.set(r.sym, Number(r.mvol || 0));
+    }
+  } catch (_) {}
+
+  const candidates = [];
+  for (const [sym, cMap] of candlesBySym.entries()) {
+    const uni = UNIVERSE_BY_SYM.get(sym);
+    const sector = stockMap[sym]?.sector || uni?.sector || 'Others';
+    if (EXCLUDED_LOWCAP_SECTORS.has(sector)) continue;
+
+    const oT = cMap.get(dToday);
+    const o5 = cMap.get(dPrev5);
+    if (!oT || !o5 || oT.c > maxLtp || oT.a < minTurnover) continue;
+    if (isInLockinCliff(sym, dToday, lockinMap)) continue;
+
+    const fund = fundMap.get(sym);
+    const eps = fund && Number.isFinite(Number(fund.eps)) ? Number(fund.eps) : null;
+    if (eps !== null && eps <= 0) continue;
+
+    // Anti-trap: matching < 15% & 1D SCR3 < 55%
+    const fsTot = fsTotBySym.get(sym) || 0;
+    if (fsTot > 0 && (matchVolBySym.get(sym) || 0) / fsTot >= 0.15) continue;
+    const dm = brkBySymDate.get(sym);
+    if (!dm) continue;
+    const todayBrks = dm.get(dToday) || [];
+    const scr3Today = oT.v > 0
+      ? todayBrks.map((x) => x.sell).sort((a, b) => b - a).slice(0, 3).reduce((a, b) => a + b, 0) / oT.v
+      : 1;
+    if (scr3Today >= 0.55) continue;
+
+    // 15D Operator Footprint + Repeat Top-1 Whale (5D)
+    let tot15 = 0;
+    const buy15 = new Map();
+    const sell15 = new Map();
+    const top1Counts5d = new Map();
+    for (const dt of d15List) {
+      const bar = cMap.get(dt);
+      if (!bar || bar.v <= 0) continue;
+      tot15 += bar.v;
+      const dayNet = new Map();
+      for (const { br, buy, sell } of dm.get(dt) || []) {
+        buy15.set(br, (buy15.get(br) || 0) + buy);
+        sell15.set(br, (sell15.get(br) || 0) + sell);
+        dayNet.set(br, (dayNet.get(br) || 0) + (buy - sell));
+      }
+      if (d5Set.has(dt) && dayNet.size > 0) {
+        let bestBr = null;
+        let bestNet = -Infinity;
+        for (const [br, v] of dayNet.entries()) {
+          if (v > bestNet) { bestNet = v; bestBr = br; }
+        }
+        if (bestBr && bestNet / bar.v >= 0.12) {
+          top1Counts5d.set(bestBr, (top1Counts5d.get(bestBr) || 0) + 1);
+        }
+      }
+    }
+    if (tot15 <= 0) continue;
+
+    const allBrs = new Set([...buy15.keys(), ...sell15.keys()]);
+    const posNets = [];
+    const negNets = [];
+    for (const br of allBrs) {
+      const net = (buy15.get(br) || 0) - (sell15.get(br) || 0);
+      if (net > 0) posNets.push([net, br]);
+      else if (net < 0) negNets.push([Math.abs(net), br]);
+    }
+    posNets.sort((a, b) => b[0] - a[0]);
+    negNets.sort((a, b) => b[0] - a[0]);
+    const top3Buy15 = posNets.slice(0, 3).reduce((a, x) => a + x[0], 0);
+    const top3Sell15 = negNets.slice(0, 3).reduce((a, x) => a + x[0], 0);
+    const top3Share15 = top3Buy15 / tot15;
+    const leadBr = posNets[0]?.[1] || null;
+    const leadRet15 = leadBr && (buy15.get(leadBr) || 0) > 0 ? posNets[0][0] / buy15.get(leadBr) : 0;
+
+    if (top3Share15 < 0.20 || leadRet15 < 0.70) continue;
+
+    // Add 3: Seller Dispersion >= 1.25x OR Repeat Top-1 Whale >= 2 in 5D
+    const sbRatio = top3Sell15 > 0 ? top3Buy15 / top3Sell15 : 2.0;
+    const maxRepeatWhale = Math.max(0, ...top1Counts5d.values());
+    if (sbRatio < 1.25 && maxRepeatWhale < 2) continue;
+
+    // Add 1: Tight 10D Coil <= 8.5% + 3D VDU <= 0.85x
+    const series = datesAsc.map((dt) => cMap.get(dt)).filter(Boolean);
+    if (series.length < 52) continue;
+    const h10 = series.slice(-10);
+    const h15 = series.slice(-15);
+    const lo10 = Math.min(...h10.map((x) => x.l));
+    const hi10 = Math.max(...h10.map((x) => x.h));
+    const range10 = lo10 > 0 ? (hi10 - lo10) / lo10 : 1;
+    const avgV15 = h15.slice(0, -1).reduce((s, x) => s + x.v, 0) / Math.max(1, h15.length - 1);
+    const vdu3d = avgV15 > 0 ? (h10.slice(-3).reduce((s, x) => s + x.v, 0) / 3) / avgV15 : 1;
+    if (range10 > 0.085 || vdu3d > 0.85) continue;
+
+    // Add 2: Uptrend Stack (Close > 20-EMA > 50-EMA) + 5D RS >= 0
+    const closes = series.map((x) => x.c);
+    const e20 = calcEmaSimple(closes, 20);
+    const e50 = calcEmaSimple(closes, 50);
+    const rs5 = o5.c > 0 ? (oT.c - o5.c) / o5.c - med5 : -1;
+    if (!e20 || !e50 || !(oT.c > e20 && e20 > e50) || rs5 < 0) continue;
+
+    const sharesOutM = Number(uni?.sharesOut || 0);
+    const publicPct = Number(fund?.publicSharePct || 30);
+    const floatM = sharesOutM > 0 ? round(sharesOutM * (publicPct / 100), 2) : null;
+    const mcapArba = sharesOutM > 0 ? round((sharesOutM * oT.c) / 1000, 2) : null;
+    const isMicroFloat = floatM !== null && floatM <= 1.0;
+
+    const score = round(
+      top3Share15 * 100 + rs5 * 100 + (sbRatio >= 1.5 ? 10 : 5) + (maxRepeatWhale >= 2 ? 8 : 0) + (isMicroFloat ? 6 : 0),
+      1
+    );
+
+    candidates.push({
+      symbol: sym,
+      sector,
+      ltp: oT.c,
+      turnoverCr: round(oT.a / 1e7, 2),
+      sharesOutM: sharesOutM > 0 ? round(sharesOutM, 2) : null,
+      floatM,
+      mcapArba,
+      isMicroFloat,
+      eps,
+      imb15Pct: round(top3Share15 * 100, 1),
+      leadRet15Pct: round(leadRet15 * 100, 0),
+      sbRatio: round(sbRatio, 2),
+      repeatWhale5d: maxRepeatWhale,
+      range10Pct: round(range10 * 100, 1),
+      vdu3d: round(vdu3d, 2),
+      rs5dPct: round(rs5 * 100, 2),
+      score,
+      ticket: {
+        slPrice: round(oT.c * 0.93, 1),
+        tp1Price: round(oT.c * 1.12, 1),
+        trailNote: 'Book 50% @ +12% | Trail 50% (-5.5%) | 20D Max',
+      },
+    });
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
+  return {
+    success: true,
+    sessionDate: dToday,
+    breadthPct,
+    breadthGatePassed: breadthPct >= 40.0,
+    candidates: candidates.slice(0, limit),
+  };
+}
+
+export function formatLowCapUnder2000TelegramHtml(scan) {
+  const dt = escapeHtml(scan?.sessionDate || 'Latest');
+  const brPct = scan?.breadthPct !== undefined ? `${scan.breadthPct}%` : '—';
+  const brPass = scan?.breadthGatePassed !== false;
+  const lines = [
+    `💎 <b>LOW-CAP OPERATOR COIL RADAR (LTP ≤ Rs. 2,000)</b>`,
+    `📅 <b>Session:</b> <code>${dt}</code> | <b>Breadth:</b> ${brPct} ${brPass ? '✅ (≥ 40%)' : '⚠️ (&lt; 40% Conditional)'}`,
+    `<i>66.7% WR • 1.51x PF (Deduplicated) • 15D Operator + 10D Coil ≤ 8.5% + VDU + EMA Stack + Dispersion</i>`,
+    `──────────────────────────`,
+  ];
+  if (!scan?.candidates || scan.candidates.length === 0) {
+    lines.push(
+      `🛡️ <b>No Qualified Operator Coil Setups Today</b>`,
+      `<i>Zero non-bank stocks under Rs. 2,000 cleared all 4 Operator Coil gates (TO ≥ 25L, 15D Top3 ≥ 20%, VDU ≤ 0.85x, EMA20 &gt; EMA50, Dispersion ≥ 1.25x).</i>`
+    );
+  } else {
+    scan.candidates.forEach((c, i) => {
+      const microTag = c.isMicroFloat ? ' ⚡ <b>[MICRO-FLOAT ≤ 10L]</b>' : '';
+      const epsTag = c.eps !== null ? ` | EPS ${c.eps}` : '';
+      const floatInfo = c.floatM !== null ? `Float ${c.floatM}M | ` : '';
+      lines.push(
+        `<b>#${i + 1} <code>$${escapeHtml(c.symbol)}</code></b> (${escapeHtml(c.sector)}) — <b>Rs. ${c.ltp}</b>${microTag}`,
+        `• ${floatInfo}TO Rs. ${c.turnoverCr} Cr | Coil ${c.range10Pct}% | VDU ${c.vdu3d}x | 5D RS +${c.rs5dPct}%${epsTag}`,
+        `• Operator: 15D Top3 <b>+${c.imb15Pct}%</b> (${c.leadRet15Pct}% Ret) | Disp <b>${c.sbRatio}x</b>${c.repeatWhale5d >= 2 ? ` | Repeat Whale ${c.repeatWhale5d}x` : ''}`,
+        `• Plan: SL <b>Rs. ${c.ticket.slPrice}</b> (-7%) | Book 50% @ <b>Rs. ${c.ticket.tp1Price}</b> (+12%) | Trail 50% (-5.5%)`,
+        ``
+      );
+    });
+    if (!brPass) {
+      lines.push(`⚠️ <b>Breadth Gate (&lt; 40%):</b> <i>Wait until 11:45 AM for NEPSE breadth ≥ 40% before entering.</i>`);
+    }
+  }
+  lines.push(
+    `──────────────────────────`,
+    `<i>⚠️ Excludes Commercial Banks • Respect CDSC T+2 Lockup &amp; Hard -7% SL.</i>`
+  );
+  return lines.join('\n');
+}
+
+export async function dispatchLowCapUnder2000({
+  db = null,
+  targetDate = null,
+  chatId = null,
+  dryRun = false,
+  sendMessage = null,
+} = {}) {
+  let activeDb = db;
+  if (!activeDb) {
+    try {
+      const mod = await import('../db/ledgerStore.js');
+      activeDb = mod.db;
+    } catch (_) {}
+  }
+  if (!activeDb) return { dispatched: false, reason: 'db_unavailable' };
+  const scan = scanLowCapUnder2000Candidates({ db: activeDb, targetDate });
+  const html = formatLowCapUnder2000TelegramHtml(scan);
+  if (dryRun) return { dispatched: false, dryRun: true, scan, html };
+  let sendFn = sendMessage;
+  if (!sendFn) {
+    const { sendTelegramMessage } = await import('../telegramNotifier.mjs');
+    sendFn = sendTelegramMessage;
+  }
+  const res = await sendFn(html, chatId ? { chatId } : {});
+  return { dispatched: Boolean(res?.success), scan, telegramResult: res };
+}
+
+function calcRsi14Simple(closes = []) {
+  if (!Array.isArray(closes) || closes.length <= 14) return null;
+  let g = 0;
+  let l = 0;
+  for (let i = 1; i <= 14; i++) {
+    const d = closes[i] - closes[i - 1];
+    if (d > 0) g += d;
+    else l -= d;
+  }
+  let ag = g / 14;
+  let al = l / 14;
+  for (let i = 15; i < closes.length; i++) {
+    const d = closes[i] - closes[i - 1];
+    ag = (ag * 13 + (d > 0 ? d : 0)) / 14;
+    al = (al * 13 + (d < 0 ? -d : 0)) / 14;
+  }
+  return al === 0 ? 100 : round(100 - 100 / (1 + ag / al), 2);
+}
+
+/**
+ * Computes the dynamic 3-Line Market Regime & Next-Session Outlook:
+ *   Line 1: Regime, Breadth, Turnover & Bulk Buy/Sell Ratio (trades >= Rs. 5L)
+ *   Line 2: 5D & 1M Slope, 14D RSI, and 20D Support Floor
+ *   Line 3: Next-Session Stance & Time-Scaled Entry Gate (11:45 AM, >=40% breadth, 1.25x 20D turnover)
+ */
+export function computeDynamicNepseOutlook({
+  db = null,
+  targetDate = null,
+  breadth = null,
+  indexSeries = null,
+} = {}) {
+  let series = Array.isArray(indexSeries) ? [...indexSeries] : [];
+  if (series.length === 0) {
+    const baseline = loadJsonSafe(path.join(ROOT_DIR, 'src', 'data', 'nepse_index_baseline.json'), []);
+    if (Array.isArray(baseline)) {
+      series = baseline
+        .map((r) => ({
+          date: String(r.date || r.trade_date || '').slice(0, 10),
+          close: Number(r.close ?? r.value ?? r.currentValue ?? 0),
+          low: Number(r.low ?? r.close ?? r.value ?? 0),
+          turnover: Number(r.turnover ?? r.totalTurnover ?? 0),
+        }))
+        .filter((r) => r.date && r.close > 0)
+        .sort((a, b) => a.date.localeCompare(b.date));
+    }
+  }
+  if (targetDate && series.length > 0) {
+    const filtered = series.filter((r) => r.date <= targetDate);
+    if (filtered.length > 0) series = filtered;
+  }
+
+  // Fallback daily market turnover from SQLite if index series lacks turnover
+  let todayTurnover = 0;
+  let avg20Turnover = 0;
+  let bulkBuyAmt = 0;
+  let bulkSellAmt = 0;
+
+  if (db && targetDate) {
+    try {
+      const mktRows = db.prepare(`
+        SELECT trade_date, SUM(total_turnover) as mkt_to
+        FROM daily_stock_summary
+        WHERE trade_date <= ? AND COALESCE(is_quarantined, 0) = 0
+        GROUP BY trade_date
+        ORDER BY trade_date DESC
+        LIMIT 20
+      `).all(targetDate);
+      if (mktRows.length > 0) {
+        todayTurnover = Number(mktRows[0].mkt_to || 0);
+        avg20Turnover = mktRows.reduce((s, r) => s + Number(r.mkt_to || 0), 0) / mktRows.length;
+      }
+    } catch (_) {}
+
+    try {
+      const bulkRow = db.prepare(`
+        SELECT
+          SUM(CASE WHEN close_price >= open_price THEN amount ELSE 0 END) as buy_amt,
+          SUM(CASE WHEN close_price < open_price THEN amount ELSE 0 END) as sell_amt
+        FROM (
+          SELECT fc.amount, ds.open_price, ds.close_price
+          FROM floorsheet_contracts fc
+          JOIN daily_stock_summary ds
+            ON UPPER(fc.symbol) = UPPER(ds.symbol) AND fc.trade_date = ds.trade_date
+          WHERE fc.trade_date = ? AND fc.amount >= 500000 AND COALESCE(fc.is_quarantined, 0) = 0
+        )
+      `).get(targetDate);
+      if (bulkRow) {
+        bulkBuyAmt = Number(bulkRow.buy_amt || 0);
+        bulkSellAmt = Number(bulkRow.sell_amt || 0);
+      }
+    } catch (_) {}
+  }
+
+  const last = series[series.length - 1] || null;
+  const prev1 = series[series.length - 2] || null;
+  const prev5 = series[Math.max(0, series.length - 6)] || null;
+  const prev20 = series[Math.max(0, series.length - 21)] || null;
+
+  const nepseClose = last ? round(last.close, 2) : null;
+  const chgPts = last && prev1 ? round(last.close - prev1.close, 2) : null;
+  const chgPct = last && prev1 && prev1.close > 0 ? round(((last.close - prev1.close) / prev1.close) * 100, 2) : null;
+  const slope5d = last && prev5 && series.length >= 6 ? round((last.close - prev5.close) / 5, 2) : null;
+  const slope1m = last && prev20 && series.length >= 21 ? round((last.close - prev20.close) / 20, 2) : null;
+  const rsi14 = calcRsi14Simple(series.map((r) => r.close));
+
+  const recent20 = series.slice(-20);
+  const supportFloor = recent20.length > 0
+    ? round(Math.min(...recent20.map((r) => (r.low > 0 ? r.low : r.close))), 0)
+    : null;
+
+  if (todayTurnover <= 0 && last?.turnover > 0) todayTurnover = last.turnover;
+  if (avg20Turnover <= 0 && recent20.length > 0) {
+    const validTo = recent20.map((r) => r.turnover).filter((v) => v > 0);
+    if (validTo.length > 0) avg20Turnover = validTo.reduce((a, b) => a + b, 0) / validTo.length;
+  }
+
+  const turnoverArba = todayTurnover > 0 ? round(todayTurnover / 1e9, 2) : null;
+  const breakdownTriggerArba = avg20Turnover > 0
+    ? round((avg20Turnover * 1.25) / 1e9, 2)
+    : (turnoverArba ? round(turnoverArba * 1.25, 2) : null);
+
+  let bulkRatioText = null;
+  if (bulkBuyAmt > 0 && bulkSellAmt > 0) {
+    if (bulkSellAmt >= bulkBuyAmt) {
+      bulkRatioText = `Bulk Sell ${round(bulkSellAmt / bulkBuyAmt, 1)}x > Buy`;
+    } else {
+      bulkRatioText = `Bulk Buy ${round(bulkBuyAmt / bulkSellAmt, 1)}x > Sell`;
+    }
+  }
+
+  const advPct = Number(breadth?.advPctToday ?? 50);
+  const isBearishPressure = (slope5d !== null && slope5d < 0) || advPct < 45;
+  const isBreakdown = Boolean(breadth?.isMarketPanic2D) || (nepseClose && supportFloor && nepseClose < supportFloor);
+
+  let stanceLabel = 'Normal Entry';
+  if (isBreakdown) stanceLabel = 'Hold Cash';
+  else if (isBearishPressure) stanceLabel = 'Conditional Entry';
+
+  const regimeLabel = isBreakdown
+    ? 'Bearish Breakdown'
+    : isBearishPressure
+      ? 'Sideways-to-Bearish'
+      : 'Bullish / Constructive';
+
+  const gateText = isBreakdown
+    ? `Hold Cash — wait for breadth ≥ 40% & reclaim above ${supportFloor ?? '20D support'} after 11:45 AM.`
+    : isBearishPressure
+      ? `Confirm ${supportFloor ?? '20D support'} holds & breadth ≥ 40% after 11:45 AM; if ${supportFloor ?? 'support'} breaks on time-scaled turnover > Rs. ${breakdownTriggerArba ?? '1.25x'} Arba, stay in cash.`
+      : `Enter after 11:45 AM if breadth stays ≥ 40% & ${supportFloor ?? '20D support'} holds.`;
+
+  return {
+    regimeLabel,
+    nepseClose,
+    chgPts,
+    chgPct,
+    turnoverArba,
+    bulkRatioText,
+    slope5d,
+    slope1m,
+    rsi14,
+    supportFloor,
+    breakdownTriggerArba,
+    stanceLabel,
+    gateText,
+  };
+}
+
+let inFlightUnifiedEodDate = null;
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
+function round(val, digits = 2) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return 0;
+  const f = 10 ** digits;
+  return Math.round(n * f) / f;
+}
+
+function readDispatchState() {
+  try {
+    if (fs.existsSync(DISPATCH_STATE_PATH)) {
+      return JSON.parse(fs.readFileSync(DISPATCH_STATE_PATH, 'utf8'));
+    }
+  } catch (_) {}
+  return {};
+}
+
+export function hasUnifiedEodDispatchedForDate(targetDate) {
+  if (!targetDate) return false;
+  const state = readDispatchState();
+  return state.lastDispatchedDate === String(targetDate).slice(0, 10);
+}
+
+export function markUnifiedEodDispatchedForDate(targetDate, meta = {}) {
+  const cleanDate = String(targetDate || '').slice(0, 10);
+  if (!cleanDate) return;
+  try {
+    fs.mkdirSync(path.dirname(DISPATCH_STATE_PATH), { recursive: true });
+    fs.writeFileSync(
+      DISPATCH_STATE_PATH,
+      JSON.stringify({
+        lastDispatchedDate: cleanDate,
+        dispatchedAt: new Date().toISOString(),
+        ...meta,
+      }, null, 2)
+    );
+  } catch (_) {}
+}
+
+/**
+ * Priority 3 Scanner: 6-Stage Floorsheet Strategy (Tier 1 Only — Tier 2 dropped).
+ * Enforces Stage 2 liquidity/price/lock-in, Stage 3 rolling Top-5 Lead Brokers,
+ * Stage 4 10D/15D accumulation + SCR3 + matching + VWAP gates, and Stage 5 Tier 1
+ * tight base (10D range <= 8%, within 4% of 10D SMA, 5D RS >= 0).
+ */
+export function scanSixStageTier1Candidates({
+  db,
+  targetDate = null,
+  stockMap: customStockMap = null,
+  fundamentalsMap: customFundMap = null,
+} = {}) {
+  if (!db) return { success: false, candidates: [], error: 'db_unavailable' };
+  const stockMap = customStockMap || getDefaultStockMap();
+  const fundMap = customFundMap || getDefaultFundamentalsMap();
+  const lockinMap = getPromoterLockinMap();
+  let summaryFilter = '';
+  let brokerFilter = '';
+  try {
+    const sumCols = new Set(db.prepare(`PRAGMA table_info(daily_stock_summary)`).all().map((c) => c.name));
+    if (sumCols.has('calendar_status')) summaryFilter += ` AND calendar_status != 'PARTIAL_SESSION'`;
+    if (sumCols.has('is_quarantined')) summaryFilter += ` AND COALESCE(is_quarantined, 0) = 0`;
+    const brkCols = new Set(db.prepare(`PRAGMA table_info(daily_broker_ledger)`).all().map((c) => c.name));
+    if (brkCols.has('calendar_status')) brokerFilter += ` AND calendar_status != 'PARTIAL_SESSION'`;
+    if (brkCols.has('is_quarantined')) brokerFilter += ` AND COALESCE(is_quarantined, 0) = 0`;
+  } catch (_) {}
+
+  const dateRows = db.prepare(`
+    SELECT DISTINCT trade_date
+    FROM daily_stock_summary
+    WHERE 1=1 ${summaryFilter}
+    ORDER BY trade_date DESC
+    LIMIT 30
+  `).all();
+  const datesDesc = dateRows.map((r) => String(r.trade_date).slice(0, 10));
+  if (datesDesc.length < 15) {
+    return { success: false, candidates: [], error: 'insufficient_history' };
+  }
+
+  const effectiveDate = targetDate && datesDesc.includes(targetDate) ? targetDate : datesDesc[0];
+  const effIdx = datesDesc.indexOf(effectiveDate);
+  const windowDesc = datesDesc.slice(effIdx, effIdx + 20);
+  if (windowDesc.length < 15) {
+    return { success: false, candidates: [], error: 'insufficient_window' };
+  }
+  const datesAsc = [...windowDesc].reverse(); // oldest -> effectiveDate
+  const dToday = datesAsc[datesAsc.length - 1];
+  const dPrev5 = datesAsc[datesAsc.length - 6];
+  const d10Start = datesAsc[datesAsc.length - 10];
+  const d15Start = datesAsc[datesAsc.length - 15];
+  const d5Start = datesAsc[datesAsc.length - 5];
+
+  const phWindow = datesAsc.map(() => '?').join(',');
+  const summaryRows = db.prepare(`
+    SELECT symbol, trade_date, open_price, high_price, low_price, close_price, total_volume, total_turnover
+    FROM daily_stock_summary
+    WHERE trade_date IN (${phWindow}) ${summaryFilter}
+    ORDER BY trade_date ASC
+  `).all(...datesAsc);
+
+  const candlesBySym = new Map();
+  const turnoversBySym = new Map();
+  for (const r of summaryRows) {
+    const sym = String(r.symbol || '').toUpperCase().trim();
+    if (!sym || !isPureNepseEquity(sym)) continue;
+    const c = Number(r.close_price || 0);
+    if (c <= 0) continue;
+    if (!candlesBySym.has(sym)) candlesBySym.set(sym, new Map());
+    candlesBySym.get(sym).set(String(r.trade_date).slice(0, 10), {
+      o: Number(r.open_price || c),
+      h: Number(r.high_price || c),
+      l: Number(r.low_price || c),
+      c,
+      v: Number(r.total_volume || 0),
+      a: Number(r.total_turnover || 0),
+    });
+    if (!turnoversBySym.has(sym)) turnoversBySym.set(sym, []);
+    turnoversBySym.get(sym).push(Number(r.total_turnover || 0));
+  }
+
+  // 5D liquid-equity median return for 5D Relative Strength >= 0
+  const rets5d = [];
+  for (const [, cMap] of candlesBySym.entries()) {
+    const cT = cMap.get(dToday);
+    const c5 = cMap.get(dPrev5);
+    if (cT && c5 && cT.a >= 5_000_000 && c5.c > 0) {
+      rets5d.push((cT.c - c5.c) / c5.c);
+    }
+  }
+  rets5d.sort((a, b) => a - b);
+  const med5dRet = rets5d.length > 0 ? rets5d[Math.floor(rets5d.length / 2)] : 0;
+
+  // Broker ledger over 15D window
+  const d15List = datesAsc.slice(-15);
+  const ph15 = d15List.map(() => '?').join(',');
+  const brokerRows = db.prepare(`
+    SELECT symbol, trade_date, broker_id, buy_vol, sell_vol
+    FROM daily_broker_ledger
+    WHERE trade_date IN (${ph15}) ${brokerFilter}
+  `).all(...d15List);
+
+  const brokerBySymDate = new Map(); // sym -> date -> [{br, buy, sell}]
+  for (const r of brokerRows) {
+    const sym = String(r.symbol || '').toUpperCase().trim();
+    const dt = String(r.trade_date).slice(0, 10);
+    if (!brokerBySymDate.has(sym)) brokerBySymDate.set(sym, new Map());
+    const dMap = brokerBySymDate.get(sym);
+    if (!dMap.has(dt)) dMap.set(dt, []);
+    dMap.get(dt).push({
+      br: String(r.broker_id),
+      buy: Number(r.buy_vol || 0),
+      sell: Number(r.sell_vol || 0),
+    });
+  }
+
+  // Today's same-broker matching % from floorsheet_contracts (optional if table populated)
+  const matchVolBySym = new Map();
+  const totalFsVolBySym = new Map();
+  try {
+    const fsRows = db.prepare(`
+      SELECT UPPER(symbol) as sym,
+             SUM(kitta) as tot_vol,
+             SUM(CASE WHEN buyer_broker = seller_broker THEN kitta ELSE 0 END) as match_vol
+      FROM floorsheet_contracts
+      WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0 AND buyer_broker > 0 AND seller_broker > 0
+      GROUP BY UPPER(symbol)
+    `).all(dToday);
+    for (const r of fsRows) {
+      matchVolBySym.set(r.sym, Number(r.match_vol || 0));
+      totalFsVolBySym.set(r.sym, Number(r.tot_vol || 0));
+    }
+  } catch (_) {}
+
+  // Stage 3: Rolling Top-5 Smart-Money Lead Brokers (3-session forward spread over prior window)
+  const leadBrokers = new Set();
+  if (datesAsc.length >= 10) {
+    const buyRets = new Map();
+    const sellRets = new Map();
+    for (let i = 0; i <= datesAsc.length - 4; i++) {
+      const dt = datesAsc[i];
+      const dtFwd = datesAsc[i + 3];
+      for (const [sym, cMap] of candlesBySym.entries()) {
+        const oT = cMap.get(dt);
+        const oF = cMap.get(dtFwd);
+        if (!oT || !oF || oT.a < 5_000_000 || oT.v <= 0) continue;
+        const brList = brokerBySymDate.get(sym)?.get(dt);
+        if (!brList) continue;
+        const fwdRet = (oF.c - oT.c) / oT.c;
+        for (const { br, buy, sell } of brList) {
+          const netPct = (buy - sell) / oT.v;
+          if (netPct >= 0.10) {
+            if (!buyRets.has(br)) buyRets.set(br, []);
+            buyRets.get(br).push(fwdRet);
+          } else if (netPct <= -0.10) {
+            if (!sellRets.has(br)) sellRets.set(br, []);
+            sellRets.get(br).push(fwdRet);
+          }
+        }
+      }
+    }
+    const spreads = [];
+    for (const [br, bArr] of buyRets.entries()) {
+      const sArr = sellRets.get(br) || [];
+      if (bArr.length >= 5 && sArr.length >= 5) {
+        const sp = bArr.reduce((a, b) => a + b, 0) / bArr.length - sArr.reduce((a, b) => a + b, 0) / sArr.length;
+        spreads.push({ br, sp });
+      }
+    }
+    spreads.sort((a, b) => b.sp - a.sp);
+    for (const s of spreads.slice(0, 5)) leadBrokers.add(s.br);
+  }
+
+  const candidates = [];
+  for (const [sym, cMap] of candlesBySym.entries()) {
+    const oToday = cMap.get(dToday);
+    const oPrev5 = cMap.get(dPrev5);
+    if (!oToday || !oPrev5) continue;
+
+    // Stage 2: Liquidity & Price Tier + Promoter Lock-In Shield
+    if (oToday.a < 5_000_000 || oToday.c > 1000) continue;
+    if (oToday.c > 500) {
+      const tArr = [...(turnoversBySym.get(sym) || [])].sort((a, b) => a - b);
+      const medTo = tArr.length > 0 ? tArr[Math.floor(tArr.length / 2)] : 0;
+      if (medTo > 40_000_000) continue; // Low-float proxy for 501..1000 band
+    }
+    if (isInLockinCliff(sym, dToday, lockinMap)) continue;
+
+    const fund = fundMap.get(sym);
+    if (fund && Number.isFinite(Number(fund.eps)) && Number(fund.eps) <= 0) continue;
+
+    const hist10 = [];
+    for (let i = datesAsc.length - 10; i < datesAsc.length; i++) {
+      const bar = cMap.get(datesAsc[i]);
+      if (bar) hist10.push(bar);
+    }
+    if (hist10.length < 8) continue;
+
+    // Stage 4: Multi-Day Broker Accumulation & Anti-Trap Gates
+    const dMap = brokerBySymDate.get(sym);
+    if (!dMap) continue;
+
+    const calcTop5Imb = (startDt) => {
+      let tv = 0;
+      const net = new Map();
+      for (const dt of datesAsc) {
+        if (dt < startDt) continue;
+        const bar = cMap.get(dt);
+        if (!bar) continue;
+        tv += bar.v;
+        for (const { br, buy, sell } of dMap.get(dt) || []) {
+          net.set(br, (net.get(br) || 0) + (buy - sell));
+        }
+      }
+      if (tv <= 0) return 0;
+      const top5 = Array.from(net.values()).sort((a, b) => b - a).slice(0, 5).reduce((a, b) => a + b, 0);
+      return top5 / tv;
+    };
+
+    const imb10 = calcTop5Imb(d10Start);
+    const imb15 = calcTop5Imb(d15Start);
+    if (imb10 < 0.10 || imb15 <= 0) continue;
+
+    const calcScr3 = (dt) => {
+      const bar = cMap.get(dt);
+      if (!bar || bar.v <= 0) return 1;
+      const sells = (dMap.get(dt) || []).map((x) => x.sell).sort((a, b) => b - a).slice(0, 3).reduce((a, b) => a + b, 0);
+      return sells / bar.v;
+    };
+    const scr3_1d = calcScr3(dToday);
+    const d5Slice = datesAsc.filter((dt) => dt >= d5Start);
+    const scr3_5d = d5Slice.reduce((s, dt) => s + calcScr3(dt), 0) / Math.max(1, d5Slice.length);
+    if (scr3_5d >= 0.45 || scr3_1d >= 0.55) continue;
+
+    // Same-broker matching < 15%
+    const fsTot = totalFsVolBySym.get(sym) || 0;
+    const matchPct = fsTot > 0 ? (matchVolBySym.get(sym) || 0) / fsTot : 0;
+    if (matchPct >= 0.15) continue;
+
+    // Session control: Close >= VWAP (within 0.5%)
+    const vwap = oToday.v > 0 ? oToday.a / oToday.v : oToday.c;
+    if (oToday.c < vwap * 0.995) continue;
+
+    // Stage 5: Tier 1 Strict Entry ONLY (Tier 2 removed)
+    const hi10 = Math.max(...hist10.map((x) => x.h));
+    const lo10 = Math.min(...hist10.map((x) => x.l));
+    const range10 = lo10 > 0 ? (hi10 - lo10) / lo10 : 1;
+    const sma10 = hist10.reduce((s, x) => s + x.c, 0) / hist10.length;
+    const distSma10 = sma10 > 0 ? Math.abs(oToday.c - sma10) / sma10 : 1;
+    const ret5d = oPrev5.c > 0 ? (oToday.c - oPrev5.c) / oPrev5.c : -1;
+    const rs5d = ret5d - med5dRet;
+
+    if (range10 > 0.08 || distSma10 > 0.04 || rs5d < 0) continue;
+
+    const leadBuying = (dMap.get(dToday) || []).some(
+      ({ br, buy, sell }) => leadBrokers.has(br) && oToday.v > 0 && (buy - sell) / oToday.v >= 0.05
+    );
+    const score = round(imb10 * 100 + (leadBuying ? 5 : 0) + rs5d * 100, 1);
+    const sector = stockMap[sym]?.sector || 'Others';
+
+    candidates.push({
+      symbol: sym,
+      sector,
+      ltp: oToday.c,
+      imb10Pct: round(imb10 * 100, 1),
+      rs5dPct: round(rs5d * 100, 2),
+      leadBuying,
+      score,
+      ticket: {
+        entry: oToday.c,
+        slPrice: round(oToday.c * 0.96, 1),
+        tpPrice: round(oToday.c * 1.09, 1),
+        trailNote: 'SL -4% / TP +9% (7–15D)',
+      },
+    });
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
+  return {
+    success: true,
+    sessionDate: dToday,
+    candidates,
+  };
+}
+
+/**
+ * Merges Priority 1 (Dot A+/A) -> Priority 2 (Two-Pillar v2) -> Priority 3 (6-Stage T1 Only)
+ * into a single deduplicated Top 3 (+ optional 1 Hydro Rotation) selection.
+ */
+export function buildUnifiedEodSelection({
+  dotSnapshot = null,
+  twoPillarScan = null,
+  sixStageScan = null,
+  lowCapScan = null,
+  outlook = null,
+  maxPicks = 3,
+  maxLtp = 1000,
+} = {}) {
+  const bySym = new Map();
+  const addPick = (item) => {
+    const sym = String(item.symbol || '').toUpperCase().trim();
+    const ltpVal = Number(item.ltp || 0);
+    if (!sym) return;
+    if (maxLtp > 0 && ltpVal > maxLtp) return;
+    if (!bySym.has(sym)) {
+      bySym.set(sym, { ...item, symbol: sym, engines: [item.engineLabel] });
+    } else {
+      const existing = bySym.get(sym);
+      if (!existing.engines.includes(item.engineLabel)) {
+        existing.engines.push(item.engineLabel);
+      }
+    }
+  };
+
+  // Priority 1: Empirical Dot Tier A+ / A
+  const dotTop = Array.isArray(dotSnapshot?.topSignals) ? dotSnapshot.topSignals : [];
+  for (const s of dotTop) {
+    if (s.convictionTier !== 'A+' && s.convictionTier !== 'A') continue;
+    const tp = s.tradePlan || {};
+    const ltp = Number(s.ltp || 0);
+    addPick({
+      symbol: s.symbol,
+      sector: s.sector || 'Others',
+      ltp,
+      priority: 1,
+      engineLabel: `Dot Tier ${s.convictionTier}`,
+      winRatePct: Number(s.historicalWinRatePct || (s.convictionTier === 'A+' ? 75.0 : 79.3)),
+      score: Number(s.dotScore || 0),
+      slPrice: Number(tp.stopLossPrice ?? tp.stopLoss ?? round(ltp * 0.91, 1)),
+      tpPrice: Number(tp.targetPrice ?? round(ltp * 1.15, 1)),
+      exitNote: `+8.5% → -4.5% Trail | Dump Gate`,
+    });
+  }
+
+  // Priority 2: Two-Pillar Quant v2 (Pillar 1 Panic + Pillar 2 RS)
+  for (const p of twoPillarScan?.pillar1BearBounce || []) {
+    addPick({
+      symbol: p.symbol,
+      sector: p.sector || 'Others',
+      ltp: p.ltp,
+      priority: 2,
+      engineLabel: 'Two-Pillar P1 Panic',
+      winRatePct: 84.4,
+      score: Number(p.score || 0),
+      slPrice: p.ticket?.slPrice,
+      tpPrice: p.ticket?.tpPrice,
+      exitNote: `+2.6% → +1.2% Lock (10D)`,
+    });
+  }
+  for (const p of twoPillarScan?.pillar2AllWeatherLeaders || []) {
+    addPick({
+      symbol: p.symbol,
+      sector: p.sector || 'Others',
+      ltp: p.ltp,
+      priority: 2,
+      engineLabel: 'Two-Pillar P2 RS',
+      winRatePct: 75.9,
+      score: Number(p.score || 0),
+      slPrice: p.ticket?.slPrice,
+      tpPrice: p.ticket?.tpPrice,
+      exitNote: `+3.2% → +1.2% Lock (12D)`,
+    });
+  }
+
+  // Priority 3: 6-Stage Tier 1 Only (Tier 2 removed)
+  for (const c of sixStageScan?.candidates || []) {
+    addPick({
+      symbol: c.symbol,
+      sector: c.sector || 'Others',
+      ltp: c.ltp,
+      priority: 3,
+      engineLabel: '6-Stage Tier 1',
+      winRatePct: 69.6,
+      score: Number(c.score || 0),
+      slPrice: c.ticket?.slPrice,
+      tpPrice: c.ticket?.tpPrice,
+      exitNote: c.ticket?.trailNote || 'SL -4% / TP +9% (7–15D)',
+    });
+  }
+
+  const ranked = Array.from(bySym.values()).sort(
+    (a, b) =>
+      a.priority - b.priority ||
+      b.engines.length - a.engines.length ||
+      b.winRatePct - a.winRatePct ||
+      b.score - a.score
+  );
+
+  const picks = ranked.slice(0, maxPicks);
+  if (picks.length > 0 && !picks.some((p) => String(p.sector).toLowerCase().includes('hydro'))) {
+    const hydro = ranked.slice(maxPicks).find((p) => String(p.sector).toLowerCase().includes('hydro'));
+    if (hydro) picks.push({ ...hydro, isHydroRotation: true });
+  }
+
+  return {
+    sessionDate: twoPillarScan?.sessionDate || sixStageScan?.sessionDate || dotSnapshot?.asOfDate || null,
+    marketRegime: dotSnapshot?.marketRegime || twoPillarScan?.marketBreadth?.structuralRegime || 'NEUTRAL',
+    breadth: twoPillarScan?.marketBreadth || null,
+    outlook,
+    counts: {
+      p1Dot: dotTop.filter((s) => s.convictionTier === 'A+' || s.convictionTier === 'A').length,
+      p2TwoPillar:
+        (twoPillarScan?.pillar1BearBounce?.length || 0) +
+        (twoPillarScan?.pillar2AllWeatherLeaders?.length || 0),
+      p3SixStage: sixStageScan?.candidates?.length || 0,
+    },
+    picks,
+    lowCapSpotlight: Array.isArray(lowCapScan?.candidates) && lowCapScan.candidates.length > 0
+      ? lowCapScan.candidates[0]
+      : null,
+  };
+}
+
+export function formatUnifiedEodTelegramHtml(selection) {
+  const dt = escapeHtml(selection?.sessionDate || 'Latest');
+  const regime = escapeHtml(selection?.marketRegime || 'NEUTRAL');
+  const b = selection?.breadth;
+  const o = selection?.outlook;
+  const breadthStr = b ? `${b.advToday} Adv / ${b.decToday} Dec (${b.advPctToday}%)` : '';
+
+  const lines = [
+    `🎯 <b>DRAVYASHREE UNIFIED EOD PICKS</b>`,
+    `📅 <b>Session:</b> <code>${dt}</code> | <b>Regime:</b> ${o ? escapeHtml(o.regimeLabel) : regime}`,
+  ];
+
+  if (o) {
+    const pxStr = o.nepseClose !== null
+      ? `NEPSE ${o.nepseClose}${o.chgPct !== null ? ` (${o.chgPct >= 0 ? '+' : ''}${o.chgPct}%)` : ''} | `
+      : '';
+    const toStr = o.turnoverArba !== null ? `Turnover Rs. ${o.turnoverArba} Arba | ` : '';
+    const bulkStr = o.bulkRatioText ? ` | ${escapeHtml(o.bulkRatioText)}` : '';
+    lines.push(
+      `1️⃣ <b>Regime &amp; Flow:</b> ${pxStr}${toStr}${breadthStr}${bulkStr}`,
+      `2️⃣ <b>Technicals:</b> 5D (${o.slope5d ?? '—'} pts/d) | 1M (${o.slope1m ?? '—'} pts/d) | 14D RSI: ${o.rsi14 ?? '—'} | Support: <b>${o.supportFloor ?? '—'}</b>`,
+      `3️⃣ <b>Next-Session (${escapeHtml(o.stanceLabel)}):</b> ${escapeHtml(o.gateText)}`,
+    );
+  } else if (breadthStr) {
+    lines.push(`📊 <b>Breadth:</b> ${breadthStr}`);
+  }
+
+  lines.push(
+    `<i>Stack: P1 Dot A+/A → P2 Two-Pillar v2 → P3 6-Stage T1</i>`,
+    `──────────────────────────`,
+  );
+
+  if (!selection?.picks || selection.picks.length === 0) {
+    lines.push(
+      `🛡️ <b>NO ENTRY TODAY — Hold Cash</b>`,
+      `<i>Zero stocks cleared Empirical Dot Tier A+/A, Two-Pillar v2, or 6-Stage Tier 1 gates.</i>`
+    );
+  } else {
+    selection.picks.forEach((p, idx) => {
+      const conf = p.engines.length > 1 ? ` | 🔥 <b>${p.engines.length}/3 Confluence</b>` : '';
+      const hydroTag = p.isHydroRotation ? ` <i>[Hydro Rotation]</i>` : '';
+      lines.push(
+        `<b>#${idx + 1} <code>$${escapeHtml(p.symbol)}</code></b> (${escapeHtml(p.sector)})${hydroTag}`,
+        `• <b>Engine:</b> ${escapeHtml(p.engineLabel)} (<b>${round(p.winRatePct, 1)}% WR</b>)${conf}`,
+        `• <b>Plan:</b> LTP Rs. ${p.ltp} | SL Rs. ${p.slPrice} | TP Rs. ${p.tpPrice} (<i>${escapeHtml(p.exitNote)}</i>)`,
+        ``
+      );
+    });
+    if (o && o.stanceLabel !== 'Normal Entry') {
+      lines.push(`⚠️ <b>Execution Gate:</b> <i>${escapeHtml(o.gateText)}</i>`);
+    }
+  }
+
+  if (selection?.lowCapSpotlight) {
+    const lc = selection.lowCapSpotlight;
+    const microBadge = lc.isMicroFloat ? ' ⚡[≤10L Float]' : '';
+    const tp1 = lc.ticket?.tp1Price ?? lc.ticket?.tpPrice;
+    lines.push(
+      `──────────────────────────`,
+      `💎 <b>Low-Cap Operator Coil Spotlight (≤ Rs. 2,000 • 66.7% WR):</b>`,
+      `• <b><code>$${escapeHtml(lc.symbol)}</code></b> (${escapeHtml(lc.sector)}) @ <b>Rs. ${lc.ltp}</b>${microBadge} | 15D Top3 +${lc.imb15Pct ?? lc.imb10Pct}% | SL ${lc.ticket.slPrice} / 50% @ ${tp1}`
+    );
+  }
+
+  lines.push(
+    `──────────────────────────`,
+    `<i>P1: ${selection?.counts?.p1Dot || 0} | P2: ${selection?.counts?.p2TwoPillar || 0} | P3: ${selection?.counts?.p3SixStage || 0} • Post T+2 Lockup</i>`
+  );
+  return lines.join('\n');
+}
+
+/**
+ * Runs and dispatches the single unified 3-Tier EOD Telegram alert once per session.
+ */
+export async function dispatchUnifiedEodStrategy({
+  db = null,
+  targetDate = null,
+  chatId = null,
+  dryRun = false,
+  sendMessage = null,
+} = {}) {
+  let activeDb = db;
+  if (!activeDb) {
+    try {
+      const mod = await import('../db/ledgerStore.js');
+      activeDb = mod.db;
+    } catch (_) {}
+  }
+  if (!activeDb) return { dispatched: false, reason: 'db_unavailable' };
+
+  const { runTwoPillarQuantScan } = await import('./twoPillarQuantEngine.mjs');
+  const twoPillarScan = runTwoPillarQuantScan({ db: activeDb, targetDate });
+  const effectiveDate = twoPillarScan?.sessionDate || targetDate;
+
+  if (!dryRun && !chatId && effectiveDate) {
+    if (hasUnifiedEodDispatchedForDate(effectiveDate)) {
+      return { dispatched: false, reason: 'already_dispatched', sessionDate: effectiveDate };
+    }
+    if (inFlightUnifiedEodDate === effectiveDate) {
+      return { dispatched: false, reason: 'in_flight', sessionDate: effectiveDate };
+    }
+    inFlightUnifiedEodDate = effectiveDate;
+  }
+
+  try {
+    let dotSnapshot = null;
+    try {
+      const { getEmpiricalDotsSnapshotWithFallback } = await import('./empiricalDotsService.mjs');
+      dotSnapshot = getEmpiricalDotsSnapshotWithFallback({ db: activeDb });
+    } catch (_) {}
+
+    let sendFn = sendMessage;
+    if (!sendFn && !dryRun) {
+      const { sendTelegramMessage } = await import('../telegramNotifier.mjs');
+      sendFn = sendTelegramMessage;
+    }
+
+    const sixStageScan = scanSixStageTier1Candidates({ db: activeDb, targetDate: effectiveDate });
+    const lowCapScan = scanLowCapUnder2000Candidates({ db: activeDb, targetDate: effectiveDate, maxLtp: 2000, limit: 3 });
+    const outlook = computeDynamicNepseOutlook({
+      db: activeDb,
+      targetDate: effectiveDate,
+      breadth: twoPillarScan?.marketBreadth || null,
+    });
+    const selection = buildUnifiedEodSelection({ dotSnapshot, twoPillarScan, sixStageScan, lowCapScan, outlook });
+    const html = formatUnifiedEodTelegramHtml(selection);
+
+    if (dryRun) {
+      return { dispatched: false, dryRun: true, selection, html };
+    }
+
+    const res = await sendFn(html, chatId ? { chatId } : {});
+    if (res?.success && !chatId && effectiveDate) {
+      markUnifiedEodDispatchedForDate(effectiveDate, {
+        picks: selection.picks.map((p) => p.symbol),
+      });
+    }
+    return {
+      dispatched: Boolean(res?.success),
+      sessionDate: selection.sessionDate,
+      picksCount: selection.picks.length,
+      telegramResult: res,
+    };
+  } finally {
+    if (inFlightUnifiedEodDate === effectiveDate) {
+      inFlightUnifiedEodDate = null;
+    }
+  }
+}

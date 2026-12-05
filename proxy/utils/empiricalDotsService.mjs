@@ -969,12 +969,16 @@ export function formatEmpiricalDotsTelegramSummary(snapshot, options = {}) {
       const wr = fmtNum(s.historicalWinRatePct, 1);
       const mean = Number.isFinite(Number(s.expectedMeanPct)) ? `${Number(s.expectedMeanPct) >= 0 ? '+' : ''}${fmtNum(s.expectedMeanPct, 1)}%` : 'N/A';
       const bcr3 = fmtNum(s.broker?.bcr3Net3Pct, 1);
-      const ret = fmtNum(s.broker?.whaleRetentionPct, 0);
+      const rawRet = Number(s.broker?.whaleRetentionPct);
+      const retStr = Number.isFinite(rawRet)
+        ? (rawRet > 100 ? `100% (${(rawRet / 100).toFixed(2)}x)` : `${fmtNum(rawRet, 0)}%`)
+        : 'N/A';
+      const highPxTag = Number(s.ltp || 0) > 1000 ? ' [>1K]' : '';
       lines.push(
-        `\n<b>#${idx + 1} <code>$${escapeTgHtml(s.symbol)}</code> [Tier ${tier}] — ${wr}% WR (Mean ${mean})</b>\n` +
-        `• LTP: Rs. ${fmtNum(s.ltp, 2)} | Score: ${s.dotScore ?? 0}/100 | 3d BCR3: ${bcr3}% | Ret: ${ret}%\n` +
+        `\n<b>#${idx + 1} <code>$${escapeTgHtml(s.symbol)}</code> [Tier ${tier}]${highPxTag} — ${wr}% WR (Mean ${mean})</b>\n` +
+        `• LTP: Rs. ${fmtNum(s.ltp, 2)} | Score: ${s.dotScore ?? 0}/100 | 3d BCR3: ${bcr3}% | Ret: ${retStr}\n` +
         `• Models: <code>${patterns}</code>\n` +
-        `• Plan: Chase &le; ${fmtNum(tp.chaseCapPrice, 1)} | TP: ${fmtNum(tp.targetPrice, 1)} | Trail: ${fmtNum(tp.trailArmPrice, 1)} (-${fmtNum(tp.trailDropPct, 1)}%) | SL: ${fmtNum(tp.stopLossPrice ?? tp.stopLoss, 1)}`
+        `• Plan: Chase ≤ ${fmtNum(tp.chaseCapPrice, 1)} | TP: ${fmtNum(tp.targetPrice, 1)} | Trail: ${fmtNum(tp.trailArmPrice, 1)} (-${fmtNum(tp.trailDropPct, 1)}%) | SL: ${fmtNum(tp.stopLossPrice ?? tp.stopLoss, 1)}`
       );
     });
   }
@@ -1019,8 +1023,8 @@ export function formatEmpiricalDotSingleSymbolTelegram(result) {
     `• <b>Stance:</b> <b>${escapeTgHtml(p.stance)}</b> (Tier <b>${escapeTgHtml(p.convictionTier)}</b>) • Score: <b>${p.dotScore ?? 0}/100</b>`,
     `• <b>Calibrated Win Rate:</b> <b>${fmtNum(p.historicalWinRatePct, 1)}%</b> (Mean: ${Number(p.expectedMeanPct) >= 0 ? '+' : ''}${fmtNum(p.expectedMeanPct, 1)}%)`,
     `• <b>Matched Models:</b> <code>${patterns}</code>`,
-    `• <b>Broker Flow:</b> 3d BCR3 ${fmtNum(p.broker?.bcr3Net3Pct, 1)}% | 10d ${fmtNum(p.broker?.bcr3Net10Pct, 1)}% | Ret ${fmtNum(p.broker?.whaleRetentionPct, 0)}% | HHI ${fmtNum(p.broker?.buyerSellerHhiRatio, 2)}x`,
-    `• <b>Execution Plan:</b> LTP Rs. ${fmtNum(p.ltp, 2)} | Chase &le; ${fmtNum(tp.chaseCapPrice, 1)} | TP ${fmtNum(tp.targetPrice, 1)} | Trail ${fmtNum(tp.trailArmPrice, 1)} (-${fmtNum(tp.trailDropPct, 1)}%) | SL ${fmtNum(tp.stopLossPrice ?? tp.stopLoss, 1)} (${tp.maxHoldDays || 45}d)`,
+    `• <b>Broker Flow:</b> 3d BCR3 ${fmtNum(p.broker?.bcr3Net3Pct, 1)}% | 10d ${fmtNum(p.broker?.bcr3Net10Pct, 1)}% | Ret ${Number(p.broker?.whaleRetentionPct) > 100 ? `100% (${(Number(p.broker?.whaleRetentionPct) / 100).toFixed(2)}x)` : `${fmtNum(p.broker?.whaleRetentionPct, 0)}%`} | HHI ${fmtNum(p.broker?.buyerSellerHhiRatio, 2)}x`,
+    `• <b>Execution Plan:</b> LTP Rs. ${fmtNum(p.ltp, 2)} | Chase ≤ ${fmtNum(tp.chaseCapPrice, 1)} | TP ${fmtNum(tp.targetPrice, 1)} | Trail ${fmtNum(tp.trailArmPrice, 1)} (-${fmtNum(tp.trailDropPct, 1)}%) | SL ${fmtNum(tp.stopLossPrice ?? tp.stopLoss, 1)} (${tp.maxHoldDays || 45}d)`,
   ];
   if (Array.isArray(p.vetoReasons) && p.vetoReasons.length > 0) {
     lines.push(`⛔ <b>Vetoes:</b> ${p.vetoReasons.map(escapeTgHtml).join(' | ')}`);

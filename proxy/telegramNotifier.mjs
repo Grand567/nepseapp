@@ -2340,10 +2340,34 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
     let verdictReason = '';
     let tmsActionGuide = '';
 
-    if (isSevereDumping || (top3NetSellVol > top3NetBuyVol && top3NetSellVol >= 40000)) {
-      verdictBadge = '🔴 <b>NOT APPROPRIATE / INSTITUTIONAL DISTRIBUTION OVERHANG</b>';
-      verdictReason = `Top sellers (led by Broker #${leadSellerId} ${cleanLeadSeller}) dumped a net <b>${top3NetSellVol.toLocaleString()} Kitta</b>, exceeding net institutional buying by <b>${Math.abs(institutionalNetSpreadShares).toLocaleString()} Kitta</b>. Institutional inventory is being liquidated into retail bids. <b>Preserve capital — do NOT buy!</b>`;
-      tmsActionGuide = `<i>STAND ASIDE. No buy order recommended until distribution supply is fully absorbed and institutional net flow turns positive.</i>`;
+    // Unified 3-Tier Check & Hard Liquidity / SCR3 Vetoes
+    const isIlliquid = Number(turnover || 0) < 1_500_000;
+    const isHighSellConc = bcr3Sell != null && Number(bcr3Sell) >= 55;
+    let dotAudit = null;
+    try {
+      const dotRes = getEmpiricalDotForSymbol(sym, {
+        staticFallbackPath: path.resolve(__dirname, '../public/data/empirical_dots_latest.json'),
+      });
+      if (dotRes?.found && dotRes?.prediction) dotAudit = dotRes.prediction;
+    } catch (_) {}
+    const isDotStrong = Boolean(dotAudit && (dotAudit.convictionTier === 'A+' || dotAudit.convictionTier === 'A'));
+    const dotStatusStr = isDotStrong
+      ? `✅ PASS (Tier ${dotAudit.convictionTier} • ${Number(dotAudit.historicalWinRatePct || 0).toFixed(1)}% WR • Score ${dotAudit.dotScore ?? 0}/100)`
+      : (dotAudit ? `⚪ Tier ${dotAudit.convictionTier || 'WATCH'}` : '❌ Sub-Threshold');
+
+    if (isIlliquid) {
+      verdictBadge = '🔴 <b>AVOID / TOO ILLIQUID (THIN VOLUME TRAP)</b>';
+      verdictReason = `Today's turnover is only <b>Rs. ${(turnover / 10000000).toFixed(2)} Cr</b> (${volume.toLocaleString()} Kitta), below the Rs. 15 Lakh minimum liquidity floor. Small retail prints inflate broker concentration ratios — <b>not genuine institutional cornering</b>.${isHighSellConc ? ` Seller concentration is also elevated (BCR3 Sell <b>${bcr3Sell}%</b> ≥ 55%).` : ''}`;
+      tmsActionGuide = `<i>STAND ASIDE. Wait for daily turnover ≥ Rs. 50 Lakh and a clean breakout above Rs. ${Math.max(high, maxClose20).toFixed(1)}.</i>`;
+    } else if (isDotStrong && !isSevereDumping) {
+      const dTp = dotAudit.tradePlan || {};
+      verdictBadge = `🟢 <b>STRONG BUY SETUP (P1 DOT TIER ${escapeHtml(dotAudit.convictionTier)} — ${Number(dotAudit.historicalWinRatePct || 0).toFixed(1)}% WR)</b>`;
+      verdictReason = `Cleared <b>Priority 1 Empirical Dot Tier ${escapeHtml(dotAudit.convictionTier)}</b> (Score ${dotAudit.dotScore ?? 0}/100) with real liquidity (Rs. ${(turnover / 10000000).toFixed(2)} Cr) and clean institutional absorption led by Broker #${leadBrokerId} (${cleanLeadName}).`;
+      tmsActionGuide = `Chase ≤ <b>Rs. ${Number(dTp.chaseCapPrice || buyZoneHigh).toFixed(1)}</b> | TP <b>Rs. ${Number(dTp.targetPrice || target1).toFixed(1)}</b> | Trail <b>Rs. ${Number(dTp.trailArmPrice || target1).toFixed(1)}</b> (-${Number(dTp.trailDropPct || 5).toFixed(1)}%) | SL <b>Rs. ${Number(dTp.stopLossPrice ?? dTp.stopLoss ?? structuralStop).toFixed(1)}</b> <i>(No premature BE shakeout)</i>.`;
+    } else if (isSevereDumping || isHighSellConc) {
+      verdictBadge = '🔴 <b>AVOID / HIGH SELLER CONCENTRATION &amp; DISTRIBUTION</b>';
+      verdictReason = `Top sellers (led by Broker #${leadSellerId} ${cleanLeadSeller}) offloaded <b>${top3NetSellVol.toLocaleString()} Kitta</b> (BCR3 Sell <b>${bcr3Sell ?? 'N/A'}%</b>). <b>Preserve capital — do NOT buy into concentrated selling!</b>`;
+      tmsActionGuide = `<i>STAND ASIDE until seller concentration drops below 45% and net institutional flow turns cleanly positive.</i>`;
     } else if (isDistributionCandle || (isHeavyChurn && !isFlowchartTrackApproved)) {
       verdictBadge = '⚠️ <b>AVOID / HIGH CHURN DISTRIBUTION PRESSURE (WAIT FOR BASE RESOLUTION)</b>';
       verdictReason = `Two-way wash churn is elevated (<b>${maxChurn}% churn</b>) with an aggressive <b>${wickPct}% upper distribution wick</b> (CLV ${clvPct}%). Despite gross volume, institutional desks only retained <b>${top3NetBuyVol.toLocaleString()} Kitta</b> (${top3RetPct}% retention) while sellers offloaded <b>${top3NetSellVol.toLocaleString()} Kitta</b> net. Wait for price to clear overhead supply at Rs. ${high.toFixed(1)}.`;
@@ -2403,9 +2427,9 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
       `• <b>Fair Value Gap (FVG / Imbalance):</b> ${fvgText}`,
       `• <b>Volume Profile Point of Control:</b> <b>Rs. ${pocPrice.toFixed(1)}</b> (${pocSign}${pocDist}% from LTP | <i>${isAbovePoc ? 'Holding ABOVE POC ✅' : 'Testing below POC ⚠️'}</i>)`,
       ``,
-      `🏛️ <b>3. INSTITUTIONAL ACCUMULATION &amp; BROKER COST:</b>`,
-      `• 🧭 <b>Flowchart v2.0 Track:</b> <b>${escapeHtml(trackDisplay.tierBadge)}</b>`,
-      `• 📋 <b>Allocation Guidance:</b> <i>${escapeHtml(trackDisplay.allocationGuide)}</i>`,
+      `🏛️ <b>3. UNIFIED 3-TIER CHECK &amp; INSTITUTIONAL COST:</b>`,
+      `• 🧭 <b>P1 Empirical Dot:</b> <b>${dotStatusStr}</b>`,
+      `• 🛡️ <b>Liquidity &amp; SCR3 Gate:</b> ${isIlliquid ? '⛔ <b>ILLIQUID (&lt; Rs. 15L)</b>' : `✅ Liquid (Rs. ${(turnover / 10000000).toFixed(2)} Cr)`} | ${isHighSellConc ? `⚠️ <b>High Seller Conc (BCR3 Sell ${bcr3Sell}% ≥ 55%)</b>` : `✅ SCR3 Safe (${bcr3Sell ?? 'N/A'}%)`}`,
       `• 🎯 <b>Average Broker Buy Price (Cost Basis):</b> <b>Rs. ${avgBrokerPrice}</b> (${distSign}${distFromBroker}% from LTP)`,
       `• 📊 <b>Multi-Timeframe VWAP (Cost Basis):</b> 5D: <b>${v5Str}</b> | 15D: <b>${v15Str}</b> | 1M: <b>${v1MStr}</b>`,
       `• <b>Top Accumulating Desks (Last 5 Sessions):</b>`,
@@ -2419,7 +2443,7 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
       `• <b>Today's Volume:</b> ${volume.toLocaleString()} Kitta (<b>${rvol}x</b> of 20D Avg ${avgVol20.toLocaleString()} Kitta)`,
       `• <b>Turnover:</b> Rs. ${(turnover / 10000000).toFixed(2)} Crores`,
       `• <b>Candle &amp; VDU Microstructure:</b> CLV <b>${clvPct}%</b> | Upper Wick <b>${wickPct}%</b> (${wickPct <= 45 ? '&lt;= 45% Safe ✅' : '&gt; 45% Distribution Risk ⚠️'}) | VDU <b>${Number(rvol || 0).toFixed(2)}x</b>${isPocketPivot ? ' | ⚡ <b>Pocket Pivot</b>' : ''}`,
-      `• <b>Supply Status:</b> ${isTrueCornering ? '🔥 <b>Institutional Float Cornering (Supply Vacuum)</b>' : (isNetInstitutionalPositive ? '📦 <b>Orderly Float Absorption</b>' : (isSevereDumping ? '🚨 <b>Active Institutional Distribution / Supply Influx</b>' : '⚖️ <b>Two-Way Retail &amp; Churn Circulation</b>'))}`,
+      `• <b>Supply Status:</b> ${isIlliquid ? '⛔ <b>Thin Volume / Illiquid (Not Institutional Cornering)</b>' : (isTrueCornering ? '🔥 <b>Institutional Float Cornering (Supply Vacuum)</b>' : (isNetInstitutionalPositive ? '📦 <b>Orderly Float Absorption</b>' : (isSevereDumping ? '🚨 <b>Active Institutional Distribution / Supply Influx</b>' : '⚖️ <b>Two-Way Retail &amp; Churn Circulation</b>')))}`,
       `━━━━━━━━━━━━━━━━━━━━━━━━━━`,
       `⚖️ <b>5. INVESTMENT &amp; PROFITABILITY VERDICT:</b>`,
       verdictBadge,
@@ -2430,7 +2454,6 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
       `• 🛑 <b>Structural Invalidation Stop-Loss:</b> <code>Rs. ${structuralStop}</code> (-${slPct}% | <i>Floor: Rs. ${structuralFloor.toFixed(1)}</i>)`,
       `• 💰 <b>Target 1 (Milestone 1):</b> <code>Rs. ${target1}</code> (+${t1Pct}% | <b>RRR ${rrr1} : 1</b> | <i>Sell 50% &amp; Move SL to BE</i>)`,
       `• 🚀 <b>Target 2 (Circuit Runner):</b> <code>Rs. ${target2}</code> (+${t2Pct}% | <b>RRR ${rrr2} : 1</b> | <i>Upper Circuit Ceiling</i>)`,
-      `• ⚡ <b>Early Impulse Ratchet (v2.0):</b> At <b>Rs. ${ratchetTrigger}</b> (+5.5% MFE) ➔ Lock SL at <b>Rs. ${ratchetLock}</b> (+1.8% Fee-Cleared Breakeven)`,
       `• 📲 <b>TMS Execution:</b> ${tmsActionGuide}`,
       ``,
       `💼 <b>7. 1% RISK POSITION SIZING:</b>`,
@@ -5237,10 +5260,12 @@ export async function handleTelegramCommand(text, {
       `<b>⚡ Quick Commands to Send:</b>`,
       `• <code>/dots</code> — Empirical Dot Predictor v3 (90.9% A+ VCP / 75.0% Combo B3 OOS WR)`,
       `• <code>/sniper</code> — Dual-Tier Unbiased Sniper Buys (87.5% Tier-1 / 75.0% Combined WR — Top Execution Channel)`,
-      `• <code>/guide</code> or <code>/selection</code> — 4-Gate Daily Stock Selection Guide (Selected Pick or Cash Defense)`,
-      `• <code>/swing</code> or <code>/top5</code> — #1 Curated Setup (Auto-arms Exit Guard ONLY on Sniper Clears; Watchlist Otherwise)`,
-      `• <code>/trackb</code> — Special Track B Syndicate Setup (&lt; Rs. 450, Float &le; 1.5 Cr, Ret &gt; 75%)`,
-      `• <code>/analyze SHIVM</code> — Complete 7-Section Deep Stock Audit &amp; Profitability Verdict`,
+      `• <code>/unified</code> — Unified 3-Tier EOD Picks (P1 Dot A+/A → P2 Two-Pillar → P3 6-Stage T1, LTP ≤ 1000)`,
+      `• <code>/lowcap</code> (<code>/lowfloat</code>) — Low-Cap / Low-Float Stocks Under Rs. 2,000 (Liquid + Accumulation Filtered)`,
+      `• <code>/dots</code> or <code>/dots SYMBOL</code> — Empirical Dot Predictor v3 (A+ VCP / Combo B3 / H2 Radar)`,
+      `• <code>/sniper</code> (<code>/dualtier</code>) — Manual Dual-Tier Sniper Radar (87.5% Tier-1 / 75.0% Combined)`,
+      `• <code>/guide</code> or <code>/selection</code> — 4-Gate Daily Stock Selection Guide`,
+      `• <code>/analyze SHIVM</code> — Deep Stock Audit (Unified Stack + Illiquidity &amp; SCR3 Vetoes)`,
       `• <code>/track SHIVM 510 484 100</code> — Track a stock for real-time Exit Guard alerts`,
       `• <code>/list</code> — View your actively guarded holdings &amp; PnL`,
       `• <code>/sl</code> — View Stop-Loss &amp; Target defense levels`,
@@ -5260,12 +5285,13 @@ export async function handleTelegramCommand(text, {
       `──────────────────────────`,
       `I monitor NEPSE institutional accumulation and send high-conviction max-profit setups directly to your lockscreen!`,
       ``,
-      `👑 <b>Automated Daily Selection &amp; Dual-Tier Sniper:</b>`,
-      `• <code>/dots</code> or <code>/dots SYMBOL</code>: Empirical Dot Predictor v3 — A+ VCP (90.9% WR), Combo B3 (75.0% OOS WR), M1 Core (79.3% WR) &amp; H2 Stealth Radar`,
-      `• <code>/sniper</code> (<code>/dualtier</code>): Top EOD Execution Channel — Tier-1 Sniper (87.5% WR, 6.68x PF) &amp; Combined Dual-Tier (75.0% WR, 4.71x PF)`,
-      `• <code>/guide</code> or <code>/selection</code>: Daily 4-Gate Stock Selection Guide (Regime + Score/10 + 5 Ignition Triggers + Cash Defense on 0-Match Days)`,
-      `• <code>/swing</code> or <code>/top5</code>: #1 Curated Setup &amp; Backup Watchlist Slate (Auto-arms Exit Guard ONLY on Dual-Tier Clears; Watchlist Only otherwise)`,
-      `• <code>/trackb</code>: Special Track B Syndicate Setup (&lt; Rs. 450, Float &le; 1.5 Cr, Net Retention &gt; 75%, Dual Ignition, &plusmn;1.5% POC Shelf, 2–3D Surge)`,
+      `👑 <b>Automated Unified EOD &amp; On-Demand Scanners:</b>`,
+      `• <code>/unified</code>: Unified 3-Tier EOD Picks + 3-Line NEPSE Outlook (P1 Dot A+/A → P2 Two-Pillar v2 → P3 6-Stage T1, LTP ≤ 1000)`,
+      `• <code>/lowcap</code> (<code>/lowfloat</code>, <code>/smallcap</code>): Low-Cap Operator Coil Radar ≤ Rs. 2,000 (66.7% WR • 1.51x PF, 15D Operator + 10D Coil + VDU + EMA Stack + Breadth ≥ 40%)`,
+      `• <code>/dots</code> or <code>/dots SYMBOL</code>: Empirical Dot Predictor v3 — A+ VCP (90.9% WR), Combo B3 (75.0% OOS WR) &amp; H2 Stealth Radar`,
+      `• <code>/sniper</code> (<code>/dualtier</code>): Manual Dual-Tier Radar — Tier-1 Sniper (87.5% WR, 6.68x PF) &amp; Combined (75.0% WR, 4.71x PF)`,
+      `• <code>/pillars</code>: Two-Pillar Quant v2 (Panic Sniper 84.4% WR + All-Weather RS 75.9% WR)`,
+      `• <code>/guide</code> or <code>/selection</code>: Daily 4-Gate Stock Selection Guide`,
       `• <code>/playbook</code>: Educational "Great Alert" Accumulation Matrix`,
       ``,
       `🔍 <b>Complete 7-Section Deep Stock Audit:</b>`,
@@ -5296,26 +5322,22 @@ export async function handleTelegramCommand(text, {
     return await sendTelegramMessage(`🏓 <b>Pong!</b> Drabyashree server is online and actively watching NEPSE live market.`, { chatId });
   }
 
-  // 2.1 TOP 5 / PRIME SELECTION (/top5, /swing, /best, /pick, /stealth, /eod)
+  // 2.1 UNIFIED 3-TIER EOD STRATEGY (/unified, /eod) — Replaces pruned /swing & /trackb
+  if (lower === '/unified' || lower === 'unified' || lower === '/eod' || lower === 'eod') {
+    const { dispatchUnifiedEodStrategy } = await import('./utils/unifiedEodStrategy.mjs');
+    const uRes = await dispatchUnifiedEodStrategy({ db, chatId });
+    return uRes.telegramResult || uRes;
+  }
+
+  // 2.1.1 LOW-CAP / LOW-FLOAT RADAR UNDER RS. 2,000 (/lowcap, /lowfloat, /smallcap)
   if (
-    lower === '/top5' || lower === 'top5' ||
-    lower === '/top' || lower === 'top' ||
-    lower === '/top5breakouts' || lower === 'top5breakouts' ||
-    lower === '/breakout58' || lower === '/breakouts58' ||
-    lower === '/swing' || lower === 'swing' ||
-    lower === '/best' || lower === 'best' ||
-    lower === '/pick' || lower === 'pick' ||
-    lower === '/signal' || lower === 'signal' ||
-    lower === '/accumulate' || lower === 'accumulate' ||
-    lower === '/midstage' || lower === 'midstage' ||
-    lower === '/playbook_pick' || lower === 'playbook_pick' ||
-    lower === '/stealth' || lower === 'stealth' ||
-    lower === '/eod' || lower === 'eod' ||
-    lower === '/eodstealth' || lower === 'eodstealth' ||
-    lower === '/stealth_of_the_day'
+    lower === '/lowcap' || lower === 'lowcap' ||
+    lower === '/lowfloat' || lower === 'lowfloat' ||
+    lower === '/smallcap' || lower === 'smallcap'
   ) {
-    const swingRes = await run5StepSwingSelectionAndDispatch({ onTrackHolding, chatId });
-    return swingRes.telegramResult;
+    const { dispatchLowCapUnder2000 } = await import('./utils/unifiedEodStrategy.mjs');
+    const lcRes = await dispatchLowCapUnder2000({ db, chatId });
+    return lcRes.telegramResult || lcRes;
   }
 
   // 2.2.4 EMPIRICAL DOT PREDICTOR v3 (/dots, /dots SYMBOL, /empirical, /combob3, /aplus, /vcp)
@@ -5351,9 +5373,35 @@ export async function handleTelegramCommand(text, {
     lower === '/tier1' || lower === 'tier1'
   ) {
     const scan = scanDualTierCandidates({ db, maxPrice: 650, minTurnover: 2500000, limit: 10 });
+    let realBreadthPct = Number(scan.breadthPct || 0);
+    let realNepseClose = scan.nepseClose;
+    if (realBreadthPct <= 0 && db) {
+      try {
+        const dtRow = db.prepare(`SELECT MAX(trade_date) as dt FROM daily_stock_summary WHERE COALESCE(is_quarantined, 0) = 0`).get();
+        if (dtRow?.dt) {
+          const bRow = db.prepare(`
+            SELECT
+              SUM(CASE WHEN close_price > open_price THEN 1 ELSE 0 END) as adv,
+              SUM(CASE WHEN close_price < open_price THEN 1 ELSE 0 END) as dec
+            FROM daily_stock_summary
+            WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0
+          `).get(dtRow.dt);
+          const tot = Number(bRow?.adv || 0) + Number(bRow?.dec || 0);
+          if (tot > 0) realBreadthPct = +((Number(bRow.adv) / tot) * 100).toFixed(1);
+        }
+      } catch (_) {}
+    }
+    try {
+      const basePath = path.resolve(__dirname, '../src/data/nepse_index_baseline.json');
+      if (fs.existsSync(basePath)) {
+        const baseArr = JSON.parse(fs.readFileSync(basePath, 'utf8'));
+        const latestBase = Array.isArray(baseArr) && baseArr.length > 0 ? baseArr[baseArr.length - 1] : null;
+        if (latestBase?.close) realNepseClose = Number(latestBase.close).toFixed(2);
+      }
+    } catch (_) {}
     const header = [
-      `🎯 <b>DUAL-TIER UNBIASED RADAR (NEPSE ${scan.marketRegime} • Breadth ${scan.breadthPct}%)</b>`,
-      `<i>NEPSE: ${scan.nepseClose} vs EMA20: ${scan.nepseEma20} | Tier-1: ${scan.tier1Sniper.length} | Tier-2: ${scan.tier2Balanced.length}</i>`,
+      `🎯 <b>DUAL-TIER UNBIASED RADAR (NEPSE ${scan.marketRegime} • Breadth ${realBreadthPct}%)</b>`,
+      `<i>NEPSE: ${realNepseClose} vs EMA20: ${scan.nepseEma20} | Tier-1: ${scan.tier1Sniper.length} | Tier-2: ${scan.tier2Balanced.length}</i>`,
       `──────────────────────────`,
     ];
     if (scan.candidates.length === 0) {
@@ -5374,17 +5422,7 @@ export async function handleTelegramCommand(text, {
     return await sendTelegramMessage([...header, ...rows].join('\n'), { chatId });
   }
 
-  // 2.2 SPECIAL TRACK B SYNDICATE DISPATCH (/trackb, /track-b, /syndicate, /track2)
-  if (
-    lower === '/trackb' || lower === 'trackb' ||
-    lower === '/track-b' || lower === 'track-b' ||
-    lower === '/track_b' || lower === 'track_b' ||
-    lower === '/syndicate' || lower === 'syndicate' ||
-    lower === '/track2' || lower === 'track2'
-  ) {
-    const trackBRes = await dispatchSpecialTrackBTelegramMessage({ chatId });
-    return trackBRes.telegramResult || trackBRes;
-  }
+  // Pruned: /trackb removed from bot commands (redundant / 0-pick drought)
 
   // 2.3 HIGH-VOLUME BREAKOUT RADAR & 20 EMA ACCUMULATION SCANNER
   const breakoutMatch = raw.match(/^\/?(breakout|breakouts|surge)(?:\s+(.+))?$/i);
@@ -5490,19 +5528,67 @@ export async function handleTelegramCommand(text, {
     lower === '/index' || lower === 'index'
   ) {
     const marketStatus = getDetailedMarketStatus();
-    let ltpStr = '2,695.60';
-    let chgStr = '+31.54 (+1.18%)';
-    let turnoverStr = 'Rs. 8.57 Arba';
+    let sessionDateStr = 'Unavailable';
+    let ltpStr = 'Unavailable';
+    let chgStr = 'Unavailable';
+    let turnoverStr = 'Unavailable';
+    let breadthLine = '';
     try {
       const lkmPath = path.join(DATA_DIR, 'last_known_market.json');
       if (fs.existsSync(lkmPath)) {
         const lkm = JSON.parse(fs.readFileSync(lkmPath, 'utf8'));
         const nep = lkm.indices?.find(x => x.index === 'NEPSE Index');
-        if (nep) {
+        if (nep && Number(nep.currentValue || nep.close) > 0) {
           ltpStr = Number(nep.currentValue || nep.close).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
           const chg = Number(nep.change || 0);
           const pchg = Number(nep.perChange || 0);
           chgStr = `${chg >= 0 ? '+' : ''}${chg.toFixed(2)} (${pchg >= 0 ? '+' : ''}${pchg.toFixed(2)}%)`;
+          if (lkm.asOfDate || lkm.date) sessionDateStr = String(lkm.asOfDate || lkm.date).slice(0, 10);
+          if (Number(lkm.totalTurnover || lkm.turnover) > 0) {
+            turnoverStr = `Rs. ${(Number(lkm.totalTurnover || lkm.turnover) / 1e9).toFixed(2)} Arba`;
+          }
+        }
+      }
+      if (ltpStr === 'Unavailable') {
+        const basePath = path.resolve(__dirname, '../src/data/nepse_index_baseline.json');
+        if (fs.existsSync(basePath)) {
+          const baseArr = JSON.parse(fs.readFileSync(basePath, 'utf8'));
+          if (Array.isArray(baseArr) && baseArr.length >= 2) {
+            const cur = baseArr[baseArr.length - 1];
+            const prev = baseArr[baseArr.length - 2];
+            const cVal = Number(cur.close ?? cur.value ?? 0);
+            const pVal = Number(prev.close ?? prev.value ?? 0);
+            if (cVal > 0) {
+              sessionDateStr = String(cur.date || '').slice(0, 10) || sessionDateStr;
+              ltpStr = cVal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+              if (pVal > 0) {
+                const chg = cVal - pVal;
+                const pchg = (chg / pVal) * 100;
+                chgStr = `${chg >= 0 ? '+' : ''}${chg.toFixed(2)} (${pchg >= 0 ? '+' : ''}${pchg.toFixed(2)}%)`;
+              }
+            }
+          }
+        }
+      }
+      if (db) {
+        const dtRow = db.prepare(`SELECT MAX(trade_date) as dt FROM daily_stock_summary WHERE COALESCE(is_quarantined, 0) = 0`).get();
+        if (dtRow?.dt) {
+          if (sessionDateStr === 'Unavailable') sessionDateStr = String(dtRow.dt).slice(0, 10);
+          const stats = db.prepare(`
+            SELECT
+              SUM(total_turnover) as tot_to,
+              SUM(CASE WHEN close_price > open_price THEN 1 ELSE 0 END) as adv,
+              SUM(CASE WHEN close_price < open_price THEN 1 ELSE 0 END) as dec
+            FROM daily_stock_summary
+            WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0
+          `).get(dtRow.dt);
+          if (turnoverStr === 'Unavailable' && Number(stats?.tot_to) > 0) {
+            turnoverStr = `Rs. ${(Number(stats.tot_to) / 1e9).toFixed(2)} Arba`;
+          }
+          const tot = Number(stats?.adv || 0) + Number(stats?.dec || 0);
+          if (tot > 0) {
+            breadthLine = `• <b>Breadth:</b> ${stats.adv} Adv / ${stats.dec} Dec (${((stats.adv / tot) * 100).toFixed(1)}%)`;
+          }
         }
       }
     } catch (_) {}
@@ -5510,14 +5596,16 @@ export async function handleTelegramCommand(text, {
     const indexMsg = [
       `📊 <b>NEPSE COMPOSITE BENCHMARK</b>`,
       `──────────────────────────`,
+      `• <b>Session:</b> <code>${escapeHtml(sessionDateStr)}</code>`,
       `• <b>Index:</b> ${ltpStr} points`,
       `• <b>Change:</b> ${chgStr}`,
       `• <b>Turnover:</b> ${turnoverStr}`,
+      breadthLine || null,
       `• <b>Market Session:</b> ${marketStatus.statusLabel || 'Closed'}`,
       `• <b>Schedule:</b> ${marketStatus.message || 'Market closed'}`,
       `──────────────────────────`,
-      `<i>Verified real exchange session data. Trading: Mon–Fri (Sat & Sun weekend closed).</i>`
-    ].join('\n');
+      `<i>Synced from live NEPSE data (no hardcoded fallback).</i>`
+    ].filter(Boolean).join('\n');
     return await sendTelegramMessage(indexMsg, { chatId });
   }
 
