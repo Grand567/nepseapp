@@ -6981,7 +6981,17 @@ app.get(['/api/broker-analysis/:symbol', '/api/diagnostics/:symbol'], async (req
       }
       // Verify the requested specific date is present when `date` is provided
       const hasRequestedDate = !date || filteredHistory.some(d => (d.date || d.trade_date) === date);
-      if (filteredHistory && filteredHistory.length > 0 && hasRequestedDate) {
+      const latestGlobalDate = (!date && !fromDate && !toDate && days === 1) ? (getStoredDates(1)?.[0] || '') : '';
+      const latestGlobalSymCnt = (latestGlobalDate && db)
+        ? (db.prepare('SELECT COUNT(DISTINCT symbol) as c FROM daily_stock_summary WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0').get(latestGlobalDate)?.c || 0)
+        : 100;
+      const latestReturnedDate = filteredHistory?.[0]?.date || filteredHistory?.[0]?.trade_date || '';
+      const isLatestSummaryPartial = Boolean(
+        latestGlobalDate &&
+        latestGlobalSymCnt < 100 &&
+        (!latestReturnedDate || latestReturnedDate < latestGlobalDate)
+      );
+      if (filteredHistory && filteredHistory.length > 0 && hasRequestedDate && !isLatestSummaryPartial) {
         const diagDays = (fromDate && toDate) ? filteredHistory.length : days;
         const diag = calculateMultiDayDiagnostics(filteredHistory, diagDays);
         if (diag && (diag.brokers?.length > 0 || diag.allBrokers?.length > 0)) {
@@ -17742,13 +17752,20 @@ const server = app.listen(PORT, '0.0.0.0', () => {
           if (Date.now() < cooldownUntil) return;
 
           const archives = getArchiveIndex();
-          const hasValidArchive = archives.some(a => a.date === targetDate && Number(a.tradeCount || 0) >= 1000);
+          const hasValidArchive = archives.some(a =>
+            a.date === targetDate &&
+            Number(a.tradeCount || 0) >= 1000 &&
+            (a.symbolCount === undefined || Number(a.symbolCount) >= 100)
+          );
           const ledgerBrokerCnt = db
             ? (db.prepare('SELECT COUNT(*) as c FROM daily_broker_ledger WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0').get(targetDate)?.c || 0)
             : 0;
+          const summarySymCnt = db
+            ? (db.prepare('SELECT COUNT(DISTINCT symbol) as c FROM daily_stock_summary WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0').get(targetDate)?.c || 0)
+            : 0;
           const isRenderConstrainedHost = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL || process.env.ENFORCE_RENDER_MEMORY_GUARD === '1');
-          const isRenderSettledInSqlite = isRenderConstrainedHost && ledgerBrokerCnt >= 100;
-          const alreadyArchived = (hasValidArchive && ledgerBrokerCnt > 0) || isRenderSettledInSqlite;
+          const isRenderSettledInSqlite = isRenderConstrainedHost && ledgerBrokerCnt >= 100 && summarySymCnt >= 100;
+          const alreadyArchived = (hasValidArchive && ledgerBrokerCnt > 0 && summarySymCnt >= 100) || isRenderSettledInSqlite;
           if (!alreadyArchived) {
             console.log(`[auto-archiver] Post-market sync triggered for ${targetDate}...`);
             const res = await downloadAndArchiveDailyFloorsheet(targetDate);

@@ -501,8 +501,9 @@ export async function fetchShareSansarFloorsheet(symbol, maxRecords = 50000, dat
     const batchSize = 500;
     let totalRecords = 1;
     let draw = 1;
+    const maxDraws = Math.max(16, Math.ceil(maxRecords / batchSize) + 2);
 
-    while (start < totalRecords && allRows.length < maxRecords && draw <= 16) {
+    while (start < totalRecords && allRows.length < maxRecords && draw <= maxDraws) {
       const companyParam = sym ? `&company=${encodeURIComponent(sym)}` : '';
       const dateParam = dt ? `&date=${encodeURIComponent(dt)}` : '';
       const floorRes = await fetchWithRetryBackoff(
@@ -2650,6 +2651,34 @@ const hasValidUnmaskedBrokers = (rows) =>
     return b > 0 && s > 0;
   });
 
+export function countDistinctFloorsheetSymbols(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return 0;
+  const symSet = new Set();
+  for (const r of rows) {
+    const sym = String(r?.contractSymbol || r?.stockSymbol || r?.symbol || '').toUpperCase().trim();
+    if (sym) symSet.add(sym);
+  }
+  return symSet.size;
+}
+
+export function isFullMarketFloorsheet(rows, { minRows = 1000, minSymbols = 100 } = {}) {
+  if (!hasValidUnmaskedBrokers(rows)) return false;
+  if (rows.length < minRows) return false;
+  return countDistinctFloorsheetSymbols(rows) >= minSymbols;
+}
+
+function hasCompleteDbSession(tradeDate) {
+  if (!db || !tradeDate) return false;
+  try {
+    const symCnt = db.prepare(
+      'SELECT COUNT(DISTINCT symbol) as c FROM daily_stock_summary WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0'
+    ).get(tradeDate)?.c || 0;
+    return symCnt >= 100;
+  } catch (_) {
+    return typeof hasTradeDate === 'function' ? hasTradeDate(tradeDate) : false;
+  }
+}
+
 export async function getFullSessionFloorsheet(dateStr = '') {
   const cleanDate = String(dateStr || '').trim();
   const nowNpt = new Date(Date.now() + (5 * 60 + 45) * 60 * 1000);
@@ -2690,10 +2719,10 @@ export async function getFullSessionFloorsheet(dateStr = '') {
             } else {
               parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
             }
-            if (hasValidUnmaskedBrokers(parsed)) {
+            if (isFullMarketFloorsheet(parsed)) {
               getFullSessionFloorsheet._missCache?.delete(cleanDate);
               const recDate = cleanDate || parsed[0]?.businessDate;
-              if (recDate && typeof hasTradeDate === 'function' && !hasTradeDate(recDate)) {
+              if (recDate && !hasCompleteDbSession(recDate)) {
                 try {
                   await ingestDailyFloorsheetAsync(recDate, parsed);
                   await rebuildHotCache();
@@ -2720,7 +2749,7 @@ export async function getFullSessionFloorsheet(dateStr = '') {
           FROM floorsheet_contracts
           WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0 AND buyer_broker > 0 AND seller_broker > 0
         `).all(cleanDate);
-        if (Array.isArray(dbContracts) && dbContracts.length >= 1000) {
+        if (isFullMarketFloorsheet(dbContracts)) {
           getFullSessionFloorsheet._missCache?.delete(cleanDate);
           return dbContracts;
         }
@@ -2738,15 +2767,17 @@ export async function getFullSessionFloorsheet(dateStr = '') {
     // Cloud Archive Query for requested historical date
     try {
       const cloudContracts = await fetchFloorsheetFromCloud(cleanDate);
-      if (hasValidUnmaskedBrokers(cloudContracts)) {
+      if (isFullMarketFloorsheet(cloudContracts)) {
         getFullSessionFloorsheet._missCache?.delete(cleanDate);
-        if (!hasTradeDate || !hasTradeDate(cleanDate)) {
+        if (!hasCompleteDbSession(cleanDate)) {
           try {
             await ingestDailyFloorsheetAsync(cleanDate, cloudContracts);
             await rebuildHotCache();
           } catch (_) {}
         }
         return cloudContracts;
+      } else if (Array.isArray(cloudContracts) && cloudContracts.length > 0) {
+        console.warn(`[brokerVault] Ignoring partial cloud archive for ${cleanDate} (${cloudContracts.length} rows, ${countDistinctFloorsheetSymbols(cloudContracts)} symbols)`);
       }
     } catch (cErr) {
       console.warn(`[brokerVault] Cloud query notice for date ${cleanDate}:`, cErr.message);
@@ -2769,9 +2800,9 @@ export async function getFullSessionFloorsheet(dateStr = '') {
             const fileDate = files[0].replace('floorsheet-full-', '').replace('.json', '');
             if (!(fileDate === nptDate && isIntradayWindow && ageMs > 5 * 60 * 1000)) {
               const parsed = JSON.parse(fs.readFileSync(latestFile, 'utf8'));
-              if (hasValidUnmaskedBrokers(parsed)) {
+              if (isFullMarketFloorsheet(parsed)) {
                 const recDate = fileDate || parsed[0]?.businessDate;
-                if (recDate && typeof hasTradeDate === 'function' && !hasTradeDate(recDate)) {
+                if (recDate && !hasCompleteDbSession(recDate)) {
                   try {
                     await ingestDailyFloorsheetAsync(recDate, parsed);
                     await rebuildHotCache();
@@ -2788,7 +2819,7 @@ export async function getFullSessionFloorsheet(dateStr = '') {
     // Direct SQLite SSOT Query for latest date if no file found (exclude quarantined & masked rows)
     if (db) {
       try {
-        const latestRow = db.prepare(`SELECT trade_date FROM floorsheet_contracts WHERE COALESCE(is_quarantined, 0) = 0 AND buyer_broker > 0 AND seller_broker > 0 GROUP BY trade_date HAVING COUNT(*) >= 1000 ORDER BY trade_date DESC LIMIT 1`).get();
+        const latestRow = db.prepare(`SELECT trade_date FROM floorsheet_contracts WHERE COALESCE(is_quarantined, 0) = 0 AND buyer_broker > 0 AND seller_broker > 0 GROUP BY trade_date HAVING COUNT(*) >= 1000 AND COUNT(DISTINCT symbol) >= 100 ORDER BY trade_date DESC LIMIT 1`).get();
         if (latestRow?.trade_date) {
           const dbContracts = db.prepare(`
             SELECT contract_no as contractId, symbol as stockSymbol, symbol,
@@ -2801,7 +2832,7 @@ export async function getFullSessionFloorsheet(dateStr = '') {
             FROM floorsheet_contracts
             WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0 AND buyer_broker > 0 AND seller_broker > 0
           `).all(latestRow.trade_date);
-          if (Array.isArray(dbContracts) && dbContracts.length > 0) {
+          if (isFullMarketFloorsheet(dbContracts)) {
             return dbContracts;
           }
         }
@@ -2815,7 +2846,7 @@ export async function getFullSessionFloorsheet(dateStr = '') {
         const latestCloudDate = availCloudDates[0];
         console.log(`[brokerVault] Cold boot detected: auto-streaming latest session ${latestCloudDate} from cloud vault...`);
         const cloudContracts = await fetchFloorsheetFromCloud(latestCloudDate);
-        if (Array.isArray(cloudContracts) && cloudContracts.length > 0) {
+        if (isFullMarketFloorsheet(cloudContracts)) {
           try {
             await ingestDailyFloorsheetAsync(latestCloudDate, cloudContracts);
             await rebuildHotCache();
@@ -2831,88 +2862,104 @@ export async function getFullSessionFloorsheet(dateStr = '') {
   // Tier 1: Query official NEPSE NOTS floorsheet (only for today's active session)
   if (!cleanDate || cleanDate === nptDate) {
     try {
-      const session = nepseClient?.nepseman?.session;
-      if (session) {
-        const endpoint = "/api/nots/nepse-data/floorsheet";
       const firstPayload = { size: "500", page: "0" };
       if (cleanDate) firstPayload.businessDate = cleanDate;
-      const firstRes = await session.post(endpoint, "floor", firstPayload);
-      const totalElements = Number(firstRes?.floorsheets?.totalElements || 0);
+      const firstRes = await nepseClient.getFloorSheet(firstPayload);
+      const totalElements = Number(firstRes?.floorsheets?.totalElements || firstRes?.totalElements || 0);
       const firstList = firstRes?.floorsheets?.content || firstRes?.content || (Array.isArray(firstRes) ? firstRes : []);
       if (totalElements > 0 && firstList.length > 0) {
         const totalPages = Math.min(Math.ceil(totalElements / 500), 500);
         const allTrades = [...firstList];
-        for (let p = 1; p < totalPages; p++) {
-          try {
-            const pageTrades = await fetchWithRetryBackoff(async () => {
-              const pagePayload = { size: "500", page: String(p) };
-              if (cleanDate) pagePayload.businessDate = cleanDate;
-              const res = await session.post(endpoint, "floor", pagePayload);
-              return res?.floorsheets?.content || res?.content || (Array.isArray(res) ? res : []);
-            }, {
-              maxRetries: 3,
-              initialDelayMs: 300,
-              backoffFactor: 2,
-              onRetry: async () => {
-                if (typeof nepseClient?.init === 'function') {
-                  try { await nepseClient.init(true); } catch (_) {}
+        const concurrency = 2;
+        const failedPages = [];
+        for (let startP = 1; startP < totalPages; startP += concurrency) {
+          const pageBatch = [];
+          for (let p = startP; p < Math.min(startP + concurrency, totalPages); p++) {
+            pageBatch.push(
+              fetchWithRetryBackoff(async () => {
+                const pagePayload = { size: "500", page: String(p) };
+                if (cleanDate) pagePayload.businessDate = cleanDate;
+                const res = await nepseClient.getFloorSheet(pagePayload);
+                const content = res?.floorsheets?.content || res?.content || (Array.isArray(res) ? res : []);
+                if (!Array.isArray(content) || content.length === 0) {
+                  throw new Error(`Empty page ${p}`);
                 }
-              }
-            });
+                return content;
+              }, {
+                maxRetries: 2,
+                initialDelayMs: 300,
+                backoffFactor: 2
+              }).catch(() => {
+                failedPages.push(p);
+                return [];
+              })
+            );
+          }
+          const batchResults = await Promise.all(pageBatch);
+          for (const pageTrades of batchResults) {
             if (Array.isArray(pageTrades) && pageTrades.length > 0) {
               allTrades.push(...pageTrades);
             }
-          } catch (_) {}
+          }
           await new Promise(r => setTimeout(r, 40));
+        }
+
+        // Sequential recovery pass for any transient failed NOTS pages
+        for (const p of failedPages) {
+          try {
+            await new Promise(r => setTimeout(r, 150));
+            const pagePayload = { size: "500", page: String(p) };
+            if (cleanDate) pagePayload.businessDate = cleanDate;
+            const res = await nepseClient.getFloorSheet(pagePayload);
+            const content = res?.floorsheets?.content || res?.content || (Array.isArray(res) ? res : []);
+            if (Array.isArray(content) && content.length > 0) {
+              allTrades.push(...content);
+            }
+          } catch (_) {}
         }
 
         // Deduplicate trades by contract number
         const { deduplicatedTrades } = deduplicateFloorsheetContracts(allTrades, cleanDate || nptDate);
+        const recDate = deduplicatedTrades[0]?.businessDate || cleanDate || nptDate;
+        const meetsExpectedVolume = deduplicatedTrades.length >= totalElements * 0.90;
 
-        if (hasValidUnmaskedBrokers(deduplicatedTrades)) {
-          const recDate = deduplicatedTrades[0]?.businessDate || cleanDate || nptDate;
-          
-          // Completeness Check per Day: stored vs exchange reported count
+        if (isFullMarketFloorsheet(deduplicatedTrades) && meetsExpectedVolume) {
           recordDailyCompleteness(recDate, {
             source: 'NEPSE_NOTS',
             exchangeReportedCount: totalElements,
             storedRowCount: deduplicatedTrades.length
           });
-
-          // Daily Backup/Export of raw floorsheet so history is never lost
           backupRawFloorsheet(recDate, deduplicatedTrades, {
             source: 'NEPSE_NOTS',
             exchangeReportedCount: totalElements
           });
-
           recordScraperMetric('floorsheet_scraper', true, 120, null, deduplicatedTrades.length);
 
-          if ((!cleanDate || recDate === cleanDate) && deduplicatedTrades.length >= totalElements * 0.98) {
+          if (!cleanDate || recDate === cleanDate) {
             const saveFile = path.join(candidateDirs[0] || path.join(process.cwd(), 'data'), `floorsheet-full-${recDate}.json`);
-            try { 
-              await fs.promises.writeFile(saveFile, JSON.stringify(deduplicatedTrades)); 
+            try {
+              await fs.promises.writeFile(saveFile, JSON.stringify(deduplicatedTrades));
               await ingestDailyFloorsheetAsync(recDate, deduplicatedTrades);
               await rebuildHotCache();
             } catch (_) {}
-          }
-          if (!cleanDate || recDate === cleanDate) {
             return deduplicatedTrades;
           }
+        } else {
+          console.warn(`[brokerVault] Tier 1 NOTS incomplete for ${recDate}: ${deduplicatedTrades.length}/${totalElements} rows (${countDistinctFloorsheetSymbols(deduplicatedTrades)} symbols) — falling through to recovery tiers.`);
         }
       }
+    } catch (err) {
+      console.warn('[brokerVault] Full session floorsheet fetch failed:', err.message);
+      recordScraperMetric('floorsheet_scraper', false, 0, err.message);
     }
-  } catch (err) {
-    console.warn('[brokerVault] Full session floorsheet fetch failed:', err.message);
-    recordScraperMetric('floorsheet_scraper', false, 0, err.message);
-  }
   } // End Tier 1: official NEPSE NOTS (today only)
 
   // Tier 2: ShareSansar / Chukul Market-Wide Floorsheet Fallback (works for both today and prior closed sessions)
   try {
-    const ssRows = await fetchShareSansarFloorsheet('', 25000, cleanDate);
+    const ssRows = await fetchShareSansarFloorsheet('', 100000, cleanDate);
     if (Array.isArray(ssRows) && ssRows.length > 0) {
       const { deduplicatedTrades: deduplicated } = deduplicateFloorsheetContracts(ssRows, cleanDate || nptDate);
-      if (hasValidUnmaskedBrokers(deduplicated)) {
+      if (isFullMarketFloorsheet(deduplicated)) {
         const recDate = deduplicated[0]?.businessDate || cleanDate || nptDate;
 
         // Completeness Check & Raw Backup for fallback source
@@ -2942,22 +2989,32 @@ export async function getFullSessionFloorsheet(dateStr = '') {
   // Tier 2B: Chukul Per-Symbol Unmasked Floorsheet Recovery for prior closed sessions (when NOTS & ShareSansar unavailable)
   if (cleanDate && (cleanDate < nptDate || !isIntradayWindow)) {
     try {
-      let targetSymbols = [];
+      const symbolSet = new Set();
       if (db) {
         try {
-          targetSymbols = db.prepare(
+          const dateRows = db.prepare(
             'SELECT DISTINCT UPPER(symbol) as symbol FROM daily_stock_summary WHERE trade_date = ? AND symbol IS NOT NULL'
-          ).all(cleanDate).map(r => r.symbol).filter(Boolean);
-        } catch (_) {}
-      }
-      if (targetSymbols.length === 0) {
-        try {
-          const smPath = path.join(__dirname, 'stockmap.json');
-          if (fs.existsSync(smPath)) {
-            targetSymbols = Object.keys(JSON.parse(fs.readFileSync(smPath, 'utf8')) || {});
+          ).all(cleanDate);
+          for (const r of dateRows) { if (r.symbol) symbolSet.add(r.symbol); }
+          if (symbolSet.size < 100) {
+            const recentRows = db.prepare(
+              'SELECT DISTINCT UPPER(symbol) as symbol FROM daily_stock_summary WHERE trade_date >= date(?, "-14 days") AND symbol IS NOT NULL'
+            ).all(cleanDate);
+            for (const r of recentRows) { if (r.symbol) symbolSet.add(r.symbol); }
           }
         } catch (_) {}
       }
+      if (symbolSet.size < 100) {
+        try {
+          const smPath = path.join(__dirname, 'stockmap.json');
+          if (fs.existsSync(smPath)) {
+            for (const k of Object.keys(JSON.parse(fs.readFileSync(smPath, 'utf8')) || {})) {
+              if (k) symbolSet.add(String(k).toUpperCase().trim());
+            }
+          }
+        } catch (_) {}
+      }
+      const targetSymbols = Array.from(symbolSet).filter(Boolean);
       if (targetSymbols.length > 0) {
         const allChukul = [];
         const concurrency = 12;
@@ -2978,7 +3035,7 @@ export async function getFullSessionFloorsheet(dateStr = '') {
           await new Promise(r => setTimeout(r, 20));
         }
         const { deduplicatedTrades: deduplicated } = deduplicateFloorsheetContracts(allChukul, cleanDate);
-        if (hasValidUnmaskedBrokers(deduplicated)) {
+        if (isFullMarketFloorsheet(deduplicated)) {
           recordDailyCompleteness(cleanDate, {
             source: 'CHUKUL',
             exchangeReportedCount: allChukul.length,
@@ -3021,7 +3078,7 @@ export async function getFullSessionFloorsheet(dateStr = '') {
         for (const filePath of candidateFiles) {
           if (fs.existsSync(filePath)) {
             const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-            if (hasValidUnmaskedBrokers(parsed)) {
+            if (isFullMarketFloorsheet(parsed)) {
               const fileDate = (parsed[0]?.businessDate || '').slice(0, 10);
               // Strict date match: NEVER return a different date's trades when a specific date is requested!
               if (!cleanDate || fileDate === cleanDate) {
@@ -3086,7 +3143,7 @@ export async function getFullSessionFloorsheet(dateStr = '') {
               });
             }
 
-            if (hasValidUnmaskedBrokers(deduplicated)) {
+            if (isFullMarketFloorsheet(deduplicated)) {
               // Cache reconstructed unmasked session to disk so subsequent queries are instant
               try {
                 const dailyDir = path.join(candidateDirs[0] || path.join(process.cwd(), 'data'), 'daily_floorsheets');

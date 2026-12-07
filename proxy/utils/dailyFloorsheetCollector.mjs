@@ -16,7 +16,7 @@ import zlib from 'zlib';
 import util from 'util';
 import { fileURLToPath } from 'url';
 import { db, ingestDailyFloorsheetAsync, isNonEquityScrip } from '../db/ledgerStore.js';
-import { getFullSessionFloorsheet, setContractsIngestor, getBrokerName } from '../brokerVault.mjs';
+import { getFullSessionFloorsheet, setContractsIngestor, getBrokerName, isFullMarketFloorsheet, countDistinctFloorsheetSymbols } from '../brokerVault.mjs';
 import { uploadDailyFloorsheetToR2, fetchFloorsheetFromR2 } from './cloudFloorsheetVault.mjs';
 
 const gzipAsync = util.promisify(zlib.gzip);
@@ -853,8 +853,8 @@ export async function downloadAndArchiveDailyFloorsheet(dateStr = '', options = 
             const s = parseInt(String(t?.sellerMemberId || t?.sellerBroker || t?.seller_broker || t?.seller || 0).replace(/^0+/, ''), 10) || 0;
             return b > 0 && s > 0;
           });
-          if (!fileHasValidBrokers || cachedTrades.length < 1000) {
-            console.warn(`[dailyFloorsheetCollector] Ignoring partial/masked cached archive (${cachedTrades.length} rows, validBrokers=${fileHasValidBrokers}) for ${targetDate} — re-fetching full EOD.`);
+          if (!fileHasValidBrokers || !isFullMarketFloorsheet(cachedTrades)) {
+            console.warn(`[dailyFloorsheetCollector] Ignoring partial/masked cached archive (${cachedTrades.length} rows, ${countDistinctFloorsheetSymbols(cachedTrades)} symbols, validBrokers=${fileHasValidBrokers}) for ${targetDate} — re-fetching full EOD.`);
             try { fs.unlinkSync(jsonFilePath); } catch (_) {}
             try { if (fs.existsSync(gzFilePath)) fs.unlinkSync(gzFilePath); } catch (_) {}
           } else {
@@ -924,9 +924,9 @@ export async function downloadAndArchiveDailyFloorsheet(dateStr = '', options = 
         ORDER BY contract_no ASC
       `).all(targetDate);
 
-      if (ledgerRows.length >= 1000) {
+      if (isFullMarketFloorsheet(ledgerRows)) {
         trades = ledgerRows;
-        console.log(`[dailyFloorsheetCollector] Retrieved ${trades.length} trades from drabyashree_ledger.db for ${targetDate}.`);
+        console.log(`[dailyFloorsheetCollector] Retrieved ${trades.length} trades across ${countDistinctFloorsheetSymbols(ledgerRows)} symbols from drabyashree_ledger.db for ${targetDate}.`);
       }
     } catch (e) {
       console.warn(`[dailyFloorsheetCollector] SQLite extraction error:`, e.message);
@@ -947,14 +947,16 @@ export async function downloadAndArchiveDailyFloorsheet(dateStr = '', options = 
     const s = parseInt(String(t?.sellerMemberId || t?.sellerBroker || t?.seller_broker || t?.seller || 0).replace(/^0+/, ''), 10) || 0;
     return b > 0 && s > 0;
   });
-  if (!hasValidBrokers) {
-    console.warn(`[dailyFloorsheetCollector] Refusing to persist/ingest masked partial batch (${trades.length} rows, 0 valid brokers) for ${targetDate}.`);
+  if (!hasValidBrokers || !isFullMarketFloorsheet(trades)) {
+    const distinctSymbols = countDistinctFloorsheetSymbols(trades);
+    console.warn(`[dailyFloorsheetCollector] Refusing to persist/ingest incomplete/masked batch (${trades.length} rows, ${distinctSymbols} symbols, validBrokers=${hasValidBrokers}) for ${targetDate}.`);
     return {
       success: false,
       date: targetDate,
       tradeCount: trades.length,
+      symbolCount: distinctSymbols,
       partialMasked: true,
-      error: `Masked intraday/partial batch (${trades.length} contracts with 0 valid brokers)`
+      error: `Incomplete/masked batch (${trades.length} contracts across ${distinctSymbols} symbols)`
     };
   }
 
@@ -974,12 +976,14 @@ export async function downloadAndArchiveDailyFloorsheet(dateStr = '', options = 
   // 4. Update the archive index
   const index = getArchiveIndex();
   const existingIdx = index.findIndex(item => item.date === targetDate);
+  const symbolCount = countDistinctFloorsheetSymbols(trades);
   const totalVolume = trades.reduce((sum, t) => sum + Number(t.contractQuantity ?? t.qty ?? t.quantity ?? t.kitta ?? 0), 0);
   const totalTurnover = trades.reduce((sum, t) => sum + Number(t.contractAmount ?? t.amount ?? (Number(t.contractQuantity ?? t.qty ?? 0) * Number(t.contractRate ?? t.rate ?? 0)) ?? 0), 0);
 
   const meta = {
     date: targetDate,
     tradeCount: trades.length,
+    symbolCount,
     ingestedCount,
     totalVolume,
     totalTurnover: Math.round(totalTurnover),
