@@ -563,9 +563,10 @@ export function reconcileLedgerSessionsFromContracts(targetDb = db, { force = fa
   const reconciledDates = [];
 
   try {
+    const maxDates = (!force && isRenderMemoryConstrained()) ? 3 : 10;
     const recentDates = targetDb
-      .prepare(`SELECT DISTINCT trade_date FROM floorsheet_contracts ORDER BY trade_date DESC LIMIT 10`)
-      .all()
+      .prepare(`SELECT DISTINCT trade_date FROM floorsheet_contracts ORDER BY trade_date DESC LIMIT ?`)
+      .all(maxDates)
       .map(r => r.trade_date);
 
     for (const dt of recentDates) {
@@ -1995,8 +1996,9 @@ export async function rebuildHotCache(options = {}) {
   const nextDiagnostics = new HotDiagnosticCache();
   const earlyIgnitionList = [];
 
+  const yieldStep = isRender ? 5 : 10;
   for (let i = 0; i < symbols.length; i++) {
-    if (i > 0 && i % 10 === 0) {
+    if (i > 0 && i % yieldStep === 0) {
       // Yield frequently to Node event loop so incoming HTTP health checks & APIs respond fast
       await new Promise((r) => setImmediate(r));
     }

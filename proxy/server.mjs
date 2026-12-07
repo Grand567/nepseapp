@@ -6966,7 +6966,8 @@ app.get(['/api/broker-analysis/:symbol', '/api/diagnostics/:symbol'], async (req
   // Tier 1.0: Query verified SQLite ledger first when <= 40 days (contains 27 trading days with 100% 3-way conservation)
   if (days <= 40) {
     try {
-      const fullHistory = getSymbolHistoryFromDb(symbol, Math.max(days, 40));
+      const dbLookbackDays = (!date && !fromDate && !toDate && days <= 5) ? Math.max(days, 2) : Math.max(days, 40);
+      const fullHistory = getSymbolHistoryFromDb(symbol, dbLookbackDays);
       let filteredHistory = fullHistory;
       if (date) {
         filteredHistory = fullHistory.filter(d => (d.date || d.trade_date) <= date).slice(0, days);
@@ -7318,6 +7319,75 @@ function reconstructClosingOrderBook(symbol, targetDate = '') {
         source: 'closing_snapshot'
       };
     }
+  }
+
+  // Persistent SQLite closing depth recovery (survives ephemeral disk resets on Render)
+  if (db) {
+    try {
+      const histRow = targetDate
+        ? db.prepare(`SELECT session_date, ts_iso, ltp, total_bid_kitta, total_ask_kitta, bids_json, asks_json FROM market_depth_history WHERE UPPER(symbol) = ? AND session_date = ? ORDER BY ts_iso DESC LIMIT 1`).get(symbol, targetDate)
+        : db.prepare(`SELECT session_date, ts_iso, ltp, total_bid_kitta, total_ask_kitta, bids_json, asks_json FROM market_depth_history WHERE UPPER(symbol) = ? ORDER BY ts_iso DESC LIMIT 1`).get(symbol);
+      if (histRow) {
+        const hBids = JSON.parse(histRow.bids_json || '[]');
+        const hAsks = JSON.parse(histRow.asks_json || '[]');
+        if (hBids.length > 0 || hAsks.length > 0) {
+          const totalBidQty = Number(histRow.total_bid_kitta || 0) || hBids.reduce((s, b) => s + Number(b.quantity || b.qty || 0), 0);
+          const totalAskQty = Number(histRow.total_ask_kitta || 0) || hAsks.reduce((s, a) => s + Number(a.quantity || a.qty || 0), 0);
+          const obir = (totalBidQty + totalAskQty) > 0 ? Number(((totalBidQty - totalAskQty) / (totalBidQty + totalAskQty)).toFixed(4)) : 0;
+          const topBid = Number(hBids[0]?.price || 0);
+          const topAsk = Number(hAsks[0]?.price || 0);
+          const spread = topAsk > 0 && topBid > 0 ? Number(Math.max(0, topAsk - topBid).toFixed(2)) : 0;
+          const spreadPct = topBid > 0 && spread > 0 ? Number(((spread / topBid) * 100).toFixed(2)) : 0;
+          return {
+            symbol,
+            ltp: Number(histRow.ltp || 0),
+            bids: hBids,
+            asks: hAsks,
+            totalBidQty,
+            totalAskQty,
+            obir,
+            spread,
+            spreadPct,
+            sessionDate: histRow.session_date || activeDate,
+            isOffMarket: true,
+            sessionLabel: `Closing Session Snapshot (${histRow.session_date || activeDate} 3:00 PM NPT)`,
+            demandStatus: obir > 0.08 ? 'Demand Heavy' : obir < -0.08 ? 'Supply Heavy' : 'Balanced Flow',
+            source: 'sqlite_depth_history',
+            fetchedAt: histRow.ts_iso || new Date().toISOString()
+          };
+        }
+      }
+      if (!targetDate) {
+        const cacheRow = db.prepare(`SELECT updated_at, total_bid_kitta, total_ask_kitta, bids_json, asks_json FROM market_depth_cache WHERE UPPER(symbol) = ? LIMIT 1`).get(symbol);
+        if (cacheRow) {
+          const cBids = JSON.parse(cacheRow.bids_json || '[]');
+          const cAsks = JSON.parse(cacheRow.asks_json || '[]');
+          const cDate = cacheRow.updated_at ? getNptDateIso(new Date(cacheRow.updated_at)) : activeDate;
+          if ((cBids.length > 0 || cAsks.length > 0) && cDate === activeDate) {
+            const totalBidQty = Number(cacheRow.total_bid_kitta || 0);
+            const totalAskQty = Number(cacheRow.total_ask_kitta || 0);
+            const obir = (totalBidQty + totalAskQty) > 0 ? Number(((totalBidQty - totalAskQty) / (totalBidQty + totalAskQty)).toFixed(4)) : 0;
+            return {
+              symbol,
+              ltp: Number(_symbolPriceMapCache.get(symbol)?.ltp || 0),
+              bids: cBids,
+              asks: cAsks,
+              totalBidQty,
+              totalAskQty,
+              obir,
+              spread: 0,
+              spreadPct: 0,
+              sessionDate: cDate,
+              isOffMarket: true,
+              sessionLabel: `Closing Session Snapshot (${cDate} 3:00 PM NPT)`,
+              demandStatus: obir > 0.08 ? 'Demand Heavy' : obir < -0.08 ? 'Supply Heavy' : 'Balanced Flow',
+              source: 'sqlite_depth_cache',
+              fetchedAt: cacheRow.updated_at || new Date().toISOString()
+            };
+          }
+        }
+      }
+    } catch (_) {}
   }
 
   let stock = null;
@@ -11797,7 +11867,15 @@ export async function scrapeMeroLaganiAnnouncements() {
 
 async function fetchClickmanduNews() {
   try {
-    const feed = await rssParser.parseURL('https://clickmandu.com/feed');
+    const res = await axios.get('https://clickmandu.com/feed', {
+      headers: {
+        ...HEADERS,
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept': 'application/rss+xml, application/xml, text/xml, */*'
+      },
+      timeout: 5500
+    });
+    const feed = await rssParser.parseString(res.data);
     if (!feed?.items?.length) return [];
     return feed.items.slice(0, 15).map((item, idx) => ({
       id: `cm-${idx}-${item.guid || item.link}`,
@@ -11886,7 +11964,7 @@ async function scrapeBikashNews() {
         'Accept-Encoding': 'gzip, deflate, br',
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
       },
-      timeout: 12000
+      timeout: 6500
     });
     const $ = cheerio.load(res.data);
     const items = [];
@@ -12046,6 +12124,117 @@ async function scrapeArthaSarokarNews() {
   }
 }
 
+const NEWS_PORTAL_SCRAPER_NAMES = [
+  'MeroLagani Announcements',
+  'ShareSansar',
+  'MeroLagani',
+  'Clickmandu',
+  'Karobar Daily',
+  'Bizshala',
+  'BikashNews',
+  'ArthaKendra',
+  'Nepali Paisa',
+  'Artha Sarokar'
+];
+let lastKnownNepseNews = [];
+let lastKnownNepseNewsSource = '';
+
+function withScraperTimeout(promise, timeoutMs = 6500) {
+  let timer = null;
+  const timeoutPromise = new Promise((resolve) => {
+    timer = setTimeout(() => resolve([]), timeoutMs);
+  });
+  return Promise.race([
+    Promise.resolve(promise).catch(() => []),
+    timeoutPromise
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+function dedupeAndStoreNepseNews(sourcesData, portalLabels = NEWS_PORTAL_SCRAPER_NAMES) {
+  const safeLists = sourcesData.map((list) => (Array.isArray(list) ? list : []));
+  const maxLen = Math.max(...safeLists.map((list) => list.length), 0);
+  const allNews = [];
+  const seenTitles = new Set();
+
+  const isDuplicateOfExisting = (item, existingList) => {
+    const normA = (item.title || '').toLowerCase().replace(/[\?\!\।\,\-\–\—\‘\’\“\”\(\)\[\]\/\:\;\'\"]/g, ' ').replace(/[०-९]/g, d => '०१२३४५६७८९'.indexOf(d)).trim();
+    const wordsA = (normA.match(/[\u0900-\u097F\w]+/g) || []).filter(w => w.length >= 2);
+    if (wordsA.length === 0) return false;
+    const setA = new Set(wordsA);
+
+    for (const ex of existingList) {
+      const normB = (ex.title || '').toLowerCase().replace(/[\?\!\।\,\-\–\—\‘\’\“\”\(\)\[\]\/\:\;\'\"]/g, ' ').replace(/[०-९]/g, d => '०१२३४५६७८९'.indexOf(d)).trim();
+      const wordsB = (normB.match(/[\u0900-\u097F\w]+/g) || []).filter(w => w.length >= 2);
+      if (wordsB.length === 0) continue;
+      const setB = new Set(wordsB);
+
+      const intersection = wordsA.filter(w => setB.has(w));
+      const overlap = intersection.length / Math.min(setA.size, setB.size);
+      const union = new Set([...wordsA, ...wordsB]);
+      const jaccard = intersection.length / union.size;
+
+      if (jaccard >= 0.48 || overlap >= 0.65 || (intersection.length >= 4 && overlap >= 0.55)) {
+        if (!ex.otherSources) ex.otherSources = [];
+        const existingSources = new Set([
+          String(ex.source || '').toLowerCase(),
+          ...ex.otherSources.map(s => String(s.source || '').toLowerCase())
+        ]);
+        if (!existingSources.has(String(item.source || '').toLowerCase())) {
+          ex.otherSources.push({
+            source: item.source || 'Other Portal',
+            url: item.url || item.link || '',
+            title: item.title || '',
+            pubDate: item.pubDate || item.date || ''
+          });
+        }
+        return true;
+      }
+    }
+    return false;
+  };
+
+  for (let i = 0; i < maxLen; i++) {
+    for (const list of safeLists) {
+      if (list[i] && list[i].title) {
+        const item = list[i];
+        const key = item.title.toLowerCase().replace(/[\s\-_’'"]/g, '').slice(0, 45);
+        if (key && !seenTitles.has(key)) {
+          if (!isDuplicateOfExisting(item, allNews)) {
+            seenTitles.add(key);
+            allNews.push({ ...item, otherSources: Array.isArray(item.otherSources) ? item.otherSources : [] });
+          }
+        }
+      }
+    }
+  }
+
+  const activePortals = portalLabels.filter((_, idx) => safeLists[idx]?.length > 0);
+  if (allNews.length > 0) {
+    setCache('news-nepse', allNews, 10 * 60 * 1000);
+    lastKnownNepseNews = allNews;
+    lastKnownNepseNewsSource = activePortals.join(', ');
+  }
+  return { allNews, activePortals };
+}
+
+function setNepseNewsCache(articles = []) {
+  if (!Array.isArray(articles) || articles.length === 0) return;
+  const bySource = new Map();
+  for (const item of articles) {
+    if (!item || !item.title) continue;
+    const src = String(item.source || 'Financial News');
+    if (!bySource.has(src)) bySource.set(src, []);
+    bySource.get(src).push(item);
+  }
+  const lists = Array.from(bySource.values());
+  const labels = Array.from(bySource.keys());
+  if (lists.length > 0) {
+    dedupeAndStoreNepseNews(lists, labels);
+  }
+}
+
 app.get('/api/news/nepse', async (req, res) => {
   try {
     const forceRefresh = req.query.refresh === 'true';
@@ -12064,84 +12253,33 @@ app.get('/api/news/nepse', async (req, res) => {
       }
     }
 
-    // Parallel multi-portal fetch with Promise.allSettled
+    // Parallel multi-portal fetch bounded by per-scraper 6.5s timeout so one slow portal never hangs the endpoint
     const results = await Promise.allSettled([
-      scrapeMeroLaganiAnnouncements(),
-      scrapeShareSansarNews(),
-      scrapeMeroLaganiNews(),
-      fetchClickmanduNews(),
-      fetchKarobarNews(),
-      scrapeBizshalaNews(),
-      scrapeBikashNews(),
-      scrapeArthaKendraNews(),
-      fetchNepaliPaisaNews(),
-      scrapeArthaSarokarNews()
+      withScraperTimeout(scrapeMeroLaganiAnnouncements(), 6500),
+      withScraperTimeout(scrapeShareSansarNews(), 6500),
+      withScraperTimeout(scrapeMeroLaganiNews(), 6500),
+      withScraperTimeout(fetchClickmanduNews(), 6500),
+      withScraperTimeout(fetchKarobarNews(), 6500),
+      withScraperTimeout(scrapeBizshalaNews(), 6500),
+      withScraperTimeout(scrapeBikashNews(), 6500),
+      withScraperTimeout(scrapeArthaKendraNews(), 6500),
+      withScraperTimeout(fetchNepaliPaisaNews(), 6500),
+      withScraperTimeout(scrapeArthaSarokarNews(), 6500)
     ]);
 
     const sourcesData = results.map(r => r.status === 'fulfilled' ? r.value : []);
-    const maxLen = Math.max(...sourcesData.map(list => list.length), 0);
-    const allNews = [];
-    const seenTitles = new Set();
+    const { allNews, activePortals } = dedupeAndStoreNepseNews(sourcesData, NEWS_PORTAL_SCRAPER_NAMES);
 
-    const isDuplicateOfExisting = (item, existingList) => {
-      const normA = (item.title || '').toLowerCase().replace(/[\?\!\।\,\-\–\—\‘\’\“\”\(\)\[\]\/\:\;\'\"]/g, ' ').replace(/[०-९]/g, d => '०१२३४५६७८९'.indexOf(d)).trim();
-      const wordsA = (normA.match(/[\u0900-\u097F\w]+/g) || []).filter(w => w.length >= 2);
-      if (wordsA.length === 0) return false;
-      const setA = new Set(wordsA);
-
-      for (const ex of existingList) {
-        const normB = (ex.title || '').toLowerCase().replace(/[\?\!\।\,\-\–\—\‘\’\“\”\(\)\[\]\/\:\;\'\"]/g, ' ').replace(/[०-९]/g, d => '०१२३४५६७८९'.indexOf(d)).trim();
-        const wordsB = (normB.match(/[\u0900-\u097F\w]+/g) || []).filter(w => w.length >= 2);
-        if (wordsB.length === 0) continue;
-        const setB = new Set(wordsB);
-
-        const intersection = wordsA.filter(w => setB.has(w));
-        const overlap = intersection.length / Math.min(setA.size, setB.size);
-        const union = new Set([...wordsA, ...wordsB]);
-        const jaccard = intersection.length / union.size;
-
-        if (jaccard >= 0.48 || overlap >= 0.65 || (intersection.length >= 4 && overlap >= 0.55)) {
-          if (!ex.otherSources) ex.otherSources = [];
-          const existingSources = new Set([
-            String(ex.source || '').toLowerCase(),
-            ...ex.otherSources.map(s => String(s.source || '').toLowerCase())
-          ]);
-          if (!existingSources.has(String(item.source || '').toLowerCase())) {
-            ex.otherSources.push({
-              source: item.source || 'Other Portal',
-              url: item.url || item.link || '',
-              title: item.title || '',
-              pubDate: item.pubDate || item.date || ''
-            });
-          }
-          return true;
-        }
-      }
-      return false;
-    };
-
-    // Interleave sources and apply cross-portal deduplication
-    for (let i = 0; i < maxLen; i++) {
-      for (const list of sourcesData) {
-        if (list[i]) {
-          const item = list[i];
-          const key = item.title.toLowerCase().replace(/[\s\-_’'"]/g, '').slice(0, 45);
-          if (key && !seenTitles.has(key)) {
-            if (!isDuplicateOfExisting(item, allNews)) {
-              seenTitles.add(key);
-              allNews.push({ ...item, otherSources: [] });
-            }
-          }
-        }
-      }
+    if (allNews.length === 0 && lastKnownNepseNews.length > 0) {
+      return res.json({
+        success: true,
+        isMockData: false,
+        stale: true,
+        source: `STALE CACHE - ${lastKnownNepseNewsSource || 'Financial News Portals'}`,
+        count: lastKnownNepseNews.length,
+        data: lastKnownNepseNews
+      });
     }
-
-    if (allNews.length > 0) {
-      setCache('news-nepse', allNews, 10 * 60 * 1000); // 10 minute cache
-    }
-
-    const portalNames = ['ShareSansar', 'MeroLagani', 'Clickmandu', 'Karobar Daily', 'Bizshala', 'BikashNews', 'ArthaKendra', 'Nepali Paisa', 'Artha Sarokar'];
-    const activePortals = portalNames.filter((_, idx) => sourcesData[idx]?.length > 0);
 
     res.json({
       success: true,
@@ -12151,6 +12289,16 @@ app.get('/api/news/nepse', async (req, res) => {
       data: allNews
     });
   } catch (err) {
+    if (lastKnownNepseNews.length > 0) {
+      return res.json({
+        success: true,
+        isMockData: false,
+        stale: true,
+        source: `STALE CACHE - ${lastKnownNepseNewsSource || 'Financial News Portals'}`,
+        count: lastKnownNepseNews.length,
+        data: lastKnownNepseNews
+      });
+    }
     res.status(500).json({ success: false, error: err.message, isMockData: false, data: [] });
   }
 });
@@ -17350,6 +17498,7 @@ const server = app.listen(PORT, '0.0.0.0', () => {
           scrapeBikashNews,
           scrapeArthaKendraNews,
           scrapeArthaSarokarNews,
+          setNepseNewsCache,
           getLiveIpoListings,
           fetchTodayPricesInternal: async () => {
             const stockData = getCache('today-prices') || getCache('market-summary');
@@ -17597,7 +17746,9 @@ const server = app.listen(PORT, '0.0.0.0', () => {
           const ledgerBrokerCnt = db
             ? (db.prepare('SELECT COUNT(*) as c FROM daily_broker_ledger WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0').get(targetDate)?.c || 0)
             : 0;
-          const alreadyArchived = hasValidArchive && ledgerBrokerCnt > 0;
+          const isRenderConstrainedHost = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL || process.env.ENFORCE_RENDER_MEMORY_GUARD === '1');
+          const isRenderSettledInSqlite = isRenderConstrainedHost && ledgerBrokerCnt >= 100;
+          const alreadyArchived = (hasValidArchive && ledgerBrokerCnt > 0) || isRenderSettledInSqlite;
           if (!alreadyArchived) {
             console.log(`[auto-archiver] Post-market sync triggered for ${targetDate}...`);
             const res = await downloadAndArchiveDailyFloorsheet(targetDate);

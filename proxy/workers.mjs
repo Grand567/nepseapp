@@ -203,6 +203,7 @@ let _fetchClickmanduNews = null;
 let _scrapeBikashNews = null;
 let _scrapeArthaKendraNews = null;
 let _scrapeArthaSarokarNews = null;
+let _setNepseNewsCache = null;
 let _getLiveIpoListings = null;
 
 export function initWorkerDependencies({
@@ -224,6 +225,7 @@ export function initWorkerDependencies({
   scrapeBikashNews,
   scrapeArthaKendraNews,
   scrapeArthaSarokarNews,
+  setNepseNewsCache,
   getLiveIpoListings,
 }) {
   _getPriceHistoryInternal = getPriceHistoryInternal;
@@ -244,6 +246,7 @@ export function initWorkerDependencies({
   _scrapeBikashNews = scrapeBikashNews;
   _scrapeArthaKendraNews = scrapeArthaKendraNews;
   _scrapeArthaSarokarNews = scrapeArthaSarokarNews;
+  _setNepseNewsCache = setNepseNewsCache;
   _getLiveIpoListings = getLiveIpoListings;
 }
 
@@ -1180,6 +1183,10 @@ export function startWorkers() {
       // STRICT TIMING: Run AFTER market close (>= 15:15 NPT on Monday to Friday, excl. holidays)
       // Once analyzed, remains locked for sessionDate until next trading session.
       if (kt.isEodWindow) {
+        if (IS_RENDER_CONSTRAINED && status.nptTotalMinutes >= 960 && isSessionPreSyncedInSqlite(db, sessionDate)) {
+          lastPostMarketSessionAnalyzed = sessionDate;
+          return;
+        }
         if (lastPostMarketSessionAnalyzed !== sessionDate || (!IS_RENDER_CONSTRAINED && !hasUnifiedEodDispatchedForDate(sessionDate))) {
           runPostMarketCloseAnalysis();
         }
@@ -1239,6 +1246,7 @@ export function startWorkers() {
       scrapeBikashNews: _scrapeBikashNews,
       scrapeArthaKendraNews: _scrapeArthaKendraNews,
       scrapeArthaSarokarNews: _scrapeArthaSarokarNews,
+      onNewsScraped: _setNepseNewsCache,
       getLiveIpoListings: _getLiveIpoListings
     });
   };
