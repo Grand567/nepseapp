@@ -1145,8 +1145,8 @@ export async function dispatchUnifiedEodStrategy({
   }
   if (!activeDb) return { dispatched: false, reason: 'db_unavailable' };
 
-  const { runTwoPillarQuantScan } = await import('./twoPillarQuantEngine.mjs');
-  const twoPillarScan = runTwoPillarQuantScan({ db: activeDb, targetDate });
+  const { evaluateTwoPillarQuantScan } = await import('./twoPillarQuantEngine.mjs');
+  const twoPillarScan = evaluateTwoPillarQuantScan({ db: activeDb, targetDate });
   const effectiveDate = twoPillarScan?.sessionDate || targetDate;
 
   if (!dryRun && !chatId && effectiveDate) {

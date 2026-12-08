@@ -170,6 +170,82 @@ export async function saveTelegramConfigToDb({ botToken, chatId, enabled, isTest
   }
 }
 
+let telegramDispatchLogTableReady = false;
+
+export async function ensureTelegramDispatchLogTable() {
+  if (!pool) return false;
+  if (telegramDispatchLogTableReady) return true;
+  try {
+    await query(`
+      CREATE TABLE IF NOT EXISTS telegram_dispatch_log (
+        window_key    VARCHAR(120) PRIMARY KEY,
+        window_type   VARCHAR(40),
+        session_date  VARCHAR(20),
+        meta          JSONB DEFAULT '{}'::jsonb,
+        dispatched_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_telegram_dispatch_session ON telegram_dispatch_log(session_date);
+    `);
+    telegramDispatchLogTableReady = true;
+    return true;
+  } catch (err) {
+    console.warn('[db] ensureTelegramDispatchLogTable notice:', err.message);
+    return false;
+  }
+}
+
+/**
+ * Checks PostgreSQL for whether a scheduled Telegram window key has already dispatched.
+ * Returns false gracefully when PostgreSQL is unavailable.
+ */
+export async function hasTelegramWindowDispatchedInDb(windowKey) {
+  const cleanKey = String(windowKey || '').trim().slice(0, 120);
+  if (!pool || !cleanKey) return false;
+  try {
+    const ready = await ensureTelegramDispatchLogTable();
+    if (!ready) return false;
+    const res = await query(
+      'SELECT 1 FROM telegram_dispatch_log WHERE window_key = $1 LIMIT 1',
+      [cleanKey]
+    );
+    return Boolean(res?.rows?.length);
+  } catch (err) {
+    console.warn('[db] hasTelegramWindowDispatchedInDb notice:', err.message);
+    return false;
+  }
+}
+
+/**
+ * Records a scheduled Telegram window key in PostgreSQL for cross-restart idempotency.
+ */
+export async function markTelegramWindowDispatchedInDb(windowKey, { windowType = null, sessionDate = null, meta = {} } = {}) {
+  const cleanKey = String(windowKey || '').trim().slice(0, 120);
+  if (!pool || !cleanKey) return false;
+  try {
+    const ready = await ensureTelegramDispatchLogTable();
+    if (!ready) return false;
+    await query(
+      `INSERT INTO telegram_dispatch_log (window_key, window_type, session_date, meta, dispatched_at)
+       VALUES ($1, $2, $3, $4::jsonb, NOW())
+       ON CONFLICT (window_key) DO UPDATE SET
+         window_type = COALESCE(EXCLUDED.window_type, telegram_dispatch_log.window_type),
+         session_date = COALESCE(EXCLUDED.session_date, telegram_dispatch_log.session_date),
+         meta = COALESCE(EXCLUDED.meta, telegram_dispatch_log.meta),
+         dispatched_at = NOW();`,
+      [
+        cleanKey,
+        windowType ? String(windowType).slice(0, 40) : null,
+        sessionDate ? String(sessionDate).slice(0, 20) : null,
+        JSON.stringify(meta && typeof meta === 'object' ? meta : {})
+      ]
+    );
+    return true;
+  } catch (err) {
+    console.warn('[db] markTelegramWindowDispatchedInDb notice:', err.message);
+    return false;
+  }
+}
+
 export async function initDB() {
   if (!pool) {
     console.log('[db] PostgreSQL disabled (no DATABASE_URL configured). Running proxy in lightweight memory mode.');

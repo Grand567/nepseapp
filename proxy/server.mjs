@@ -70,6 +70,7 @@ import {
   db,
 } from './db/ledgerStore.js';
 import { calculateMultiDayDiagnostics } from './utils/microstructureEngine.js';
+import { syncLastKnownMarketFromDb } from './utils/marketSnapshotSync.mjs';
 import { getOrFetchBrokerAnalysis, getOrFetchSymbolFloorsheet, fetchShareSansarFloorsheet, fetchChukulDateFloorsheet, getBrokerName, BROKER_NAMES, aggregateMarketFloorsheet, getFullSessionFloorsheet, getOrFetchBrokerDeskAnalysis, fetchSymbolTradingDates, aggregateFloorsheetRows, getMarketWideBrokerSummaryMap, getFastVaultSnapshot, getOrFetchAllTimeBrokerHoldings, getBrokerAllTimeTopHoldings } from './brokerVault.mjs';
 import { 
   getActiveSmartAlerts, 
@@ -223,6 +224,17 @@ try {
     else if (fs.existsSync(envRoot)) process.loadEnvFile(envRoot);
   }
 } catch (_) {}
+
+// Catch up last_known_market.json if SQLite ledger is ahead of snapshot (e.g. after Chukul backfill)
+syncLastKnownMarketFromDb({ db }).then((res) => {
+  if (res?.updated && res.nepseIndex) {
+    LAST_GOOD_INDICES.nepse = {
+      ...LAST_GOOD_INDICES.nepse,
+      value: res.nepseIndex
+    };
+    LAST_GOOD_INDICES.asOfDate = res.date;
+  }
+}).catch(() => {});
 
 process.on('uncaughtException', (err) => {
   console.warn('[proxy] Uncaught Exception caught safely:', err?.message || err);
@@ -1580,6 +1592,17 @@ try {
   }
 } catch (_) {}
 
+// Catch up last_known_market.json if SQLite ledger is ahead of snapshot (e.g. after Chukul backfill)
+syncLastKnownMarketFromDb({ db }).then((res) => {
+  if (res?.updated && res.nepseIndex) {
+    LAST_GOOD_INDICES.nepse = {
+      ...LAST_GOOD_INDICES.nepse,
+      value: res.nepseIndex
+    };
+    LAST_GOOD_INDICES.asOfDate = res.date;
+  }
+}).catch(() => {});
+
 let _fallbackPricesCache = { tradeDate: null, list: null };
 
 function computeEmaFromSeries(values, period) {
@@ -1816,6 +1839,17 @@ try {
     setCache('market-summary', bootPrices, 60000);
   }
 } catch (_) {}
+
+// Catch up last_known_market.json if SQLite ledger is ahead of snapshot (e.g. after Chukul backfill)
+syncLastKnownMarketFromDb({ db }).then((res) => {
+  if (res?.updated && res.nepseIndex) {
+    LAST_GOOD_INDICES.nepse = {
+      ...LAST_GOOD_INDICES.nepse,
+      value: res.nepseIndex
+    };
+    LAST_GOOD_INDICES.asOfDate = res.date;
+  }
+}).catch(() => {});
 
 app.get('/api/market-summary', async (req, res) => {
   const reqDate = String(req.query.date || '').trim();
@@ -15855,6 +15889,17 @@ app.post('/api/telegram/dispatch-morning-digest', requireAdminSecret, async (req
     const { sessionDate } = req.body || {};
     const { runMorningStockSelectionDigestWorker } = await import('./workers.mjs');
     const result = await runMorningStockSelectionDigestWorker(sessionDate || true);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/telegram/cron-tick', requireAdminSecret, async (req, res) => {
+  try {
+    const { runScheduledTelegramCronTick } = await import('./workers.mjs');
+    const dryRun = Boolean(req.body?.dryRun);
+    const result = await runScheduledTelegramCronTick({ dryRun });
     res.json(result);
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });

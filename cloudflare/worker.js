@@ -327,6 +327,19 @@ function isStaleFallbackFresh(url, cachedAtRaw, nowMs = Date.now()) {
 
 export { isHealthOrPingRoute, buildOriginHeaders, prepareCacheHeaders, applyClientResponseHeaders, isStaleFallbackFresh };
 
+export function isScheduledTelegramTickWindow(nowMs = Date.now()) {
+  const { day, mins } = getNptTimeInfo(nowMs);
+  // Daily evening news digest (8:00 PM - 8:15 PM NPT)
+  if (mins >= 1200 && mins < 1215) return true;
+  // Trading weekdays (Mon-Fri): 10:30-10:55 AM, 12:00-12:10 PM, 2:00-2:10 PM NPT
+  if (day === 0 || day === 6) return false;
+  return (
+    (mins >= 630 && mins < 655) ||
+    (mins >= 720 && mins < 730) ||
+    (mins >= 840 && mins < 850)
+  );
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -505,6 +518,36 @@ export default {
       }
     };
 
-    ctx.waitUntil(doPing());
+    const tasks = [doPing()];
+
+    const cronSecret = env && env.CRON_SECRET ? String(env.CRON_SECRET).trim() : '';
+    const scheduledMs = event && event.scheduledTime ? Number(event.scheduledTime) : Date.now();
+    if (cronSecret && isScheduledTelegramTickWindow(scheduledMs)) {
+      const cronUrl = `${targetOrigin}/api/telegram/cron-tick`;
+      const doTelegramTick = async () => {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 25000);
+        try {
+          const res = await fetch(cronUrl, {
+            method: 'POST',
+            signal: controller.signal,
+            headers: {
+              'Content-Type': 'application/json',
+              'x-cron-secret': cronSecret,
+              'User-Agent': 'Drabyashree-Cloudflare-CronTick/1.0'
+            },
+            body: JSON.stringify({ source: 'cloudflare-cron' })
+          });
+          console.log(`[Cron Telegram Tick] ${cronUrl} -> HTTP ${res.status}`);
+        } catch (err) {
+          console.warn(`[Cron Telegram Tick] ${cronUrl} error: ${err?.message || err}`);
+        } finally {
+          clearTimeout(timeoutId);
+        }
+      };
+      tasks.push(doTelegramTick());
+    }
+
+    ctx.waitUntil(Promise.allSettled(tasks));
   }
 };

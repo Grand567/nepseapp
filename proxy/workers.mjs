@@ -1,7 +1,11 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { query } from './db.mjs';
+import {
+  query,
+  hasTelegramWindowDispatchedInDb,
+  markTelegramWindowDispatchedInDb
+} from './db.mjs';
 import { isNepseTradingDay, getDetailedMarketStatus, latestTradingSession, formatNptDateIso, getNptMinutesOfDay } from '../src/utils/nepseCalendar.js';
 import { getKathmanduTradingStatus } from './utils/kathmanduTime.mjs';
 import { 
@@ -535,8 +539,13 @@ export async function dispatchScheduledMarketHourPulse({
 
   const dateIso = formatNptDateIso(now);
   const windowKey = `${dateIso}_${win.windowId}`;
+  const dbKey = `market_pulse:${windowKey}`;
   if (dispatchedMarketPulseWindows.has(windowKey)) {
     return { dispatched: false, reason: 'already_dispatched', windowKey };
+  }
+  if (!dryRun && await hasTelegramWindowDispatchedInDb(dbKey)) {
+    dispatchedMarketPulseWindows.add(windowKey);
+    return { dispatched: false, reason: 'already_dispatched_db', windowKey };
   }
 
   let stockList = Array.isArray(stocks) ? stocks : null;
@@ -589,6 +598,13 @@ export async function dispatchScheduledMarketHourPulse({
     return { dispatched: true, dryRun: true, windowKey, html };
   }
   const tgRes = await sendTelegramMessage(html).catch(err => ({ success: false, error: err?.message }));
+  if (tgRes?.success) {
+    await markTelegramWindowDispatchedInDb(dbKey, {
+      windowType: 'market_pulse',
+      sessionDate: dateIso,
+      meta: { windowId: win.windowId }
+    });
+  }
   return { dispatched: Boolean(tgRes?.success), windowKey, telegramResult: tgRes };
 }
 
@@ -939,12 +955,25 @@ export async function runPreOpenGateScan(force = false) {
 
 // Quantitative Morning Trading Digest Scan (10:45 AM NPT)
 export async function runMorningStockSelectionDigestWorker(target = false) {
-  const targetDate = typeof target === 'string' && target.length >= 10
-    ? target
+  const isOptsObj = target && typeof target === 'object' && !Array.isArray(target);
+  const rawDate = isOptsObj ? target.targetDate : target;
+  const targetDate = typeof rawDate === 'string' && rawDate.length >= 10
+    ? rawDate
     : latestTradingSession(undefined, true);
-  const force = target === true || (typeof target === 'string' && target.length >= 10);
+  const force = isOptsObj
+    ? Boolean(target.force)
+    : (target === true || (typeof target === 'string' && target.length >= 10));
+  const dbKey = `morning_digest:${targetDate}`;
+
   if (!force && lastMorningDigestDispatchedDate === targetDate) {
     return { success: false, reason: `Morning digest already dispatched for ${targetDate}` };
+  }
+  if (!force && await hasTelegramWindowDispatchedInDb(dbKey)) {
+    lastMorningDigestDispatchedDate = targetDate;
+    return { success: false, reason: `Morning digest already dispatched in DB for ${targetDate}` };
+  }
+  if (!force && !checkRenderMemoryBudget('MorningDigestWorker').ok) {
+    return { success: false, reason: 'Skipped due to Render memory guard' };
   }
 
   console.log(`[MorningDigestWorker] Running 10:45 AM Quantitative Morning Digest Scan for ${targetDate}...`);
@@ -962,7 +991,17 @@ export async function runMorningStockSelectionDigestWorker(target = false) {
       targetDate
     );
 
-    lastMorningDigestDispatchedDate = targetDate;
+    if (dispatchResult?.success) {
+      lastMorningDigestDispatchedDate = targetDate;
+      await markTelegramWindowDispatchedInDb(dbKey, {
+        windowType: 'morning_digest',
+        sessionDate: targetDate,
+        meta: {
+          buyPicksCount: paperResult.buyPicks?.length || 0,
+          watchPicksCount: paperResult.watchPicks?.length || 0
+        }
+      });
+    }
 
     return {
       success: true,
@@ -976,6 +1015,89 @@ export async function runMorningStockSelectionDigestWorker(target = false) {
     console.error('[MorningDigestWorker] Error in runMorningStockSelectionDigestWorker:', err);
     return { success: false, error: err.message };
   }
+}
+
+/**
+ * Lightweight, idempotent cron-tick handler invoked by Cloudflare Worker Cron
+ * (POST /api/telegram/cron-tick) to guarantee scheduled intraday/morning/evening
+ * windows run reliably even if Render restarted, without starving 512MB RAM.
+ */
+export async function runScheduledTelegramCronTick({
+  now = new Date(),
+  dryRun = false,
+  stocks = null,
+  indexSnapshot = null,
+} = {}) {
+  const status = getDetailedMarketStatus(now);
+  const nptMins = status.nptTotalMinutes;
+  const isTradingDay = Boolean(status.isTradingDay);
+  const dateIso = formatNptDateIso(now);
+  const dispatched = [];
+  const skipped = [];
+
+  // 1. 10:30 AM & 8:00 PM NPT General News & Corporate Actions Digest (lightweight)
+  if (!dryRun) {
+    try {
+      const newsSent = await checkAndDispatchScheduledNonHoldingDigest(now);
+      if (newsSent) {
+        const winId = nptMins >= 1200 ? '8pm' : '1030am';
+        dispatched.push({ window: `general_news:${dateIso}_${winId}` });
+      }
+    } catch (e) {
+      skipped.push({ window: 'general_news', reason: e?.message || 'error' });
+    }
+  }
+
+  if (!isTradingDay) {
+    return { success: true, isTradingDay, nptMins, dispatched, skipped };
+  }
+
+  // 2. 12:00 PM & 2:00 PM NPT Live Market Pulse (lightweight)
+  const pulseWin = getScheduledMarketHourPulseWindow(now);
+  if (pulseWin.active) {
+    const pulseRes = await dispatchScheduledMarketHourPulse({
+      now,
+      dryRun,
+      stocks,
+      indexSnapshot,
+    });
+    if (pulseRes?.dispatched) {
+      dispatched.push({ window: `market_pulse:${pulseRes.windowKey}`, dryRun });
+    } else {
+      skipped.push({ window: `market_pulse:${pulseRes?.windowKey || pulseWin.windowId}`, reason: pulseRes?.reason });
+    }
+  }
+
+  // 3. 10:45 AM - 10:55 AM NPT Morning Stock Selection Digest (memory-guarded)
+  if (nptMins >= 645 && nptMins < 655 && !dryRun) {
+    const latestClosedSession = latestTradingSession(now, true);
+    const dbKey = `morning_digest:${latestClosedSession}`;
+    if (isMorningDigestRunning || activeHeavyWorker) {
+      skipped.push({ window: dbKey, reason: `worker_busy:${activeHeavyWorker || 'morningDigest'}` });
+    } else if (!checkRenderMemoryBudget('CronTick:MorningDigest').ok) {
+      skipped.push({ window: dbKey, reason: 'render_memory_guard' });
+    } else if (lastMorningDigestDispatchedDate === latestClosedSession || await hasTelegramWindowDispatchedInDb(dbKey)) {
+      lastMorningDigestDispatchedDate = latestClosedSession;
+      skipped.push({ window: dbKey, reason: 'already_dispatched' });
+    } else {
+      isMorningDigestRunning = true;
+      activeHeavyWorker = 'morningDigest';
+      try {
+        const res = await runMorningStockSelectionDigestWorker({ targetDate: latestClosedSession, force: false });
+        if (res?.dispatched) {
+          dispatched.push({ window: dbKey });
+        } else {
+          skipped.push({ window: dbKey, reason: res?.reason || res?.error || 'not_dispatched' });
+        }
+      } finally {
+        isMorningDigestRunning = false;
+        if (activeHeavyWorker === 'morningDigest') activeHeavyWorker = null;
+        if (global.gc) { try { global.gc(); } catch (_) {} }
+      }
+    }
+  }
+
+  return { success: true, isTradingDay, nptMins, dispatched, skipped };
 }
 
 import { 
@@ -1035,11 +1157,14 @@ export function startWorkers() {
                 console.warn('[PremarketWorker] Static sub-file compilation notice:', e.message);
               }
               // Quantitative Morning Trading Digest Scan (10:45 AM NPT)
-              const digestRes = await runMorningStockSelectionDigestWorker(latestClosedSession).catch(err => {
+              const digestRes = await runMorningStockSelectionDigestWorker({
+                targetDate: latestClosedSession,
+                force: false
+              }).catch(err => {
                 console.warn('[PremarketWorker] Morning digest dispatch notice:', err.message);
                 return false;
               });
-              if (digestRes !== false) {
+              if (digestRes && digestRes.dispatched) {
                 lastMorningDigestDispatchedDate = latestClosedSession;
               }
               // Option 1: Full Flowchart v2.0 ticket was dispatched at 3:45 PM EOD for overnight study.

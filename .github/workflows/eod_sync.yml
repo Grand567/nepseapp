@@ -98,6 +98,14 @@ jobs:
           node --test tests/todayDataSubfiles.test.mjs tests/floorsheetLiveTickAudit.test.mjs
           npm run audit:semantic
 
+      - name: Dispatch Unified EOD Telegram Strategy
+        if: steps.session.outputs.should_run == 'true' && steps.verify.outputs.matrix_ready == 'true'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_IS_TEST_SERVER: ${{ secrets.TELEGRAM_IS_TEST_SERVER }}
+        run: node scripts/dispatchUnifiedEod.mjs --date "${{ steps.session.outputs.target_date }}"
+
       - name: Pack & upload SQLite ledger snapshot to R2 (drabyashree_ledger.db.gz)
         if: steps.session.outputs.should_run == 'true' && steps.verify.outputs.matrix_ready == 'true'
         env:
@@ -136,6 +144,10 @@ jobs:
             src/data/broker_matrices_historical.json \
             src/data/nepse_cumulative_broker_ledger.json \
             src/data/broker_holdings_alltime.json
+
+          if [ -f proxy/data/unified_eod_dispatch_state.json ]; then
+            git add proxy/data/unified_eod_dispatch_state.json
+          fi
 
           if git diff --cached --quiet; then
             echo "No EOD data changes to commit for ${{ steps.session.outputs.target_date }}."
