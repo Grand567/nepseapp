@@ -143,13 +143,12 @@ jobs:
 
           git add \
             proxy/data/broker_matrix_latest.json \
-            proxy/data/broker_alltime \
-            proxy/data/broker_vault \
             proxy/data/daily_floorsheets/archive_index.json \
             proxy/data/historical_4days_ledger.json \
             proxy/data/historical_4days_ledger.json.gz \
             proxy/data/historical_5days_ledger.json \
             proxy/data/historical_5days_ledger.json.gz \
+            proxy/data/last_known_market.json \
             proxy/data/subfiles \
             proxy/data/today_static_analytics.json \
             proxy/data/today_static_analytics.json.gz \
@@ -160,6 +159,10 @@ jobs:
             src/data/broker_matrices_historical.json \
             src/data/nepse_cumulative_broker_ledger.json \
             src/data/broker_holdings_alltime.json
+
+          if [ -d proxy/data/broker_alltime ]; then
+            git add -u proxy/data/broker_alltime
+          fi
 
           if [ -f proxy/data/unified_eod_dispatch_state.json ]; then
             git add proxy/data/unified_eod_dispatch_state.json
