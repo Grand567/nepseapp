@@ -295,8 +295,8 @@ function AppInner() {
       } catch (_) {}
     }
 
-    // Wait for initial session check before deep-linking into tabs/modals
-    if (user === undefined) {
+    // Wait for initial session check or login before deep-linking into tabs/modals
+    if (user === undefined || !user) {
       pendingNotificationItemRef.current = item;
       return;
     }
@@ -318,7 +318,8 @@ function AppInner() {
     const category = String(item.category || '').toLowerCase();
     const rawSym = String(item.symbol || '').toUpperCase().trim();
     const symbol = (rawSym && rawSym !== 'NEPSE') ? rawSym : '';
-    const url = item.url || '';
+    const url = String(item.url || item.link || '').trim();
+    const hasNewsUrl = /^https?:\/\//i.test(url);
 
     // 1. IPO & Allotment (must run BEFORE isNews because IPO alerts carry category 'general' or URLs)
     const isIpo = action === 'OPEN_IPO' || type === 'IPO_ALERT' || type === 'ALLOTMENT_ALERT' || category === 'ipo' || /\bipo\b/i.test(String(item.title || ''));
@@ -340,14 +341,7 @@ function AppInner() {
       return;
     }
 
-    // 2. Explicit Stock / Pro Signal with Valid Symbol (including Dividend & Right Share investment alerts)
-    const isExplicitStockAction =
-      action === 'OPEN_STOCK' ||
-      action === 'OPEN_STOCK_DETAIL' ||
-      action === 'OPEN_ACCUMULATION_CARD' ||
-      action === 'OPEN_BROKER' ||
-      type === 'DIVIDEND_ALERT' ||
-      type === 'RIGHT_SHARE_ALERT' ||
+    const isTradingSignal =
       type.includes('BREAKOUT') ||
       type.includes('STOP_LOSS') ||
       type.includes('PROFIT') ||
@@ -356,7 +350,37 @@ function AppInner() {
       type.includes('ACCUMULATION') ||
       type.includes('BROKER') ||
       type.includes('CORNERING') ||
-      (category === 'pro' && action !== 'OPEN_RADAR' && action !== 'OPEN_NEWS');
+      type === 'ADMIN_TEST_ALERT';
+
+    const isNewsArticleAlert =
+      action === 'OPEN_NEWS' ||
+      category === 'news' ||
+      category === 'general' ||
+      type === 'NEWS_ALERT' ||
+      type === 'TRENDING_NEWS_ALERT' ||
+      type === 'BOOK_CLOSURE_ALERT' ||
+      type === 'EARNINGS_ALERT' ||
+      type === 'MERGER_ALERT' ||
+      type === 'SEBON_APPROVAL_ALERT' ||
+      type === 'MARKET_MILESTONE_ALERT' ||
+      type === 'NEPSE_MACRO' ||
+      type === 'PORTFOLIO_NEWS_ALERT' ||
+      type.includes('NEWS') ||
+      (hasNewsUrl && !isTradingSignal);
+
+    // 2. Explicit Stock / Pro Signal (only when not a news article with external URL or explicit OPEN_NEWS)
+    const isExplicitStockAction =
+      !isNewsArticleAlert &&
+      (
+        action === 'OPEN_STOCK' ||
+        action === 'OPEN_STOCK_DETAIL' ||
+        action === 'OPEN_ACCUMULATION_CARD' ||
+        action === 'OPEN_BROKER' ||
+        type === 'DIVIDEND_ALERT' ||
+        type === 'RIGHT_SHARE_ALERT' ||
+        isTradingSignal ||
+        (category === 'pro' && action !== 'OPEN_RADAR')
+      );
 
     if (isExplicitStockAction && symbol) {
       setActiveNewsArticle({ isOpen: false, article: null });
@@ -374,30 +398,8 @@ function AppInner() {
       return;
     }
 
-    if ((type === 'DIVIDEND_ALERT' || type === 'RIGHT_SHARE_ALERT') && !symbol) {
-      closeStockDetail();
-      setActiveNewsArticle({ isOpen: false, article: null });
-      setSmartAlertModal({ isOpen: false, alert: null });
-      setActiveTab('radar');
-      return;
-    }
-
     // 3. NEWS, Macro & Corporate Announcements (In-App Reader Parity)
-    const isNews =
-      action === 'OPEN_NEWS' ||
-      category === 'news' ||
-      category === 'general' ||
-      type === 'NEWS_ALERT' ||
-      type === 'TRENDING_NEWS_ALERT' ||
-      type === 'BOOK_CLOSURE_ALERT' ||
-      type === 'EARNINGS_ALERT' ||
-      type === 'MERGER_ALERT' ||
-      type === 'SEBON_APPROVAL_ALERT' ||
-      type === 'MARKET_MILESTONE_ALERT' ||
-      type === 'NEPSE_MACRO' ||
-      type === 'PORTFOLIO_NEWS_ALERT' ||
-      type.includes('NEWS') ||
-      Boolean(url && url.startsWith('http'));
+    const isNews = isNewsArticleAlert;
 
     if (isNews) {
       closeStockDetail();
@@ -408,7 +410,7 @@ function AppInner() {
           title: item.title || item.headline || 'Market Announcement',
           body: item.body || item.summary || item.description || '',
           summary: item.summary || item.description || '',
-          url: item.url || item.link || '',
+          url,
           symbol,
           source: item.source || 'Financial News',
           date: item.date || item.pubDate || item.triggeredAt || item.timestamp || 'Recent',
@@ -432,8 +434,8 @@ function AppInner() {
       return;
     }
 
-    // 5. Pro Breakout / Accumulation Radar (no specific symbol)
-    if (action === 'OPEN_RADAR' || type.includes('BREAKOUT') || category === 'pro') {
+    // 5. Pro Breakout / Accumulation Radar (no specific symbol & no news URL)
+    if (action === 'OPEN_RADAR' || type === 'DIVIDEND_ALERT' || type === 'RIGHT_SHARE_ALERT' || type.includes('BREAKOUT') || category === 'pro') {
       closeStockDetail();
       setActiveNewsArticle({ isOpen: false, article: null });
       setSmartAlertModal({ isOpen: false, alert: null });
@@ -452,9 +454,9 @@ function AppInner() {
     setSmartAlertModal({ isOpen: true, alert: item });
   }, [user, stocks, openStockDetail, closeStockDetail, setActiveTab, setShowNotificationCenter]);
 
-  // Flush queued notification tap once initial session check completes
+  // Flush queued notification tap once initial session check + login completes
   useEffect(() => {
-    if (user !== undefined && pendingNotificationItemRef.current) {
+    if (user && pendingNotificationItemRef.current) {
       const queued = pendingNotificationItemRef.current;
       pendingNotificationItemRef.current = null;
       routeNotificationClick(queued);
@@ -2320,7 +2322,24 @@ function AppInner() {
 
               {/* ── Dravyashree Smart Institutional Alert Banner & Modal ── */}
               <React.Suspense fallback={null}>
-              <SmartAlertBanner onOpenCard={(alert) => setSmartAlertModal({ isOpen: true, alert })} />
+              <SmartAlertBanner
+                onOpenCard={(alert) => {
+                  const t = String(alert?.type || '').toUpperCase();
+                  const a = String(alert?.action || '').toUpperCase();
+                  const u = String(alert?.url || alert?.link || '').trim();
+                  const isNewsOrIpo =
+                    a === 'OPEN_NEWS' ||
+                    a === 'OPEN_IPO' ||
+                    /^https?:\/\//i.test(u) ||
+                    t.includes('NEWS') ||
+                    ['DIVIDEND_ALERT', 'RIGHT_SHARE_ALERT', 'BOOK_CLOSURE_ALERT', 'MERGER_ALERT', 'SEBON_APPROVAL_ALERT', 'NEPSE_MACRO', 'MARKET_MILESTONE_ALERT', 'IPO_ALERT', 'ALLOTMENT_ALERT'].includes(t);
+                  if (isNewsOrIpo) {
+                    routeNotificationClick(alert);
+                  } else {
+                    setSmartAlertModal({ isOpen: true, alert });
+                  }
+                }}
+              />
 
               <InstitutionalAlertCardModal
                 isOpen={smartAlertModal.isOpen}

@@ -514,11 +514,16 @@ export const normalizeNotificationItem = (raw) => {
 
   const rawSym = String(data.symbol || '').toUpperCase().trim();
   const cleanSymbol = (rawSym && rawSym !== 'NEPSE') ? rawSym : '';
-  const resolvedAction = isProCorporate
-    ? (cleanSymbol ? 'OPEN_STOCK' : 'OPEN_RADAR')
-    : ((isIpo && (!data.action || data.action === 'OPEN_NEWS'))
-      ? 'OPEN_IPO'
-      : (data.action || (isIpo ? 'OPEN_IPO' : isGeneral ? 'OPEN_NEWS' : cleanSymbol ? 'OPEN_STOCK' : 'OPEN_RADAR')));
+  const articleUrl = String(data.url || data.link || raw.url || '').trim();
+  const hasNewsUrl = /^https?:\/\//i.test(articleUrl);
+  const isTradingSignal = ['BREAKOUT', 'STOP_LOSS', 'PROFIT', 'ENTRY', 'ACCUMULATION', 'BROKER', 'CORNERING'].some((k) => rawType.toUpperCase().includes(k));
+  const resolvedAction = (hasNewsUrl && !isIpo && !isTradingSignal)
+    ? 'OPEN_NEWS'
+    : isProCorporate
+      ? (cleanSymbol ? 'OPEN_STOCK' : 'OPEN_RADAR')
+      : ((isIpo && (!data.action || data.action === 'OPEN_NEWS'))
+        ? 'OPEN_IPO'
+        : (data.action || (isIpo ? 'OPEN_IPO' : isGeneral ? 'OPEN_NEWS' : cleanSymbol ? 'OPEN_STOCK' : 'OPEN_RADAR')));
 
   const tsInfo = extractPayloadCreationTimestamp(raw);
   const createdAtIso = tsInfo.hasTimestamp ? tsInfo.createdAtIso : (data.created_at || data.triggeredAt || data.timestamp || new Date().toISOString());
@@ -757,11 +762,18 @@ export function triggerNativeStatusBarNotification(normalized, options = {}) {
   // 2. Browser Native Notification fallback for desktop / PWA
   if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
     try {
-      new Notification(enhanced.title || `🔔 Dravyashree Alert: ${enhanced.symbol}`, {
+      const browserNotif = new Notification(enhanced.title || `🔔 Dravyashree Alert: ${enhanced.symbol}`, {
         body: enhanced.body,
         icon: '/favicon.ico',
         tag: `dravyashree_alert_${enhanced.id}`
       });
+      browserNotif.onclick = () => {
+        try { window.focus(); } catch (_) {}
+        try { browserNotif.close(); } catch (_) {}
+        try {
+          window.dispatchEvent(new CustomEvent('dravyashree_notification_clicked', { detail: enhanced }));
+        } catch (_) {}
+      };
       return true;
     } catch (_) {}
   }

@@ -351,6 +351,16 @@ export function deduplicateNews(newsList = [], activeSource = 'all') {
         });
       }
 
+      if (Array.isArray(article.otherSources)) {
+        for (const extra of article.otherSources) {
+          const extraSrc = String(extra?.source || '').toLowerCase();
+          if (extra && (!existingSources.has(extraSrc) || (extra.url && extra.url !== matched.url))) {
+            matched.otherSources.push({ ...extra });
+            if (extraSrc) existingSources.add(extraSrc);
+          }
+        }
+      }
+
       // Upgrade summary if current article has better content
       if (!matched.summary && article.summary) {
         matched.summary = article.summary;
@@ -362,7 +372,7 @@ export function deduplicateNews(newsList = [], activeSource = 'all') {
     } else {
       clusters.push({
         ...article,
-        otherSources: []
+        otherSources: Array.isArray(article.otherSources) ? article.otherSources.map(s => ({ ...s })) : []
       });
     }
   }

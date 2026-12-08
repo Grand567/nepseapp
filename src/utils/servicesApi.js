@@ -534,39 +534,51 @@ export const fetchMarketNews = async (forceRefresh = false) => {
     invalidateCache('/api/news');
   }
   const qs = forceRefresh ? '?refresh=true' : '';
+  const AGG_CACHE_KEY = 'nepse_market_news_aggregated';
 
-  // 1. Try unified NEPSE news (All 9 Portals: ShareSansar, MeroLagani, Nepali Paisa, Clickmandu, etc.) with 5s timeout
-  let news = await _proxyFetch('/api/news/nepse' + qs, { timeout: 5000 }, 180000, forceRefresh).catch(() => null);
-  if (Array.isArray(news) && news.length >= 10) {
-    const deduped = deduplicateNews(news);
-    return sortNews(deduped, 'latest');
-  }
-
-  // 2. Fallback to Merolagani multi-category proxy endpoint with 4s timeout
-  let meroProxyNews = await _proxyFetch('/api/news/merolagani' + qs, { timeout: 4000 }, 180000, forceRefresh).catch(() => null);
-  if (Array.isArray(meroProxyNews) && meroProxyNews.length > 0) {
-    if (Array.isArray(news) && news.length > 0) {
-      const merged = deduplicateNews([...news, ...meroProxyNews]);
-      return sortNews(merged, 'latest');
+  const finalizeNews = (items) => {
+    const sorted = sortNews(deduplicateNews(items), 'latest');
+    if (sorted.length > 0) {
+      idbSet(AGG_CACHE_KEY, sorted, 24 * 3600 * 1000).catch(() => {});
     }
-    const deduped = deduplicateNews(meroProxyNews);
-    return sortNews(deduped, 'latest');
+    return sorted;
+  };
+
+  // 1. Try unified NEPSE news (All 9 Portals: ShareSansar, MeroLagani, Nepali Paisa, Clickmandu, etc.)
+  let news = await _proxyFetch('/api/news/nepse' + qs, { timeout: 8000 }, 180000, forceRefresh).catch(() => null);
+  if (Array.isArray(news) && news.length >= 10) {
+    return finalizeNews(news);
   }
 
-  // 3. Direct multi-category client-side web fallback (25+ MeroLagani articles)
+  // 2. Fallback to Merolagani multi-category proxy endpoint
+  let meroProxyNews = await _proxyFetch('/api/news/merolagani' + qs, { timeout: 6000 }, 180000, forceRefresh).catch(() => null);
+  if (Array.isArray(meroProxyNews) && meroProxyNews.length > 0) {
+    const combined = Array.isArray(news) && news.length > 0 ? [...news, ...meroProxyNews] : meroProxyNews;
+    return finalizeNews(combined);
+  }
+
+  // 3. Direct multi-category client-side web fallback (Capacitor native)
   try {
-    const directNews = await fetchMerolaganiNews();
+    const directNews = await fetchMerolaganiNews(forceRefresh);
     if (Array.isArray(directNews) && directNews.length > 0) {
-      if (Array.isArray(news) && news.length > 0) {
-        const merged = deduplicateNews([...news, ...directNews]);
-        return sortNews(merged, 'latest');
-      }
-      const deduped = deduplicateNews(directNews);
-      return sortNews(deduped, 'latest');
+      const combined = Array.isArray(news) && news.length > 0 ? [...news, ...directNews] : directNews;
+      return finalizeNews(combined);
     }
   } catch (_) {}
 
-  return Array.isArray(news) ? sortNews(deduplicateNews(news), 'latest') : [];
+  if (Array.isArray(news) && news.length > 0) {
+    return finalizeNews(news);
+  }
+
+  // 4. Stale IndexedDB aggregated news fallback when offline or upstream temporarily timed out
+  try {
+    const cachedAgg = await idbGet(AGG_CACHE_KEY, true);
+    if (Array.isArray(cachedAgg) && cachedAgg.length > 0) {
+      return cachedAgg;
+    }
+  } catch (_) {}
+
+  return [];
 };
 
 export const fetchNewsArticle = async (articleUrl) => {

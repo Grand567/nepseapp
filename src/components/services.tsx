@@ -1474,14 +1474,19 @@ export function NewsService() {
   };
 
   const loadData = async (force = false) => {
+    let timerId: ReturnType<typeof setTimeout> | null = null;
     try {
-      const timeoutFallback = new Promise<any>((resolve) => setTimeout(() => resolve([]), 4500));
+      const timeoutFallback = new Promise<any>((resolve) => {
+        timerId = setTimeout(() => resolve([]), 18000);
+      });
       const liveNews = await Promise.race([fetchMarketNews(force), timeoutFallback]);
       if (liveNews && Array.isArray(liveNews) && liveNews.length > 0) {
         setData(liveNews);
         setLastUpdated(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
       }
-    } catch (_) {}
+    } catch (_) {} finally {
+      if (timerId) clearTimeout(timerId);
+    }
     setLoading(false);
   };
 

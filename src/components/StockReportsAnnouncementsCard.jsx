@@ -52,8 +52,8 @@ export default function StockReportsAnnouncementsCard({ symbol = '', companyName
     setLoadingNews(true);
 
     try {
-      // 1. Fetch portal news with 8-second guard
-      const newsTimeout = new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout')), 8000));
+      // 1. Fetch portal news with 15-second guard so primary + fallback endpoints complete cleanly
+      const newsTimeout = new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout')), 15000));
       const articlesPromise = Promise.race([fetchMarketNews(force), newsTimeout]).catch(() => []);
 
       // 2. Fetch live broadcast notifications

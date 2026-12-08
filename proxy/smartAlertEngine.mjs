@@ -3498,6 +3498,9 @@ export async function pollLiveNewsAndIpoAlerts(fetchNewsFn = null, getIpoListing
           if (idx < list.length) articles.push(list[idx]);
         }
       }
+      if (articles.length > 0 && typeof fetchNewsFn.onNewsScraped === 'function') {
+        try { fetchNewsFn.onNewsScraped(articles); } catch (_) {}
+      }
     } else if (typeof actualNewsFn === 'function') {
       articles = await actualNewsFn().catch(() => []);
     }
@@ -3849,9 +3852,12 @@ export async function pollLiveNewsAndIpoAlerts(fetchNewsFn = null, getIpoListing
           // - PRO Signals (including DIVIDEND_ALERT, RIGHT_SHARE_ALERT & PRO Holdings) fire IMMEDIATELY at any time.
           // - General News & Corporate Actions (nepse-general-news) are queued for daily 10:30 AM NPT & 8:00 PM NPT digests.
           const isImmediateAlert = isProChannel;
-          const resolvedAction = isProCorporateAction
-            ? (foundSym ? 'OPEN_STOCK' : 'OPEN_RADAR')
-            : (isAllotment ? 'OPEN_IPO' : 'OPEN_NEWS');
+          const hasArticleUrl = Boolean(item.url || item.link);
+          const resolvedAction = isAllotment
+            ? 'OPEN_IPO'
+            : hasArticleUrl
+              ? 'OPEN_NEWS'
+              : (isProCorporateAction ? (foundSym ? 'OPEN_STOCK' : 'OPEN_RADAR') : 'OPEN_NEWS');
 
           if (!isImmediateAlert) {
             const schedWin = isGeneralNewsScheduleWindowActive();

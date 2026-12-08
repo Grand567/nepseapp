@@ -9,7 +9,7 @@ export function SmartAlertBanner({ onOpenCard }) {
   useEffect(() => {
     const handleAlertReceived = (e) => {
       const alert = e.detail;
-      if (!alert || !alert.symbol) return;
+      if (!alert || (!alert.symbol && !alert.title)) return;
       setActiveAlert(alert);
       setVisible(true);
 
@@ -27,23 +27,45 @@ export function SmartAlertBanner({ onOpenCard }) {
     };
   }, []);
 
-  if (!visible || !activeAlert || !activeAlert.symbol) return null;
+  if (!visible || !activeAlert || (!activeAlert.symbol && !activeAlert.title)) return null;
 
-  const sym = activeAlert.symbol;
+  const sym = activeAlert.symbol || 'NEPSE';
   const rawLtp = Number(activeAlert.ltp);
   const ltp = Number.isFinite(rawLtp) && rawLtp > 0 ? rawLtp : null;
+  const rawType = String(activeAlert.type || '').toUpperCase();
+  const rawAction = String(activeAlert.action || '').toUpperCase();
+  const hasNewsUrl = /^https?:\/\//i.test(String(activeAlert.url || activeAlert.link || '').trim());
+  const isNewsOrIpoAlert =
+    rawAction === 'OPEN_NEWS' ||
+    rawAction === 'OPEN_IPO' ||
+    hasNewsUrl ||
+    rawType.includes('NEWS') ||
+    ['DIVIDEND_ALERT', 'RIGHT_SHARE_ALERT', 'BOOK_CLOSURE_ALERT', 'MERGER_ALERT', 'SEBON_APPROVAL_ALERT', 'NEPSE_MACRO', 'MARKET_MILESTONE_ALERT', 'IPO_ALERT', 'ALLOTMENT_ALERT'].includes(rawType);
+
   const isEarlyWarning = Boolean(
-    activeAlert.isIntradayEarlyWarning ||
-    activeAlert.type === 'BROKER_58_EARLY_IGNITION' ||
-    activeAlert.type === 'BREAKOUT'
+    !isNewsOrIpoAlert && (
+      activeAlert.isIntradayEarlyWarning ||
+      activeAlert.type === 'BROKER_58_EARLY_IGNITION' ||
+      activeAlert.type === 'BREAKOUT'
+    )
   );
-  const badgeText = isEarlyWarning
-    ? '⚠️ Early Warning • Verify /sniper'
-    : activeAlert.isDualTierSniper
-      ? '🎯 Tier-1 Sniper (87.5% WR)'
-      : activeAlert.isDualTierBalanced
-        ? '🏹 Dual-Tier Prime (75.0% WR)'
-        : 'Institutional Entry';
+  const badgeText = isNewsOrIpoAlert
+    ? (rawType === 'IPO_ALERT' || rawType === 'ALLOTMENT_ALERT'
+        ? '🎯 IPO Alert'
+        : rawType === 'DIVIDEND_ALERT'
+          ? '💰 Dividend News'
+          : rawType === 'RIGHT_SHARE_ALERT'
+            ? '📈 Right Share News'
+            : rawType === 'BOOK_CLOSURE_ALERT'
+              ? '📅 Book Closure'
+              : '📰 Market News')
+    : isEarlyWarning
+      ? '⚠️ Early Warning • Verify /sniper'
+      : activeAlert.isDualTierSniper
+        ? '🎯 Tier-1 Sniper (87.5% WR)'
+        : activeAlert.isDualTierBalanced
+          ? '🏹 Dual-Tier Prime (75.0% WR)'
+          : 'Institutional Entry';
 
   const handleDismiss = () => {
     if (timerRef.current) {
@@ -54,7 +76,7 @@ export function SmartAlertBanner({ onOpenCard }) {
   };
 
   return (
-    <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[94%] max-w-md animate-in slide-in-from-top-4 duration-300">
+    <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[99990] w-[94%] max-w-md animate-in slide-in-from-top-4 duration-300">
       <div 
         onClick={() => {
           handleDismiss();
@@ -91,9 +113,11 @@ export function SmartAlertBanner({ onOpenCard }) {
               )}
             </div>
             <p className="text-xs text-slate-300 truncate mt-0.5">
-              {isEarlyWarning
-                ? (activeAlert.intradayWarningBanner || activeAlert.dominantBrokersText || activeAlert.body || 'Unconfirmed intraday spike — verify /analyze & EOD /sniper')
-                : (activeAlert.dominantBrokersText || activeAlert.body || 'Smart Money Flow detected')}
+              {isNewsOrIpoAlert
+                ? (activeAlert.body || activeAlert.title || 'Tap to read full news announcement')
+                : isEarlyWarning
+                  ? (activeAlert.intradayWarningBanner || activeAlert.dominantBrokersText || activeAlert.body || 'Unconfirmed intraday spike — verify /analyze & EOD /sniper')
+                  : (activeAlert.dominantBrokersText || activeAlert.body || 'Smart Money Flow detected')}
             </p>
           </div>
         </div>

@@ -408,13 +408,16 @@ public class DravyashreeAlertWorker extends Worker {
 
             String action = item.optString("action", "");
             String url = item.optString("url", "");
+            boolean hasNewsUrl = url != null && url.trim().toLowerCase(java.util.Locale.US).startsWith("http");
             boolean isIpoAlert = "IPO_ALERT".equalsIgnoreCase(type)
                     || "ALLOTMENT_ALERT".equalsIgnoreCase(type)
                     || "ipo".equalsIgnoreCase(category)
                     || title.toLowerCase().contains("ipo");
             boolean isProCorporate = "DIVIDEND_ALERT".equalsIgnoreCase(type)
                     || "RIGHT_SHARE_ALERT".equalsIgnoreCase(type);
-            if (isProCorporate && (action.isEmpty() || "OPEN_NEWS".equalsIgnoreCase(action))) {
+            if (isProCorporate && hasNewsUrl && !isIpoAlert) {
+                action = "OPEN_NEWS";
+            } else if (isProCorporate && (action.isEmpty() || "OPEN_NEWS".equalsIgnoreCase(action))) {
                 action = (!symbol.isEmpty() && !"NEPSE".equalsIgnoreCase(symbol)) ? "OPEN_STOCK" : "OPEN_RADAR";
             } else if (action.isEmpty() || (isIpoAlert && "OPEN_NEWS".equalsIgnoreCase(action))) {
                 if (isIpoAlert) {
