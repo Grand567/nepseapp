@@ -85,5 +85,6 @@ test('Scheduled Telegram Hybrid Architecture (GitHub Actions EOD + Cloudflare Cr
     assert.match(yml, /TELEGRAM_BOT_TOKEN/);
     assert.match(yml, /TELEGRAM_CHAT_ID/);
     assert.doesNotMatch(yml, /^\s*proxy\/data\/broker_vault\s*\\?$/m);
+    assert.match(yml, /git checkout -- \.\s*\r?\n\s*git pull --rebase origin main/);
   });
 });
