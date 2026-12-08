@@ -59,10 +59,30 @@ const DB_PATH = path.join(DATA_DIR, 'drabyashree_ledger.db');
 
 const IS_RENDER_CONSTRAINED = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL || process.env.ENFORCE_RENDER_MEMORY_GUARD === '1');
 
+const RENDER_STATIC_ANALYTICS_TTL_MS = Number(process.env.RENDER_STATIC_ANALYTICS_TTL_MS || 120_000);
+
 let _cachedStaticAnalytics = null;
+let _staticAnalyticsEvictTimer = null;
 let _cachedTickStream = null;
 
+function scheduleStaticAnalyticsCacheEviction() {
+  if (_staticAnalyticsEvictTimer) {
+    clearTimeout(_staticAnalyticsEvictTimer);
+    _staticAnalyticsEvictTimer = null;
+  }
+  if (!IS_RENDER_CONSTRAINED || !_cachedStaticAnalytics) return;
+  _staticAnalyticsEvictTimer = setTimeout(() => {
+    _cachedStaticAnalytics = null;
+    _staticAnalyticsEvictTimer = null;
+  }, RENDER_STATIC_ANALYTICS_TTL_MS);
+  _staticAnalyticsEvictTimer.unref?.();
+}
+
 export function clearTodayStaticAnalyticsCache() {
+  if (_staticAnalyticsEvictTimer) {
+    clearTimeout(_staticAnalyticsEvictTimer);
+    _staticAnalyticsEvictTimer = null;
+  }
   _cachedStaticAnalytics = null;
 }
 
@@ -569,6 +589,7 @@ export function compileTodayStaticAnalytics(options = {}) {
     const gzipped = zlib.gzipSync(Buffer.from(rawJson, 'utf8'), { level: 9 });
     fs.writeFileSync(TODAY_STATIC_ANALYTICS_GZ, gzipped);
     _cachedStaticAnalytics = IS_RENDER_CONSTRAINED ? null : payload;
+    scheduleStaticAnalyticsCacheEviction();
     console.log(`[TodayDataEngine] ✅ Sub-file A1 compiled in ${Date.now() - t0}ms for ${Object.keys(scripsOutput).length} scrips`);
     console.log(`[TodayDataEngine]    Raw: ${(rawJson.length / 1024 / 1024).toFixed(2)} MB | Gzip: ${(gzipped.length / 1024).toFixed(1)} KB`);
   } catch (err) {
@@ -637,9 +658,10 @@ export function readTodayStaticAnalytics() {
   const mkt = getDetailedMarketStatus();
   const expectedSession = latestTradingSession(new Date(), !mkt.isOpen);
   if (_cachedStaticAnalytics && (!_cachedStaticAnalytics.session_date || _cachedStaticAnalytics.session_date >= expectedSession)) {
+    scheduleStaticAnalyticsCacheEviction();
     return _cachedStaticAnalytics;
   }
-  _cachedStaticAnalytics = null;
+  clearTodayStaticAnalyticsCache();
   if (fs.existsSync(TODAY_STATIC_ANALYTICS_GZ)) {
     try {
       const gz = fs.readFileSync(TODAY_STATIC_ANALYTICS_GZ);
@@ -647,6 +669,7 @@ export function readTodayStaticAnalytics() {
       const parsed = JSON.parse(unzipped);
       if (parsed?.session_date && parsed.session_date >= expectedSession) {
         _cachedStaticAnalytics = parsed;
+        scheduleStaticAnalyticsCacheEviction();
         return _cachedStaticAnalytics;
       }
     } catch (_) {}
@@ -657,6 +680,7 @@ export function readTodayStaticAnalytics() {
       const parsed = JSON.parse(raw);
       if (parsed?.session_date && parsed.session_date >= expectedSession) {
         _cachedStaticAnalytics = parsed;
+        scheduleStaticAnalyticsCacheEviction();
         return _cachedStaticAnalytics;
       }
     } catch (_) {}

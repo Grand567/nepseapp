@@ -62,9 +62,19 @@ jobs:
               } catch (_) {}
             }
             const shouldRun = isTrading && !alreadySynced;
+            let telegramAlreadyDispatched = false;
+            if (!inputDate && fs.existsSync('proxy/data/unified_eod_dispatch_state.json')) {
+              try {
+                const st = JSON.parse(fs.readFileSync('proxy/data/unified_eod_dispatch_state.json', 'utf8'));
+                telegramAlreadyDispatched = String(st?.lastDispatchedDate || '').slice(0, 10) === targetDate;
+              } catch (_) {}
+            }
+            const eodTelegramNeeded = isTrading && !telegramAlreadyDispatched;
             fs.appendFileSync(process.env.GITHUB_OUTPUT, 'target_date=' + targetDate + '\n');
             fs.appendFileSync(process.env.GITHUB_OUTPUT, 'should_run=' + (shouldRun ? 'true' : 'false') + '\n');
-            console.log('Target session:', targetDate, '| isTrading:', isTrading, '| alreadySynced:', alreadySynced, '| should_run:', shouldRun);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'already_synced=' + (alreadySynced ? 'true' : 'false') + '\n');
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'eod_telegram_needed=' + (eodTelegramNeeded ? 'true' : 'false') + '\n');
+            console.log('Target session:', targetDate, '| isTrading:', isTrading, '| alreadySynced:', alreadySynced, '| should_run:', shouldRun, '| eod_telegram_needed:', eodTelegramNeeded);
           "
         env:
           INPUT_DATE: ${{ github.event.inputs.session_date }}
@@ -99,11 +109,17 @@ jobs:
           npm run audit:semantic
 
       - name: Dispatch Unified EOD Telegram Strategy
-        if: steps.session.outputs.should_run == 'true' && steps.verify.outputs.matrix_ready == 'true'
+        id: eod_telegram
+        if: steps.session.outputs.eod_telegram_needed == 'true' && (steps.verify.outputs.matrix_ready == 'true' || steps.session.outputs.already_synced == 'true')
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_IS_TEST_SERVER: ${{ secrets.TELEGRAM_IS_TEST_SERVER }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+          R2_PUBLIC_URL: ${{ secrets.R2_PUBLIC_URL }}
         run: node scripts/dispatchUnifiedEod.mjs --date "${{ steps.session.outputs.target_date }}"
 
       - name: Pack & upload SQLite ledger snapshot to R2 (drabyashree_ledger.db.gz)
@@ -120,7 +136,7 @@ jobs:
           echo "Packed drabyashree_ledger.db.gz size: $SIZE_BYTES bytes (stored in Cloudflare R2)"
 
       - name: Commit and push updated EOD data
-        if: steps.session.outputs.should_run == 'true' && steps.verify.outputs.matrix_ready == 'true'
+        if: (steps.session.outputs.should_run == 'true' && steps.verify.outputs.matrix_ready == 'true') || steps.session.outputs.eod_telegram_needed == 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

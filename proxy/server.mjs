@@ -16451,9 +16451,14 @@ export async function runNewsScraper() {
   }
 }
 
-// Run immediately on startup, then every 2 hours
-runNewsScraper().catch(() => {});
-setInterval(() => runNewsScraper().catch(() => {}), 2 * 60 * 60 * 1000);
+// Stagger initial scrape past Render boot warmup, then refresh every 2 hours
+if (process.env.NODE_ENV !== 'test') {
+  const initialNewsDelayMs = IS_RENDER_CACHE_CONSTRAINED ? 90_000 : 2_000;
+  const newsBootTimer = setTimeout(() => runNewsScraper().catch(() => {}), initialNewsDelayMs);
+  newsBootTimer.unref?.();
+  const newsIntervalTimer = setInterval(() => runNewsScraper().catch(() => {}), 2 * 60 * 60 * 1000);
+  newsIntervalTimer.unref?.();
+}
 
 /* ═══════════════════════════════════════════════════════════════════
    MACRO INDICATOR SCRAPER — runs on startup and every 6 hours
@@ -16544,9 +16549,14 @@ async function runMacroScraper() {
   }
 }
 
-// Run immediately on startup, then every 6 hours
-runMacroScraper().catch(() => {});
-setInterval(() => runMacroScraper().catch(() => {}), 6 * 60 * 60 * 1000);
+// Stagger initial scrape past Render boot warmup, then refresh every 6 hours
+if (process.env.NODE_ENV !== 'test') {
+  const initialMacroDelayMs = IS_RENDER_CACHE_CONSTRAINED ? 110_000 : 3_000;
+  const macroBootTimer = setTimeout(() => runMacroScraper().catch(() => {}), initialMacroDelayMs);
+  macroBootTimer.unref?.();
+  const macroIntervalTimer = setInterval(() => runMacroScraper().catch(() => {}), 6 * 60 * 60 * 1000);
+  macroIntervalTimer.unref?.();
+}
 
 /* ══════════════════════════════════════════════════════════════════════════════
    ENDPOINT — NEPSE 10-Year Seasonality Analytics (2015–2025)

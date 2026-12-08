@@ -61,4 +61,25 @@ test('Zero-Feature-Loss Render Memory Optimizations', async (t) => {
     assert.equal(workers.shouldRunNewsCheckAtTime(new Date('2026-12-07T20:15:00Z'), 1), false);
     assert.equal(workers.shouldRunNewsCheckAtTime(new Date('2026-12-07T20:15:00Z'), 5), true);
   });
+
+  await t.test('5. eod_sync.yml decouples EOD Telegram from broker_matrix alreadySynced and passes R2 secrets', () => {
+    const yml = fs.readFileSync(path.resolve('.github', 'workflows', 'eod_sync.yml'), 'utf8');
+    assert.match(yml, /eod_telegram_needed=/);
+    assert.match(yml, /already_synced=/);
+    assert.match(yml, /steps\.session\.outputs\.eod_telegram_needed == 'true' && \(steps\.verify\.outputs\.matrix_ready == 'true' \|\| steps\.session\.outputs\.already_synced == 'true'\)/);
+    assert.match(yml, /Dispatch Unified EOD Telegram Strategy[\s\S]*?R2_ACCOUNT_ID/);
+    assert.match(yml, /\(steps\.session\.outputs\.should_run == 'true' && steps\.verify\.outputs\.matrix_ready == 'true'\) \|\| steps\.session\.outputs\.eod_telegram_needed == 'true'/);
+  });
+
+  await t.test('6. todayDataEngine.mjs releases _cachedStaticAnalytics via TTL on Render', () => {
+    const src = fs.readFileSync(path.resolve('proxy', 'utils', 'todayDataEngine.mjs'), 'utf8');
+    assert.match(src, /RENDER_STATIC_ANALYTICS_TTL_MS/);
+    assert.match(src, /scheduleStaticAnalyticsCacheEviction/);
+  });
+
+  await t.test('7. proxy/server.mjs staggers initial runNewsScraper and runMacroScraper on Render boot', () => {
+    const src = fs.readFileSync(path.resolve('proxy', 'server.mjs'), 'utf8');
+    assert.match(src, /setTimeout\(\(\) => runNewsScraper\(\)\.catch\(\(\) => \{\}\),/);
+    assert.match(src, /setTimeout\(\(\) => runMacroScraper\(\)\.catch\(\(\) => \{\}\),/);
+  });
 });
