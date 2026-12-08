@@ -77,8 +77,9 @@ test('Scheduled Telegram Hybrid Architecture (GitHub Actions EOD + Cloudflare Cr
     assert.equal(res.dryRun, true);
   });
 
-  await t.test('6. .github/workflows/eod_sync.yml dispatches unified EOD Telegram and persists state file', () => {
+  await t.test('6. .github/workflows/eod_sync.yml uses Node >= 22, dispatches unified EOD Telegram, and persists state file', () => {
     const yml = fs.readFileSync(path.resolve('.github', 'workflows', 'eod_sync.yml'), 'utf8');
+    assert.match(yml, /node-version:\s*['"]?24['"]?/);
     assert.match(yml, /scripts\/dispatchUnifiedEod\.mjs/);
     assert.match(yml, /unified_eod_dispatch_state\.json/);
     assert.match(yml, /TELEGRAM_BOT_TOKEN/);
