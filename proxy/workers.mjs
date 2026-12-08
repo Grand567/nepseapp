@@ -1112,6 +1112,17 @@ import {
 
 let workersStarted = false;
 
+/**
+ * Keeps full 3-minute news/IPO polling during active daytime & evening hours (06:00-23:00 NPT),
+ * and slows late-night polling (23:00-06:00 NPT) to every 15 minutes (every 5th 3m tick) to save RAM/CPU.
+ */
+export function shouldRunNewsCheckAtTime(now = new Date(), tickIndex = 0) {
+  const nptMins = getNptMinutesOfDay(now);
+  const isLateNight = nptMins >= 1380 || nptMins < 360;
+  if (!isLateNight) return true;
+  return tickIndex % 5 === 0;
+}
+
 // Start workers
 export function startWorkers() {
   if (workersStarted) {
@@ -1376,9 +1387,16 @@ export function startWorkers() {
     });
   };
 
+  let newsPollTick = 0;
   setInterval(async () => {
     try {
+      newsPollTick++;
+      if (!shouldRunNewsCheckAtTime(new Date(), newsPollTick)) return;
+      if (!checkRenderMemoryBudget('NewsIpoWorker').ok) return;
       await runNewsAndIpoCheck();
+      if (IS_RENDER_CONSTRAINED && global.gc) {
+        try { global.gc(); } catch (_) {}
+      }
     } catch (newsErr) {
       console.warn('[NewsIpoWorker] Polling notice:', newsErr.message);
     }

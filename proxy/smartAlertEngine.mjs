@@ -3474,20 +3474,28 @@ export async function pollLiveNewsAndIpoAlerts(fetchNewsFn = null, getIpoListing
     if (typeof fetchNewsFn === 'object' && fetchNewsFn !== null) {
       actualIpoFn = fetchNewsFn.getLiveIpoListings || fetchNewsFn.getIpoListingsFn || null;
 
-      const scrapers = [];
-      if (typeof fetchNewsFn.scrapeMeroLaganiAnnouncements === 'function') scrapers.push(fetchNewsFn.scrapeMeroLaganiAnnouncements().catch(() => []));
-      if (typeof fetchNewsFn.scrapeMeroLaganiNews === 'function') scrapers.push(fetchNewsFn.scrapeMeroLaganiNews().catch(() => []));
-      if (typeof fetchNewsFn.scrapeShareSansarNews === 'function') scrapers.push(fetchNewsFn.scrapeShareSansarNews().catch(() => []));
-      if (typeof fetchNewsFn.fetchNepaliPaisaNews === 'function') scrapers.push(fetchNewsFn.fetchNepaliPaisaNews().catch(() => []));
-      if (typeof fetchNewsFn.scrapeBizshalaNews === 'function') scrapers.push(fetchNewsFn.scrapeBizshalaNews().catch(() => []));
-      if (typeof fetchNewsFn.fetchKarobarNews === 'function') scrapers.push(fetchNewsFn.fetchKarobarNews().catch(() => []));
-      if (typeof fetchNewsFn.fetchClickmanduNews === 'function') scrapers.push(fetchNewsFn.fetchClickmanduNews().catch(() => []));
-      if (typeof fetchNewsFn.scrapeBikashNews === 'function') scrapers.push(fetchNewsFn.scrapeBikashNews().catch(() => []));
-      if (typeof fetchNewsFn.scrapeArthaKendraNews === 'function') scrapers.push(fetchNewsFn.scrapeArthaKendraNews().catch(() => []));
-      if (typeof fetchNewsFn.scrapeArthaSarokarNews === 'function') scrapers.push(fetchNewsFn.scrapeArthaSarokarNews().catch(() => []));
-      if (typeof fetchNewsFn.fetchNewsFn === 'function') scrapers.push(fetchNewsFn.fetchNewsFn().catch(() => []));
+      const scraperThunks = [];
+      if (typeof fetchNewsFn.scrapeMeroLaganiAnnouncements === 'function') scraperThunks.push(() => fetchNewsFn.scrapeMeroLaganiAnnouncements().catch(() => []));
+      if (typeof fetchNewsFn.scrapeMeroLaganiNews === 'function') scraperThunks.push(() => fetchNewsFn.scrapeMeroLaganiNews().catch(() => []));
+      if (typeof fetchNewsFn.scrapeShareSansarNews === 'function') scraperThunks.push(() => fetchNewsFn.scrapeShareSansarNews().catch(() => []));
+      if (typeof fetchNewsFn.fetchNepaliPaisaNews === 'function') scraperThunks.push(() => fetchNewsFn.fetchNepaliPaisaNews().catch(() => []));
+      if (typeof fetchNewsFn.scrapeBizshalaNews === 'function') scraperThunks.push(() => fetchNewsFn.scrapeBizshalaNews().catch(() => []));
+      if (typeof fetchNewsFn.fetchKarobarNews === 'function') scraperThunks.push(() => fetchNewsFn.fetchKarobarNews().catch(() => []));
+      if (typeof fetchNewsFn.fetchClickmanduNews === 'function') scraperThunks.push(() => fetchNewsFn.fetchClickmanduNews().catch(() => []));
+      if (typeof fetchNewsFn.scrapeBikashNews === 'function') scraperThunks.push(() => fetchNewsFn.scrapeBikashNews().catch(() => []));
+      if (typeof fetchNewsFn.scrapeArthaKendraNews === 'function') scraperThunks.push(() => fetchNewsFn.scrapeArthaKendraNews().catch(() => []));
+      if (typeof fetchNewsFn.scrapeArthaSarokarNews === 'function') scraperThunks.push(() => fetchNewsFn.scrapeArthaSarokarNews().catch(() => []));
+      if (typeof fetchNewsFn.fetchNewsFn === 'function') scraperThunks.push(() => fetchNewsFn.fetchNewsFn().catch(() => []));
 
-      const settled = await Promise.allSettled(scrapers);
+      // Batch portal scrapes (3 concurrent max) to prevent 10+ simultaneous cheerio DOM trees in RAM
+      const SCRAPER_BATCH_SIZE = 3;
+      const settled = [];
+      for (let b = 0; b < scraperThunks.length; b += SCRAPER_BATCH_SIZE) {
+        const batchResults = await Promise.allSettled(
+          scraperThunks.slice(b, b + SCRAPER_BATCH_SIZE).map((fn) => fn())
+        );
+        settled.push(...batchResults);
+      }
       const lists = settled
         .filter(s => s.status === 'fulfilled' && Array.isArray(s.value) && s.value.length > 0)
         .map(s => s.value.slice(0, 20));

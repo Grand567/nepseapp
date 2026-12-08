@@ -969,9 +969,13 @@ const getCache = (key) => {
   cache.delete(key);
   return null;
 };
+const IS_RENDER_CACHE_CONSTRAINED = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL || process.env.ENFORCE_RENDER_MEMORY_GUARD === '1');
 const setCache = (key, data, ttlMs) => {
+  const highWater = IS_RENDER_CACHE_CONSTRAINED ? 350 : 2000;
+  const maxWater = IS_RENDER_CACHE_CONSTRAINED ? 450 : 2500;
+  const dropBatch = IS_RENDER_CACHE_CONSTRAINED ? 150 : 500;
   // Prune expired or old keys if cache exceeds high-water mark
-  if (cache.size > 2000) {
+  if (cache.size > highWater) {
     const now = Date.now();
     for (const [k, v] of cache.entries()) {
       if (v.expiresAt <= now) {
@@ -979,8 +983,8 @@ const setCache = (key, data, ttlMs) => {
       }
     }
     // If still over limit, drop oldest entries
-    if (cache.size > 2500) {
-      let dropCount = 500;
+    if (cache.size > maxWater) {
+      let dropCount = dropBatch;
       for (const k of cache.keys()) {
         cache.delete(k);
         if (--dropCount <= 0) break;
@@ -17528,12 +17532,14 @@ const server = app.listen(PORT, '0.0.0.0', () => {
         warmupStage = 'Ready';
         console.log(`[Proxy] ⚡ Warmup complete in ${Math.round((Date.now() - warmupStartTime)/1000)}s! Server fully operational.`);
         const isRenderEnv = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL);
-        setTimeout(() => {
-          warmBrokerHeatmapCacheFromSnapshot().catch(() => {});
-        }, isRenderEnv ? 12000 : 100);
-        setTimeout(() => {
-          warmDualTierCache().catch(() => {});
-        }, isRenderEnv ? 45000 : 500);
+        if (!isRenderEnv) {
+          setTimeout(() => {
+            warmBrokerHeatmapCacheFromSnapshot().catch(() => {});
+          }, 100);
+          setTimeout(() => {
+            warmDualTierCache().catch(() => {});
+          }, 500);
+        }
         // Inject dependencies so workers can run full-universe Entry/Exit Analyzer scan and live News/IPO alerts
         initWorkerDependencies({
           getPriceHistoryInternal,
