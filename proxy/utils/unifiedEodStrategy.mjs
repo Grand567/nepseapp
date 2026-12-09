@@ -17,6 +17,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { isPureNepseEquity } from '../../src/utils/nepseEquityFilter.js';
 import { NEPSE_UNIVERSE } from '../../src/data/nepseUniverse.js';
+import { syncNepseIndexSeries } from './nepseIndexSync.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -526,6 +527,8 @@ export function computeDynamicNepseOutlook({
   const prev20 = series[Math.max(0, series.length - 21)] || null;
 
   const nepseClose = last ? round(last.close, 2) : null;
+  const indexAsOfDate = last ? last.date : null;
+  const isIndexFresh = !targetDate || (Boolean(indexAsOfDate) && indexAsOfDate >= String(targetDate).slice(0, 10));
   const chgPts = last && prev1 ? round(last.close - prev1.close, 2) : null;
   const chgPct = last && prev1 && prev1.close > 0 ? round(((last.close - prev1.close) / prev1.close) * 100, 2) : null;
   const slope5d = last && prev5 && series.length >= 6 ? round((last.close - prev5.close) / 5, 2) : null;
@@ -580,6 +583,8 @@ export function computeDynamicNepseOutlook({
   return {
     regimeLabel,
     nepseClose,
+    indexAsOfDate,
+    isIndexFresh,
     chgPts,
     chgPct,
     turnoverArba,
@@ -947,7 +952,9 @@ export function buildUnifiedEodSelection({
     if (!sym) return;
     if (maxLtp > 0 && ltpVal > maxLtp) return;
     if (!bySym.has(sym)) {
-      bySym.set(sym, { ...item, symbol: sym, engines: [item.engineLabel] });
+      const uniSector = UNIVERSE_BY_SYM.get(sym)?.sector;
+      const resolvedSector = (uniSector && uniSector !== 'Others') ? uniSector : (item.sector || 'Others');
+      bySym.set(sym, { ...item, symbol: sym, sector: resolvedSector, engines: [item.engineLabel] });
     } else {
       const existing = bySym.get(sym);
       if (!existing.engines.includes(item.engineLabel)) {
@@ -1068,8 +1075,11 @@ export function formatUnifiedEodTelegramHtml(selection) {
   ];
 
   if (o) {
+    const staleTag = (o.isIndexFresh === false && o.indexAsOfDate)
+      ? `, as of ${escapeHtml(o.indexAsOfDate)}`
+      : '';
     const pxStr = o.nepseClose !== null
-      ? `NEPSE ${o.nepseClose}${o.chgPct !== null ? ` (${o.chgPct >= 0 ? '+' : ''}${o.chgPct}%)` : ''} | `
+      ? `NEPSE ${o.nepseClose}${o.chgPct !== null ? ` (${o.chgPct >= 0 ? '+' : ''}${o.chgPct}%${staleTag})` : (staleTag ? ` (${staleTag.slice(2)})` : '')} | `
       : '';
     const toStr = o.turnoverArba !== null ? `Turnover Rs. ${o.turnoverArba} Arba | ` : '';
     const bulkStr = o.bulkRatioText ? ` | ${escapeHtml(o.bulkRatioText)}` : '';
@@ -1134,6 +1144,7 @@ export async function dispatchUnifiedEodStrategy({
   targetDate = null,
   chatId = null,
   dryRun = false,
+  force = false,
   sendMessage = null,
 } = {}) {
   let activeDb = db;
@@ -1149,7 +1160,7 @@ export async function dispatchUnifiedEodStrategy({
   const twoPillarScan = evaluateTwoPillarQuantScan({ db: activeDb, targetDate });
   const effectiveDate = twoPillarScan?.sessionDate || targetDate;
 
-  if (!dryRun && !chatId && effectiveDate) {
+  if (!dryRun && !force && !chatId && effectiveDate) {
     if (hasUnifiedEodDispatchedForDate(effectiveDate)) {
       return { dispatched: false, reason: 'already_dispatched', sessionDate: effectiveDate };
     }
@@ -1160,6 +1171,19 @@ export async function dispatchUnifiedEodStrategy({
   }
 
   try {
+    let syncedIndexSeries = null;
+    try {
+      const idxSync = await syncNepseIndexSeries({
+        targetDate: effectiveDate,
+        persist: !dryRun,
+      });
+      if (Array.isArray(idxSync?.series) && idxSync.series.length > 0) {
+        syncedIndexSeries = idxSync.series;
+      }
+    } catch (idxErr) {
+      console.warn('[UnifiedEod] Live NEPSE index sync warning:', idxErr?.message || idxErr);
+    }
+
     let dotSnapshot = null;
     try {
       const { getEmpiricalDotsSnapshotWithFallback } = await import('./empiricalDotsService.mjs');
@@ -1178,6 +1202,7 @@ export async function dispatchUnifiedEodStrategy({
       db: activeDb,
       targetDate: effectiveDate,
       breadth: twoPillarScan?.marketBreadth || null,
+      indexSeries: syncedIndexSeries,
     });
     const selection = buildUnifiedEodSelection({ dotSnapshot, twoPillarScan, sixStageScan, lowCapScan, outlook });
     const html = formatUnifiedEodTelegramHtml(selection);

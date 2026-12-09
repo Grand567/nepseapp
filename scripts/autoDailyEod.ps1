@@ -188,7 +188,8 @@ try {
       "src/data/broker_matrix_latest.json",
       "src/data/broker_matrices_historical.json",
       "src/data/nepse_cumulative_broker_ledger.json",
-      "src/data/broker_holdings_alltime.json"
+      "src/data/broker_holdings_alltime.json",
+      "src/data/nepse_index_baseline.json"
     )
     $existingDataPaths = @($dataPaths | Where-Object { Test-Path (Join-Path $RepoRoot $_) })
     if ($existingDataPaths.Count -gt 0) {

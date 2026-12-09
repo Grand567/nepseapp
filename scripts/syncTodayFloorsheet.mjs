@@ -12,6 +12,7 @@ import { compileTodayStaticAnalytics, initTodayTickStream } from '../proxy/utils
 import { build5DayHistoricalLedger } from '../proxy/utils/rollingLedgerEngine.mjs';
 import { exportCumulativeBrokerLedger, syncBrokerAllTimeAndVaultFiles } from '../proxy/utils/dailyFloorsheetCollector.mjs';
 import { exportEmpiricalDotsSnapshot, reconcileEmpiricalDotSignals, exportEmpiricalDotTrackerSnapshot, dispatchEmpiricalDotTelegramAlerts } from '../proxy/utils/empiricalDotsService.mjs';
+import { syncNepseIndexSeries } from '../proxy/utils/nepseIndexSync.mjs';
 import { db } from '../proxy/db/ledgerStore.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -122,6 +123,14 @@ async function syncToday() {
   } catch (err) {
     console.error('[SyncEngine] Tick stream init error:', err.message);
     hasErrors = true;
+  }
+
+  // 6b. Keep NEPSE Index baseline current for unified EOD regime & technicals
+  try {
+    const idxRes = await syncNepseIndexSeries({ targetDate, persist: true });
+    console.log(`[SyncEngine] ✅ Synced NEPSE index baseline through ${idxRes.latestDate} (updated=${idxRes.updated}, sources=${idxRes.sourcesUsed.join(',') || 'baseline'})`);
+  } catch (err) {
+    console.warn('[SyncEngine] NEPSE index baseline sync warning:', err.message);
   }
 
   // 7. Export Empirical Dot Predictor Snapshot & Reconcile Live Signal Tracker

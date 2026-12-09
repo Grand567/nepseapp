@@ -1,11 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import {
   buildUnifiedEodSelection,
   computeDynamicNepseOutlook,
   formatLowCapUnder2000TelegramHtml,
   formatUnifiedEodTelegramHtml,
 } from '../proxy/utils/unifiedEodStrategy.mjs';
+import {
+  mergeIndexBars,
+  parseChukulUdfBars,
+  parseNepaliPaisaLiveBar,
+  syncNepseIndexSeries,
+} from '../proxy/utils/nepseIndexSync.mjs';
 
 test('buildUnifiedEodSelection ranks P1 > P2 > P3, deduplicates with confluence, and caps at Top 3', () => {
   const selection = buildUnifiedEodSelection({
@@ -141,4 +150,127 @@ test('formatLowCapUnder2000TelegramHtml and unified lowCapSpotlight render upgra
   const uHtml = formatUnifiedEodTelegramHtml(selection);
   assert.match(uHtml, /Low-Cap Operator Coil Spotlight \(≤ Rs\. 2,000 • 66\.7% WR\)/);
   assert.match(uHtml, /\$SHEL/);
+});
+
+test('syncNepseIndexSeries fills Nov 5 -> Dec 9 gap via Chukul + NepaliPaisa fallback and persists', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nepse-idx-test-'));
+  const tmpBaseline = path.join(tmpDir, 'nepse_index_baseline.json');
+  try {
+    fs.writeFileSync(tmpBaseline, JSON.stringify([
+      { date: '2026-11-05', open: 2650.23, high: 2661.44, low: 2647.11, close: 2655.22, volume: 0, turnover: 3412381686.7, isReal: true },
+    ]));
+
+    // Chukul has dates up through 2026-12-08 (lagging 1 day before targetDate 2026-12-09)
+    const tsDec08 = Math.floor(Date.parse('2026-12-08T15:00:00+05:45') / 1000);
+    const chukulMock = async () => ({
+      t: [tsDec08],
+      o: [2592.1],
+      h: [2604.5],
+      l: [2590.0],
+      c: [2598.09],
+      amt: [3150000000],
+    });
+    // NepaliPaisa provides today's 2026-12-09 closing bar
+    const npMock = async () => ({
+      result: [
+        {
+          indexName: 'NEPSE Index',
+          indexValue: 2600.93,
+          previousValue: 2598.09,
+          difference: 2.84,
+          percentChange: 0.11,
+          openingValue: 2598.5,
+          dayHigh: 2605.1,
+          dayLow: 2594.2,
+          asOfDate: '2026-12-09T15:00:00',
+          turnover: 3190000000,
+        },
+      ],
+    });
+
+    const parsedChukul = parseChukulUdfBars(await chukulMock());
+    assert.equal(parsedChukul[0].date, '2026-12-08');
+    const parsedNp = parseNepaliPaisaLiveBar(await npMock(), '2026-12-09');
+    assert.equal(parsedNp.date, '2026-12-09');
+    assert.equal(parsedNp.close, 2600.93);
+
+    const mergedManual = mergeIndexBars(parsedChukul, [parsedNp]);
+    assert.equal(mergedManual.length, 2);
+
+    const syncRes = await syncNepseIndexSeries({
+      baselinePath: tmpBaseline,
+      targetDate: '2026-12-09',
+      persist: true,
+      fetchChukul: chukulMock,
+      fetchNepaliPaisa: npMock,
+    });
+
+    assert.equal(syncRes.updated, true);
+    assert.equal(syncRes.latestDate, '2026-12-09');
+    assert.deepEqual(syncRes.sourcesUsed, ['chukul', 'nepalipaisa']);
+    assert.equal(syncRes.series.length, 3);
+    assert.equal(syncRes.series[2].close, 2600.93);
+
+    const persisted = JSON.parse(fs.readFileSync(tmpBaseline, 'utf8'));
+    assert.equal(persisted.length, 3);
+    assert.equal(persisted[2].date, '2026-12-09');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('computeDynamicNepseOutlook and formatter track index freshness explicitly', () => {
+  const freshSeries = Array.from({ length: 22 }, (_, i) => ({
+    date: `2026-11-${String(i + 1).padStart(2, '0')}`,
+    close: 2600 + i,
+    low: 2590 + i,
+    turnover: 4_000_000_000,
+  }));
+
+  const freshOutlook = computeDynamicNepseOutlook({
+    targetDate: '2026-11-22',
+    indexSeries: freshSeries,
+    breadth: { advToday: 150, decToday: 100, advPctToday: 60 },
+  });
+  assert.equal(freshOutlook.indexAsOfDate, '2026-11-22');
+  assert.equal(freshOutlook.isIndexFresh, true);
+  const freshHtml = formatUnifiedEodTelegramHtml(buildUnifiedEodSelection({ outlook: freshOutlook }));
+  assert.doesNotMatch(freshHtml, /as of 2026-11-22/);
+
+  const staleOutlook = computeDynamicNepseOutlook({
+    targetDate: '2026-12-09',
+    indexSeries: freshSeries,
+    breadth: { advToday: 150, decToday: 100, advPctToday: 60 },
+  });
+  assert.equal(staleOutlook.indexAsOfDate, '2026-11-22');
+  assert.equal(staleOutlook.isIndexFresh, false);
+  const staleHtml = formatUnifiedEodTelegramHtml(buildUnifiedEodSelection({ outlook: staleOutlook }));
+  assert.match(staleHtml, /as of 2026-11-22/);
+});
+
+test('buildUnifiedEodSelection normalizes SHINE sector via NEPSE_UNIVERSE instead of stale Commercial Banks', () => {
+  const selection = buildUnifiedEodSelection({
+    dotSnapshot: {
+      asOfDate: '2026-12-09',
+      marketRegime: 'NEUTRAL',
+      topSignals: [
+        {
+          symbol: 'SHINE',
+          sector: 'Commercial Banks',
+          convictionTier: 'A',
+          historicalWinRatePct: 79.3,
+          dotScore: 91,
+          ltp: 407,
+          tradePlan: { stopLossPrice: 370.37, targetPrice: 480.26 },
+        },
+      ],
+    },
+  });
+  assert.equal(selection.picks.length, 1);
+  assert.equal(selection.picks[0].symbol, 'SHINE');
+  assert.equal(selection.picks[0].sector, 'Development Banks');
+
+  const html = formatUnifiedEodTelegramHtml(selection);
+  assert.match(html, /\$SHINE<\/code><\/b> \(Development Banks\)/);
+  assert.doesNotMatch(html, /\$SHINE<\/code><\/b> \(Commercial Banks\)/);
 });

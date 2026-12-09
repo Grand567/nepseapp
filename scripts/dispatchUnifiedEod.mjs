@@ -41,6 +41,7 @@ export async function runUnifiedEodDispatchCli({
     db,
     targetDate: cleanDate,
     dryRun,
+    force,
   });
 
   if (res?.dispatched && !dryRun && res?.sessionDate) {
