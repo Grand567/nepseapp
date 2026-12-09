@@ -4,7 +4,7 @@ import { db, HOT_CACHE, getScripVolumeProfile, auditAntiDematDumpGuard } from '.
 import { safeNum, resolveValidNepseSymbol, resolveVerifiedPrice } from './aiGuruRoutes.mjs';
 import { getBrokerName, getOrFetchAllTimeBrokerHoldings, getOrFetchSymbolFloorsheet } from '../brokerVault.mjs';
 import { aggregateBrokerMicrostructure } from '../utils/sharedBrokerAggregationEngine.js';
-import { isNepseTradingDay, formatNptDateIso, isMarketOpen } from '../../src/utils/nepseCalendar.js';
+import { isNepseTradingDay, formatNptDateIso, isMarketOpen, getNptMinutesOfDay } from '../../src/utils/nepseCalendar.js';
 
 function sanitizeSymbol(raw) {
   if (!raw || typeof raw !== 'string') return '';
@@ -931,6 +931,92 @@ export async function handleStockSmartMoney(req, res) {
         recentContracts: [],
         source: 'live_intraday_quote_tape',
       });
+    }
+
+    const nptMinsNow = getNptMinutesOfDay(new Date());
+    const isPostCloseToday1D = Boolean(
+      !liveSessionOpen &&
+      requestedDays === 1 &&
+      !isAllTimeRequest &&
+      (!requestedDate || requestedDate === todayIso) &&
+      isNepseTradingDay(new Date()) &&
+      nptMinsNow >= 900
+    );
+    if (isPostCloseToday1D) {
+      let hasTodayInLedger = false;
+      if (tableExists(ledgerDb, 'daily_broker_ledger')) {
+        try {
+          const row = ledgerDb.prepare(
+            `SELECT COUNT(*) as c FROM daily_broker_ledger WHERE UPPER(symbol) = ? AND trade_date = ? AND COALESCE(is_quarantined, 0) = 0`
+          ).get(validSymbol, todayIso);
+          hasTodayInLedger = Number(row?.c || 0) > 0;
+        } catch (_) {}
+      }
+      if (!hasTodayInLedger) {
+        try {
+          const fsRes = await getOrFetchSymbolFloorsheet(validSymbol, {
+            date: todayIso,
+            refresh: req.query.refresh === 'true',
+            maxPages: 10,
+            size: 5000,
+            timeoutMs: 9500
+          }).catch(() => null);
+          const todayRows = Array.isArray(fsRes?.rows) ? fsRes.rows : (Array.isArray(fsRes) ? fsRes : []);
+          if (todayRows.length > 0) {
+            const hasRealBrokers = todayRows.some(r => {
+              const b = parseInt(String(r.buyerBroker || r.buyerMemberId || r.buyer || 0).replace(/\D/g, ''), 10) || 0;
+              const s = parseInt(String(r.sellerBroker || r.sellerMemberId || r.seller || 0).replace(/\D/g, ''), 10) || 0;
+              return b > 0 && s > 0;
+            });
+            const todayAgg = aggregateBrokerMicrostructure({ trades: todayRows, symbol: validSymbol, days: 1, isLiveSession: false });
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+            return res.json({
+              success: true,
+              symbol: validSymbol,
+              date: todayIso,
+              businessDate: todayIso,
+              fromDate: todayIso,
+              toDate: todayIso,
+              timeframe: requestedTf,
+              days: 1,
+              isLiveSession: false,
+              isBrokerMaskedIntraday: !hasRealBrokers,
+              totalVolume: todayAgg.totalVolume,
+              totalTurnover: todayAgg.totalTurnover,
+              totalTrades: todayRows.length,
+              vwap: todayAgg.marketVWAP,
+              marketVWAP: todayAgg.marketVWAP,
+              bigBrokerVWAP: todayAgg.bigBrokerVWAP,
+              bcr3BuyPct: todayAgg.bcr3BuyPct,
+              bcr5BuyPct: todayAgg.bcr5BuyPct,
+              bcr3SellPct: todayAgg.bcr3SellPct,
+              bcr5SellPct: todayAgg.bcr5SellPct,
+              scr3SellPct: todayAgg.scr3SellPct,
+              netBuyPct: todayAgg.netBuyPct,
+              netSellPct: todayAgg.netSellPct,
+              nbar: todayAgg.nbar,
+              adRatio: todayAgg.adRatio,
+              adSignal: todayAgg.adSignal,
+              phase: todayAgg.phase,
+              phaseLabel: todayAgg.phaseLabel,
+              smartMoneyScore: todayAgg.smartMoneyScore,
+              data: todayAgg.allBrokers,
+              brokers: todayAgg.allBrokers,
+              allBrokers: todayAgg.allBrokers,
+              topAccumulators: todayAgg.topAccumulators,
+              topDistributors: todayAgg.topDistributors,
+              topBuyers: todayAgg.topBuyers,
+              topSellers: todayAgg.topSellers,
+              topNetBuyers: todayAgg.topNetBuyers,
+              topNetSellers: todayAgg.topNetSellers,
+              recentContracts: todayRows.slice(0, 60),
+              source: hasRealBrokers ? 'post_close_1d_on_demand' : 'live_intraday_masked_tape',
+            });
+          }
+        } catch (postErr) {
+          console.warn(`[stockTelemetry] Post-close 1D on-demand error for ${validSymbol}:`, postErr.message);
+        }
+      }
     }
 
     let availableDates = [];

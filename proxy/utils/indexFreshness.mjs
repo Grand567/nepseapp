@@ -44,7 +44,18 @@ export function isStaleMiddayIndexSnapshot(idx, sessionDate, options = {}) {
   const isPostClose = nptMinutes >= 15 * 60 || (!currentStatus?.isOpen && !currentStatus?.isPreOpen && nptMinutes >= 11 * 60);
 
   if (isPostClose) {
-    if (idx.isClosing === true) return false;
+    if (idx.isIntradayFallback === true && nptMinutes >= 15 * 60 + 5) {
+      return true;
+    }
+    if (idx.isClosing === true) {
+      if (ts > 0) {
+        const tsMinutes = getNptMinutesOfDay(new Date(ts));
+        if (nptMinutes >= 15 * 60 + 5 && tsMinutes < 15 * 60 + 5) {
+          return true;
+        }
+      }
+      return false;
+    }
     if (ts > 0) {
       const tsMinutes = getNptMinutesOfDay(new Date(ts));
       if (tsMinutes < 15 * 60) {

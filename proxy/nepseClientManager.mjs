@@ -37,6 +37,7 @@ import { Nepse as RumessNepse } from '@rumess/nepse-api';
 import { NepseClient as NepsemanClient } from 'nepseman-api';
 import { getDetailedMarketStatus, formatNptDateIso } from '../src/utils/nepseCalendar.js';
 import { extractIndexSnapshotDate } from './utils/indexFreshness.mjs';
+import { reconcileLiveQuoteRow, isStaleMarketSnapshot, getNptDateIso } from './utils/liveSyncGuard.mjs';
 import { db } from './db/ledgerStore.js';
 
 // OWASP Security Guard: Immediately purge the global NODE_TLS_REJECT_UNAUTHORIZED
@@ -770,6 +771,30 @@ export class UnifiedNepseClient {
       };
     }
 
+    const todayIso = getNptDateIso();
+    const buildMarketResult = (rawRows, openNow) => {
+      const staleSnapshot = openNow && isStaleMarketSnapshot(rawRows, todayIso);
+      const normalized = rawRows.map(item =>
+        reconcileLiveQuoteRow(item, {
+          todayIso,
+          isMarketOpen: openNow,
+          resetUntradedPriorSession: openNow && !staleSnapshot,
+        })
+      );
+      this.lastKnownSnapshot.todayPrices = normalized;
+      saveSnapshot({ todayPrices: normalized });
+      return {
+        isOpen: openNow,
+        marketStatus: openNow ? 'OPEN' : 'CLOSED',
+        data: normalized,
+        source: staleSnapshot
+          ? 'LAST_KNOWN_OFFICIAL_SNAPSHOT'
+          : (openNow ? 'LIVE_EXCHANGE_NOTS' : 'NEPSE_OFFICIAL_CLOSING_SESSION'),
+        asOf: status?.asOf || new Date().toISOString(),
+        isStale: staleSnapshot,
+      };
+    };
+
     // 1. Primary: Nepseman todayPrice (Has continuous real-time ticks during open hours, and official closing records when closed)
     try {
       const prices = await this.executeWithBackoff(
@@ -777,43 +802,7 @@ export class UnifiedNepseClient {
         'todayPrice (Nepseman WASM)'
       );
       if (Array.isArray(prices) && prices.length > 50) {
-        const enrichedPrices = prices.map(item => {
-          const ltp = Number(item.lastUpdatedPrice ?? item.lastTradedPrice ?? item.closePrice ?? 0);
-          const prevClose = Number(item.previousDayClosePrice ?? item.previousClose ?? ltp);
-          const change = Number((ltp - prevClose).toFixed(2));
-          const pChange = Number((prevClose > 0 ? ((ltp - prevClose) / prevClose) * 100 : 0).toFixed(2));
-          return {
-            ...item,
-            symbol: item.symbol,
-            securityName: item.securityName || item.symbol,
-            openPrice: Number(item.openPrice ?? ltp),
-            highPrice: Number(item.highPrice ?? ltp),
-            lowPrice: Number(item.lowPrice ?? ltp),
-            closePrice: Number(item.closePrice ?? ltp),
-            lastTradedPrice: ltp,
-            lastUpdatedPrice: ltp,
-            ltp,
-            previousClose: prevClose,
-            previousDayClosePrice: prevClose,
-            pointChange: change,
-            change,
-            percentageChange: pChange,
-            pChange,
-            totalTradedQuantity: Number(item.totalTradedQuantity ?? 0),
-            totalTradedValue: Number(item.totalTradedValue ?? 0),
-            totalTrades: Number(item.totalTrades ?? 0)
-          };
-        });
-        this.lastKnownSnapshot.todayPrices = enrichedPrices;
-        saveSnapshot({ todayPrices: enrichedPrices });
-        return {
-          isOpen,
-          marketStatus: isOpen ? 'OPEN' : 'CLOSED',
-          data: enrichedPrices,
-          source: isOpen ? 'LIVE_EXCHANGE_NOTS' : 'NEPSE_OFFICIAL_CLOSING_SESSION',
-          asOf: status?.asOf || new Date().toISOString(),
-          isStale: false
-        };
+        return buildMarketResult(prices, isOpen);
       }
     } catch (e) {
       console.warn('[nepse-manager] Nepseman todayPrice query failed:', e.message);
@@ -827,43 +816,7 @@ export class UnifiedNepseClient {
           'getLiveMarket (Rumess Live)'
         );
         if (Array.isArray(livePrices) && livePrices.length > 20) {
-          const enrichedLive = livePrices.map(item => {
-            const ltp = Number(item.lastTradedPrice ?? item.lastUpdatedPrice ?? item.closePrice ?? 0);
-            const prevClose = Number(item.previousClose ?? item.previousDayClosePrice ?? ltp);
-            const change = Number((ltp - prevClose).toFixed(2));
-            const pChange = Number((prevClose > 0 ? ((ltp - prevClose) / prevClose) * 100 : 0).toFixed(2));
-            return {
-              ...item,
-              symbol: item.symbol,
-              securityName: item.securityName || item.symbol,
-              openPrice: Number(item.openPrice ?? ltp),
-              highPrice: Number(item.highPrice ?? ltp),
-              lowPrice: Number(item.lowPrice ?? ltp),
-              closePrice: Number(item.closePrice ?? ltp),
-              lastTradedPrice: ltp,
-              lastUpdatedPrice: ltp,
-              ltp,
-              previousClose: prevClose,
-              previousDayClosePrice: prevClose,
-              pointChange: change,
-              change,
-              percentageChange: pChange,
-              pChange,
-              totalTradedQuantity: Number(item.totalTradedQuantity ?? item.volume ?? 0),
-              totalTradedValue: Number(item.totalTradedValue ?? item.turnover ?? 0),
-              totalTrades: Number(item.totalTrades ?? item.transactions ?? 0)
-            };
-          });
-          this.lastKnownSnapshot.todayPrices = enrichedLive;
-          saveSnapshot({ todayPrices: enrichedLive });
-          return {
-            isOpen: true,
-            marketStatus: 'OPEN',
-            data: enrichedLive,
-            source: 'LIVE_EXCHANGE_NOTS',
-            asOf: status?.asOf || new Date().toISOString(),
-            isStale: false
-          };
+          return buildMarketResult(livePrices, true);
         }
       } catch (e) {
         console.warn('[nepse-manager] Rumess liveMarket failed:', e.message);
@@ -878,16 +831,7 @@ export class UnifiedNepseClient {
       );
       const content = todayPrices?.content || todayPrices;
       if (Array.isArray(content) && content.length > 50) {
-        this.lastKnownSnapshot.todayPrices = content;
-        saveSnapshot({ todayPrices: content });
-        return {
-          isOpen,
-          marketStatus: isOpen ? 'OPEN' : 'CLOSED',
-          data: content,
-          source: isOpen ? 'LIVE_EXCHANGE_NOTS' : 'NEPSE_OFFICIAL_CLOSING_SESSION',
-          asOf: status?.asOf || new Date().toISOString(),
-          isStale: false
-        };
+        return buildMarketResult(content, isOpen);
       }
     } catch (e) {
       console.warn('[nepse-manager] Rumess today-prices failed:', e.message);

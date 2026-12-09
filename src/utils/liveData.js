@@ -38,6 +38,7 @@ import {
   clearHistoryCache as clearHistoryCacheHistory
 } from './historyCache.js';
 import { calculateStealthAccumulationScore, getBrokerName } from './accumulationDistributionEngine.ts';
+import { reconcileDisplayQuote, reconcileMarketIndicesCandidates } from './quoteReconciler.js';
 
 
 // A4: Use NPT (Asia/Kathmandu, UTC+5:45) for all date-keyed cache entries.
@@ -1097,6 +1098,7 @@ async function attemptLiveMarket() {
   // During off-hours or cold start, prioritize fast SQLite-backed /api/today-prices in parallel so Market Dashboard renders in <150ms
   const endpoints = isTradingSession ? ['/api/market/live', '/api/today-prices'] : ['/api/today-prices', '/api/market/live'];
   try {
+    const todayIso = formatNptDateIso(new Date());
     const fastStocks = await Promise.any(endpoints.map(async (endpoint) => {
       const res = await fetchFromBackend(endpoint, isTradingSession ? 10000 : 6000);
       const isStale = res?.isStale === true ||
@@ -1105,6 +1107,21 @@ async function attemptLiveMarket() {
       if (isTradingSession && isStale) throw new Error('Stale during active session');
       const arr = res?.data ?? (Array.isArray(res) ? res : null);
       if (arr && arr.length > 20) {
+        if (isTradingSession) {
+          const allDbFallback = arr.every(s => s?.source === 'drabyashree_ledger_db');
+          let dated = 0;
+          let hasToday = false;
+          for (const item of arr) {
+            const dStr = String(item?.businessDate || item?.date || '').slice(0, 10);
+            if (/^\d{4}-\d{2}-\d{2}$/.test(dStr)) {
+              dated++;
+              if (dStr >= todayIso) { hasToday = true; break; }
+            }
+          }
+          if (allDbFallback || (dated > 0 && !hasToday)) {
+            throw new Error('Prior-session snapshot during active session');
+          }
+        }
         const processed = processLive(arr, null);
         if (processed && processed.length > 20) return processed;
       }
@@ -1213,9 +1230,14 @@ function normalizeLiveArray(arr) {
     const ltp = Number(r.lastTradedPrice ?? r.lastUpdatedPrice ?? r.ltp ?? r.closePrice ?? r.latestPrice ?? prev?.ltp ?? 0);
     if (!ltp) continue;
 
-    const prevClose = Number(r.previousClose ?? r.previousDayClosePrice ?? r.prevClose ?? prev?.prevClose ?? ltp) || ltp;
-    const pCh = Number(r.percentageChange ?? r.pChange ?? r.schange ?? (prevClose ? +(((ltp - prevClose) / prevClose) * 100).toFixed(2) : 0));
-    const chg = Number(r.pointChange ?? r.change ?? +(ltp - prevClose).toFixed(2));
+    const rawPrev = Number(r.previousClose ?? r.previousDayClosePrice ?? r.prevClose ?? prev?.prevClose ?? 0);
+    const prevClose = (rawPrev > 0 ? rawPrev : ltp) || ltp;
+    const chg = (prevClose > 0 && ltp > 0)
+      ? +(ltp - prevClose).toFixed(2)
+      : Number(r.pointChange ?? r.change ?? 0);
+    const pCh = (prevClose > 0 && ltp > 0)
+      ? +(((chg / prevClose) * 100).toFixed(2))
+      : Number(r.percentageChange ?? r.pChange ?? r.schange ?? 0);
     const open = Number(r.openPrice ?? r.open ?? prev?.open ?? ltp) || ltp;
     const high = Number(r.highPrice ?? r.high ?? Math.max(ltp, open)) || Math.max(ltp, open);
     const low = Number(r.lowPrice ?? r.low ?? Math.min(ltp, open)) || Math.min(ltp, open);
@@ -2799,7 +2821,15 @@ export async function fetchMarketIndices(targetDate) {
           if (liveClose > 0) {
             const sumData = summaryRes.status === 'fulfilled' ? summaryRes.value : null;
             const liveTurnover = Number(sumData?.overall?.t || MEM_SUMMARY?.totalTurnover || 0);
-            const prevClose = Number(DEFAULT_OFFICIAL_INDICES.nepse.prevClose || first?.open || liveClose);
+            const cachedIdx = MEM_INDICES || getCachedIndices();
+            const cachedDate = String(cachedIdx?.asOfDate || '').slice(0, 10);
+            const knownPrevClose =
+              (cachedDate === todayIso && Number(cachedIdx?.nepse?.prevClose) > 0)
+                ? Number(cachedIdx.nepse.prevClose)
+                : ((cachedDate && cachedDate < todayIso && Number(cachedIdx?.nepse?.value) > 0)
+                    ? Number(cachedIdx.nepse.value)
+                    : 0);
+            const prevClose = knownPrevClose || Number(DEFAULT_OFFICIAL_INDICES.nepse.prevClose || first?.open || liveClose);
             const chg = +(liveClose - prevClose).toFixed(2);
             const pChg = +(prevClose > 0 ? (chg / prevClose) * 100 : 0).toFixed(2);
 
@@ -2819,7 +2849,8 @@ export async function fetchMarketIndices(targetDate) {
               float: DEFAULT_OFFICIAL_INDICES.float,
               sensitiveFloat: DEFAULT_OFFICIAL_INDICES.sensitiveFloat,
               subIndices: DEFAULT_OFFICIAL_INDICES.subIndices || [],
-              asOfDate: todayIso
+              asOfDate: todayIso,
+              isIntradayDerived: true
             };
           }
         }
@@ -2900,41 +2931,21 @@ export async function fetchMarketIndices(targetDate) {
       isLive ? tryIntradayTicks() : Promise.resolve(null),
       isLive ? tryShareSansar() : Promise.resolve(null)
     ]);
-    const validCandidates = directResults
-      .filter(r => r.status === 'fulfilled' && r.value?.nepse?.value > 0)
+    const authoritativeCandidates = [0, 1, 3]
+      .map(idx => directResults[idx])
+      .filter(r => r && r.status === 'fulfilled' && r.value?.nepse?.value > 0)
       .map(r => r.value);
-    const newestPicked = pickNewestIndicesPayload(validCandidates);
-    if (newestPicked) {
-      indicesData = newestPicked;
-    }
-
-    // Consistency reconciliation guard: if intraday ticks for today's session have a closing tick, reconcile
     const intradayFeed = (isLive && directResults[2]?.status === 'fulfilled') ? directResults[2].value : null;
-    if (isLive && intradayFeed?.nepse?.value > 0) {
-      const intradayClose = Number(intradayFeed.nepse.value);
-      const isPostClose = !calStatus.isOpen;
-      if (indicesData?.nepse && (isPostClose || Math.abs(Number(indicesData.nepse.value) - intradayClose) > 0.01)) {
-        const prevC = Number(indicesData.nepse.prevClose || intradayFeed.nepse.prevClose || (intradayClose - (indicesData.nepse.change || 0)));
-        const chg = +(intradayClose - prevC).toFixed(2);
-        const pChg = prevC > 0 ? +((chg / prevC) * 100).toFixed(2) : 0;
-        indicesData = {
-          ...indicesData,
-          nepse: {
-            ...indicesData.nepse,
-            value: intradayClose,
-            change: chg,
-            pChange: pChg,
-            prevClose: prevC,
-            high: Math.max(Number(indicesData.nepse.high || intradayClose), Number(intradayFeed.nepse.high || intradayClose)),
-            low: Math.min(Number(indicesData.nepse.low || intradayClose), Number(intradayFeed.nepse.low || intradayClose)),
-            reconciledWithIntraday: true
-          },
-          isClosing: isPostClose,
-          timestamp: Date.now()
-        };
-      } else if (!indicesData?.nepse) {
-        indicesData = intradayFeed;
-      }
+
+    const reconciledIdx = reconcileMarketIndicesCandidates({
+      authoritativeCandidates,
+      intradayFeed,
+      todayIso,
+      isMarketOpen: calStatus.isOpen,
+      cachedIndices: MEM_INDICES || getCachedIndices(),
+    });
+    if (reconciledIdx) {
+      indicesData = reconciledIdx;
     }
 
     // 3. Secondary Fallback: Multi-endpoint query if initial parallel race missed (live sessions only)
@@ -4402,26 +4413,42 @@ export async function fetchLiveStockQuote(symbol) {
     if (res && res.success && res.data) {
       const d = res.data;
       const tradesVal = Number(d.totalTrades ?? d.totalTransactions ?? d.trades ?? 0);
+      const ltpVal = Number(d.lastTradedPrice || d.closePrice || d.ltp || 0);
+      const prevCloseVal = Number(d.previousClose || d.prevClose || 0);
+      const reconciled = reconcileDisplayQuote({
+        ltp: ltpVal,
+        prevClose: prevCloseVal,
+        change: Number(d.pointChange ?? d.change ?? 0),
+        pChange: Number(d.percentageChange ?? d.pChange ?? 0),
+        businessDate: d.businessDate || formatNptDateIso(new Date()),
+        activeSessionDate: formatNptDateIso(new Date()),
+        isMarketOpen: isMarketOpen(),
+      });
       const quote = {
         symbol: sym,
-        ltp: Number(d.lastTradedPrice || d.closePrice || d.ltp || 0),
-        closePrice: Number(d.lastTradedPrice || d.closePrice || d.ltp || 0),
-        pChange: Number(d.percentageChange ?? d.pChange ?? 0),
-        change: Number(d.pointChange ?? d.change ?? 0),
+        ltp: reconciled.ltp,
+        closePrice: reconciled.ltp,
+        pChange: reconciled.pChange,
+        percentageChange: reconciled.pChange,
+        change: reconciled.change,
+        pointChange: reconciled.change,
         open: Number(d.openPrice || d.open || 0),
         high: Number(d.highPrice || d.high || 0),
         low: Number(d.lowPrice || d.low || 0),
-        previousClose: Number(d.previousClose || d.prevClose || 0),
+        prevClose: reconciled.prevClose,
+        previousClose: reconciled.prevClose,
         volume: Number(d.totalTradedQuantity || d.volume || 0),
         turnover: Number(d.totalTradedValue || d.turnover || 0),
         ...(tradesVal > 0 ? { trades: tradesVal, totalTrades: tradesVal, totalTransactions: tradesVal } : {}),
         businessDate: d.businessDate || formatNptDateIso(new Date()),
+        isStaleSession: reconciled.isStaleSession,
         source: res.source || 'live',
         lastUpdatedMs: Date.now(),
         lastUpdated: new Date().toISOString()
       };
 
-      if (MEM_STOCKS && quote.ltp > 0) {
+      const isHistoricalFallback = String(res.source || '').startsWith('HISTORICAL');
+      if (MEM_STOCKS && quote.ltp > 0 && !(isMarketOpen() && isHistoricalFallback)) {
         const idx = MEM_STOCKS.findIndex(x => x && x.symbol === sym);
         if (idx >= 0) {
           MEM_STOCKS[idx] = {

@@ -1862,14 +1862,31 @@ export async function getOrFetchSymbolFloorsheet(symbol, optionsOrDate = {}, may
     nptMinutesOfDay >= 660 && nptMinutesOfDay <= 905 &&
     (!cleanDate || cleanDate === nptDate);
 
+  let hasTodayInDb = false;
+  if (!isLiveToday1D && numDays === 1 && !cleanFrom && !cleanTo &&
+    isNepseTradingDay(new Date(nptDate + 'T12:00:00+05:45')) &&
+    nptMinutesOfDay > 905 &&
+    (!cleanDate || cleanDate === nptDate) && db) {
+    try {
+      const cnt = db.prepare(`SELECT COUNT(*) as c FROM daily_broker_ledger WHERE UPPER(symbol) = ? AND trade_date = ? AND COALESCE(is_quarantined, 0) = 0`).get(sym, nptDate)?.c || 0;
+      hasTodayInDb = cnt > 0;
+    } catch (_) {}
+  }
+  const isPostCloseTodayOnDemand = !isLiveToday1D && numDays === 1 && !cleanFrom && !cleanTo &&
+    isNepseTradingDay(new Date(nptDate + 'T12:00:00+05:45')) &&
+    nptMinutesOfDay > 905 &&
+    (!cleanDate || cleanDate === nptDate) &&
+    !hasTodayInDb;
+
   let activeDates = [];
   let dayRows = [];
   let availableDates = [];
 
-  if (isLiveToday1D) {
+  if (isLiveToday1D || isPostCloseTodayOnDemand) {
     const liveCacheKey = `live-sym-fs-${sym}-${nptDate}`;
     const cachedLive = memoryCache.get(liveCacheKey);
-    if (!refresh && cachedLive && (Date.now() - cachedLive.timestamp < 15 * 1000)) {
+    const liveTtlMs = isPostCloseTodayOnDemand ? 60 * 1000 : 15 * 1000;
+    if (!refresh && cachedLive && (Date.now() - cachedLive.timestamp < liveTtlMs)) {
       dayRows = cachedLive.rows;
     } else {
       try {

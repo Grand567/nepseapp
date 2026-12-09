@@ -73,6 +73,7 @@ import {
 import { FundamentalValuationCard } from './analyzer/FundamentalValuationCard';
 import { getSectorBenchmark } from '../utils/fundamentals';
 import { adjustPricesForCorporateActions } from '../utils/priceAdjustment';
+import { mergeSseQuoteTick, reconcileDisplayQuote } from '../utils/quoteReconciler';
 import { SignalTrackRecord } from './analyzer/SignalTrackRecord';
 import { recordSignal } from '../services/signalTracker';
 import { BookClosureAlert } from './BookClosureAlert';
@@ -1729,29 +1730,14 @@ export default function StockDetailModal({
   useEffect(() => {
     if (!isMarketOpen() || !sseQuote || !(Number(sseQuote.ltp) > 0)) return;
     setLiveQuote(prev => {
-      const ltp = Number(sseQuote.ltp);
-      if (prev && prev.ltp === ltp && prev.volume === Number(sseQuote.total_volume || 0) && prev.high === Number(sseQuote.high || ltp) && prev.low === Number(sseQuote.low || ltp)) {
-        return prev;
-      }
+      const merged = mergeSseQuoteTick(prev, sseQuote, resolvedStock);
+      if (!merged) return prev;
       return {
-        ...(prev || {}),
+        ...merged,
         symbol: resolvedStock?.symbol || initialSym,
-        ltp,
-        closePrice: ltp,
-        open: Number(sseQuote.open || prev?.open || ltp),
-        high: Number(sseQuote.high || prev?.high || ltp),
-        low: Number(sseQuote.low || prev?.low || ltp),
-        previousClose: Number(sseQuote.prev_close || prev?.previousClose || ltp),
-        change: Number(sseQuote.point_change ?? prev?.change ?? 0),
-        pChange: Number(sseQuote.p_change ?? prev?.pChange ?? 0),
-        volume: Number(sseQuote.total_volume ?? prev?.volume ?? 0),
-        turnover: Number(sseQuote.total_turnover ?? prev?.turnover ?? 0),
-        trades: Number(sseQuote.total_trades ?? prev?.trades ?? 0),
-        source: 'sse_live_tick',
-        lastUpdatedMs: Date.now()
       };
     });
-  }, [sseQuote, resolvedStock?.symbol, initialSym]);
+  }, [sseQuote, resolvedStock, initialSym]);
 
   useEffect(() => {
     if (!isMarketOpen() || !sseDepth || (!Array.isArray(sseDepth.bids) && !Array.isArray(sseDepth.asks))) return;
@@ -1893,12 +1879,31 @@ export default function StockDetailModal({
     let brokerInFlight = false;
     let fsInFlight = false;
 
+    const applyPolledQuote = (q) => {
+      if (!isMounted || !q || !(q.ltp > 0)) return;
+      const isHistFallback = String(q.source || '').startsWith('HISTORICAL');
+      setLiveQuote(prev => {
+        if (isMarketOpen() && isHistFallback && prev?.ltp > 0 && !String(prev.source || '').startsWith('HISTORICAL')) {
+          return prev;
+        }
+        if (
+          prev &&
+          prev.ltp === q.ltp &&
+          prev.previousClose === q.previousClose &&
+          prev.change === q.change &&
+          prev.volume === q.volume &&
+          prev.high === q.high &&
+          prev.low === q.low &&
+          prev.trades === q.trades
+        ) {
+          return prev;
+        }
+        return q;
+      });
+    };
+
     // Immediately fetch single-stock live quote on modal open
-    fetchLiveStockQuote(sym).then(q => {
-      if (isMounted && q && q.ltp > 0) {
-        setLiveQuote(q);
-      }
-    }).catch(() => {});
+    fetchLiveStockQuote(sym).then(applyPolledQuote).catch(() => {});
 
     let liveTickCount = 0;
     // Clock and active quote ticker
@@ -1911,11 +1916,7 @@ export default function StockDetailModal({
       if (ms.isOpen || ms.isPreOpen) {
         if (!quoteInFlight) {
           quoteInFlight = true;
-          fetchLiveStockQuote(sym).then(q => {
-            if (isMounted && q && q.ltp > 0) {
-              setLiveQuote(q);
-            }
-          }).catch(() => {}).finally(() => { quoteInFlight = false; });
+          fetchLiveStockQuote(sym).then(applyPolledQuote).catch(() => {}).finally(() => { quoteInFlight = false; });
         }
 
         // Proactively refresh market depth, broker flow, and live floorsheet ONLY for the active visible tab (skip if shadowed by HubModal)
@@ -2034,7 +2035,7 @@ export default function StockDetailModal({
     let liveOpen = Number(liveQuote?.open || s.open || s.openPrice || liveDetail?.openPrice || ltp);
     let rawHigh = Number(liveQuote?.high || s.high || s.highPrice || liveDetail?.highPrice || ltp);
     let rawLow = Number(liveQuote?.low || s.low || s.lowPrice || liveDetail?.lowPrice || ltp);
-    let livePrevClose = Number(liveQuote?.previousClose || s.prevClose || s.previousClose || liveDetail?.prevClose || (ltp > 0 ? ltp - liveChange : ltp));
+    let livePrevClose = Number(liveQuote?.previousClose || liveQuote?.prevClose || s.prevClose || s.previousClose || liveDetail?.prevClose || (ltp > 0 ? ltp - liveChange : ltp));
 
     // Historical candle fallbacks when live quote/summary lacks session High/Low/Open/PrevClose
     const latestHistCandle = (Array.isArray(realPriceHistory) && realPriceHistory.length > 0) ? realPriceHistory[realPriceHistory.length - 1] : null;
@@ -2050,16 +2051,26 @@ export default function StockDetailModal({
       if ((!liveQuote?.open && !s.open && !s.openPrice && !liveDetail?.openPrice) || (liveOpen === ltp && Number(latestHistCandle.open) > 0)) {
         if (Number(latestHistCandle.open) > 0) liveOpen = Number(latestHistCandle.open);
       }
-      if (!liveQuote?.previousClose && !s.prevClose && !s.previousClose && !liveDetail?.prevClose) {
+      if (!liveQuote?.previousClose && !liveQuote?.prevClose && !s.prevClose && !s.previousClose && !liveDetail?.prevClose) {
         const fallbackPc = Number(prevHistCandle?.close || latestHistCandle.prevClose || 0);
         if (fallbackPc > 0) livePrevClose = fallbackPc;
       }
     }
 
-    if (liveChange === 0 && livePrevClose > 0 && ltp > 0 && ltp !== livePrevClose) {
-      liveChange = Number((ltp - livePrevClose).toFixed(2));
-      livePChange = Number(((liveChange / livePrevClose) * 100).toFixed(2));
-    }
+    const quoteDate = String(liveQuote?.businessDate || s.businessDate || s.date || '').trim().slice(0, 10);
+    const activeTodayIso = formatNptDateIso(getAppNow());
+    const reconciledQuote = reconcileDisplayQuote({
+      ltp,
+      prevClose: livePrevClose,
+      change: liveChange,
+      pChange: livePChange,
+      businessDate: quoteDate,
+      activeSessionDate: activeTodayIso,
+      isMarketOpen: isMarketOpen(),
+    });
+    livePrevClose = reconciledQuote.prevClose;
+    liveChange = reconciledQuote.change;
+    livePChange = reconciledQuote.pChange;
 
     const pricePoints = [ltp, liveOpen, rawHigh, rawLow].filter(p => typeof p === 'number' && !isNaN(p) && p > 0);
     let liveHigh = pricePoints.length > 0 ? Math.max(...pricePoints) : ltp;
@@ -2198,6 +2209,8 @@ export default function StockDetailModal({
       totalTransactions: liveTrades,
       lastUpdatedMs: liveQuote?.lastUpdatedMs || s.lastUpdatedMs || (liveQuote?.ltp ? Date.now() : null),
       lastUpdated: liveQuote?.lastUpdated || s.lastUpdated || (liveQuote?.ltp ? new Date().toISOString() : null),
+      businessDate: quoteDate || s.businessDate || s.date || '',
+      isStaleSession: reconciledQuote.isStaleSession,
       rvol,
       avgVolume20D,
       eps,
@@ -4036,21 +4049,32 @@ export default function StockDetailModal({
     : lastClosedSession;
   const todaySessionDate = activeSessionDate;
   const isHistoricalDateSelected = Boolean(modalSessionDate && modalSessionDate !== activeSessionDate && modalSessionDate <= maxAllowedSessionDate);
+  const quoteRowDate = String(d?.businessDate || '').trim().slice(0, 10);
+  const isQuotePriorSessionStale = Boolean(
+    !isHistoricalDateSelected &&
+    marketStatus?.isOpen &&
+    /^\d{4}-\d{2}-\d{2}$/.test(quoteRowDate) &&
+    quoteRowDate < activeSessionDate
+  );
   let resolvedBadgeSessionDate = isHistoricalDateSelected
     ? modalSessionDate
-    : (marketStatus?.isOpen ? activeSessionDate : lastClosedSession);
+    : (isQuotePriorSessionStale
+        ? quoteRowDate
+        : (marketStatus?.isOpen ? activeSessionDate : lastClosedSession));
   if (!resolvedBadgeSessionDate || resolvedBadgeSessionDate > maxAllowedSessionDate) {
     resolvedBadgeSessionDate = lastClosedSession <= maxAllowedSessionDate ? lastClosedSession : maxAllowedSessionDate;
   }
   const modalBadgeSessionDate = resolvedBadgeSessionDate;
   const hasLiveIntradayQuotes = Boolean(
-    liveQuote?.ltp > 0 ||
-    d?.trades > 0 ||
-    d?.volume > 0 ||
-    d?.turnover > 0 ||
-    d?.ltp > 0
+    !isQuotePriorSessionStale && (
+      liveQuote?.ltp > 0 ||
+      d?.trades > 0 ||
+      d?.volume > 0 ||
+      d?.turnover > 0 ||
+      d?.ltp > 0
+    )
   );
-  const isModalLive = Boolean(marketStatus?.isOpen && !isHistoricalDateSelected && hasLiveIntradayQuotes);
+  const isModalLive = Boolean(marketStatus?.isOpen && !isHistoricalDateSelected && !isQuotePriorSessionStale && hasLiveIntradayQuotes);
   const modalBadgeLastUpdatedMs = (
     d?.lastUpdatedMs ||
     liveQuote?.lastUpdatedMs ||
@@ -4563,7 +4587,7 @@ export default function StockDetailModal({
                     <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 5, display: 'flex', alignItems: 'center', gap: 6 }}>
                       {(() => {
                         const ms = getDetailedMarketStatus();
-                        if (ms.isOpen) {
+                        if (isModalLive) {
                           return (
                             <>
                               <span style={{
@@ -4584,8 +4608,11 @@ export default function StockDetailModal({
                             </>
                           );
                         }
-                        const lastDateStr = ms.lastTradingDay ? new Date(ms.lastTradingDay).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Previous Session';
-                        return `Market Closed • Last Session: ${lastDateStr}`;
+                        const refDay = modalBadgeSessionDate || ms.lastTradingDay;
+                        const lastDateStr = refDay ? new Date(refDay).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Previous Session';
+                        return ms.isOpen
+                          ? `Previous Session Fallback • ${lastDateStr}`
+                          : `Market Closed • Last Session: ${lastDateStr}`;
                       })()}
                     </div>
                   </div>

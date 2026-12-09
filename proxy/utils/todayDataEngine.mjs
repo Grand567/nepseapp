@@ -746,9 +746,22 @@ function upsertTickEntry(stream, sym, tickPayload, nowIso) {
   const open = Number(tickPayload.open || prevTick.quote?.open || ltp);
   const high = Math.max(ltp, Number(tickPayload.high || prevTick.quote?.high || ltp));
   const low = Math.min(ltp, Number(tickPayload.low || prevTick.quote?.low || ltp));
-  const prevClose = Number(tickPayload.prev_close ?? tickPayload.prevClose ?? prevTick.quote?.prev_close ?? ltp);
-  const pointChange = Number((ltp - prevClose).toFixed(2));
-  const pChange = prevClose > 0 ? Number(((pointChange / prevClose) * 100).toFixed(2)) : 0;
+  const incomingPrevClose = Number(tickPayload.prev_close ?? tickPayload.prevClose ?? tickPayload.previousClose ?? 0);
+  const existingPrevClose = Number(prevTick.quote?.prev_close || 0);
+  const existingHasPrevClose = prevTick.quote?.has_prev_close === true;
+  const useIncomingPrev = incomingPrevClose > 0 && (
+    !existingHasPrevClose ||
+    existingPrevClose <= 0 ||
+    incomingPrevClose !== ltp ||
+    existingPrevClose === ltp ||
+    tickPayload.isAuthoritativeQuote === true
+  );
+  const hasPrevClose = Boolean((incomingPrevClose > 0) || existingHasPrevClose);
+  const prevClose = useIncomingPrev
+    ? incomingPrevClose
+    : (existingPrevClose > 0 ? existingPrevClose : ltp);
+  const pointChange = hasPrevClose ? Number((ltp - prevClose).toFixed(2)) : 0;
+  const pChange = (hasPrevClose && prevClose > 0) ? Number(((pointChange / prevClose) * 100).toFixed(2)) : 0;
   const dayRangePct = (high - low) > 0 ? Number((((ltp - low) / (high - low)) * 100).toFixed(1)) : 50;
 
   // Level-2 Depth compilation
@@ -810,6 +823,7 @@ function upsertTickEntry(stream, sym, tickPayload, nowIso) {
       high: high,
       low: low,
       prev_close: prevClose,
+      has_prev_close: hasPrevClose,
       point_change: pointChange,
       p_change: pChange,
       vwap: Number(tickPayload.vwap || ltp),
@@ -864,12 +878,22 @@ export function ingestLiveMarketDepth(symbol, depthData = {}, _sessionDate = nul
   const sym = String(symbol || '').toUpperCase().trim();
   if (!sym || !depthData || typeof depthData !== 'object') return;
   const stream = readTodayTickStream();
+  const prevCloseVal = Number(depthData.prev_close ?? depthData.prevClose ?? depthData.previousClose ?? 0);
+  const openVal = Number(depthData.open ?? depthData.openPrice ?? 0);
+  const highVal = Number(depthData.high ?? depthData.highPrice ?? 0);
+  const lowVal = Number(depthData.low ?? depthData.lowPrice ?? 0);
+  const volVal = Number(depthData.volume ?? depthData.totalTradedQuantity ?? 0);
   upsertTickEntry(stream, sym, {
     bids: Array.isArray(depthData.bids) ? depthData.bids : [],
     asks: Array.isArray(depthData.asks) ? depthData.asks : [],
     totalBidQty: depthData.totalBidQty ?? depthData.total_buy_qty,
     totalAskQty: depthData.totalAskQty ?? depthData.total_sell_qty,
-    ...(depthData.ltp ? { ltp: depthData.ltp } : {}),
+    ...(Number(depthData.ltp) > 0 ? { ltp: Number(depthData.ltp) } : {}),
+    ...(prevCloseVal > 0 ? { prev_close: prevCloseVal } : {}),
+    ...(openVal > 0 ? { open: openVal } : {}),
+    ...(highVal > 0 ? { high: highVal } : {}),
+    ...(lowVal > 0 ? { low: lowVal } : {}),
+    ...(volVal > 0 ? { volume: volVal } : {}),
   }, new Date().toISOString());
   scheduleTickStreamFlush(stream);
 }
@@ -930,13 +954,15 @@ export function ingestLiveMarketSnapshotTicks(stocks = []) {
     const hi = Number(item?.high ?? item?.highPrice ?? ltp);
     const lo = Number(item?.low ?? item?.lowPrice ?? ltp);
 
+    const prevCloseVal = Number(item?.prev_close ?? item?.prevClose ?? item?.previousClose ?? item?.previousDayClosePrice ?? 0);
     if (
       prevQuote &&
       prevQuote.ltp === ltp &&
       prevQuote.total_volume === vol &&
       prevQuote.total_turnover === turn &&
       prevQuote.high === Math.max(ltp, hi) &&
-      prevQuote.low === Math.min(ltp, lo)
+      prevQuote.low === Math.min(ltp, lo) &&
+      (prevCloseVal <= 0 || (prevQuote.prev_close === prevCloseVal && prevQuote.has_prev_close === true))
     ) {
       continue;
     }
@@ -946,7 +972,7 @@ export function ingestLiveMarketSnapshotTicks(stocks = []) {
       open: Number(item?.open ?? item?.openPrice ?? ltp),
       high: hi,
       low: lo,
-      prev_close: Number(item?.prev_close ?? item?.prevClose ?? item?.previousClose ?? ltp),
+      ...(prevCloseVal > 0 ? { prev_close: prevCloseVal, isAuthoritativeQuote: true } : {}),
       volume: vol,
       turnover: turn,
       trades: Number(item?.trades ?? item?.totalTrades ?? 0),

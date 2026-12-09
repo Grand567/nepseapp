@@ -2,12 +2,12 @@ name: Automated NEPSE EOD Sync
 
 on:
   schedule:
-    # Primary post-market sync: 15:35 NPT (09:50 UTC) Monday-Friday
-    - cron: '50 9 * * 1-5'
-    # Automatic catch-up retry: 16:20 NPT (10:35 UTC) Monday-Friday (if NEPSE unmasks brokers late)
-    - cron: '35 10 * * 1-5'
-    # Late EOD safety catch-up: 17:05 NPT (11:20 UTC) Monday-Friday
-    - cron: '20 11 * * 1-5'
+    # Primary post-market sync: 15:15 NPT (09:30 UTC) Monday-Friday
+    - cron: '30 9 * * 1-5'
+    # Automatic catch-up retry: 15:45 NPT (10:00 UTC) Monday-Friday (if NEPSE unmasks brokers late)
+    - cron: '0 10 * * 1-5'
+    # Late EOD safety catch-up: 16:30 NPT (10:45 UTC) Monday-Friday
+    - cron: '45 10 * * 1-5'
   workflow_dispatch:
     inputs:
       session_date:
