@@ -1113,13 +1113,19 @@ import {
 let workersStarted = false;
 
 /**
- * Keeps full 3-minute news/IPO polling during active daytime & evening hours (06:00-23:00 NPT),
- * and slows late-night polling (23:00-06:00 NPT) to every 15 minutes (every 5th 3m tick) to save RAM/CPU.
+ * Keeps full 3-minute news/IPO polling during active market/pre-open hours on Render (09:00-16:30 NPT)
+ * and active daytime/evening locally (06:00-23:00 NPT), throttling off-market hours to 15 minutes
+ * (every 5th 3m tick) to prevent cheerio/axios RSS growth on 512 MB Render containers.
  */
-export function shouldRunNewsCheckAtTime(now = new Date(), tickIndex = 0) {
+export function shouldRunNewsCheckAtTime(now = new Date(), tickIndex = 0, options = {}) {
   const nptMins = getNptMinutesOfDay(now);
-  const isLateNight = nptMins >= 1380 || nptMins < 360;
-  if (!isLateNight) return true;
+  const isRenderConstrained = typeof options?.isRenderConstrained === 'boolean'
+    ? options.isRenderConstrained
+    : IS_RENDER_CONSTRAINED;
+  const isOffMarketThrottle = isRenderConstrained
+    ? (nptMins < 540 || nptMins >= 990)
+    : (nptMins >= 1380 || nptMins < 360);
+  if (!isOffMarketThrottle) return true;
   return tickIndex % 5 === 0;
 }
 
@@ -1130,12 +1136,16 @@ export function startWorkers() {
     return;
   }
   workersStarted = true;
-  // Run floorsheet aggregation every 1 hour (3600000 ms), skipped automatically during live 11:00–15:00 NPT hours
-  setInterval(() => {
-    aggregateFloorsheetData().catch(err => {
-      console.warn('[Workers] Scheduled aggregateFloorsheetData notice:', err?.message || err);
-    });
-  }, 60 * 60 * 1000);
+  const runEodBatchLoopsOnThisHost = !IS_RENDER_CONSTRAINED || process.env.ENABLE_RENDER_EOD_FALLBACK === '1';
+
+  // Run floorsheet aggregation every 1 hour locally; delegated to GitHub Actions EOD sync on Render
+  if (runEodBatchLoopsOnThisHost) {
+    setInterval(() => {
+      aggregateFloorsheetData().catch(err => {
+        console.warn('[Workers] Scheduled aggregateFloorsheetData notice:', err?.message || err);
+      });
+    }, 60 * 60 * 1000);
+  }
 
   // 0. Pre-Market Scan (10:15 AM NPT), Morning Digest (10:45 AM), Non-Holding Digest (11:00 AM & 6:00 PM NPT)
   setInterval(() => {
@@ -1309,26 +1319,28 @@ export function startWorkers() {
     }
   }, 60 * 1000);
 
-  // 2. Check every 5 minutes: after 3:15 PM NPT (915 mins) on NEPSE trading days (Mon-Fri), run post-market close analysis ONCE
-  setInterval(() => {
-    try {
-      const kt = getKathmanduTradingStatus();
-      const status = getDetailedMarketStatus();
-      const sessionDate = kt.isTradingDay ? kt.dateIso : (status.lastClosedSessionDate || status.targetSessionDate || kt.dateIso);
+  // 2. Check every 5 minutes locally after 3:15 PM NPT; delegated to GitHub Actions on Render
+  if (runEodBatchLoopsOnThisHost) {
+    setInterval(() => {
+      try {
+        const kt = getKathmanduTradingStatus();
+        const status = getDetailedMarketStatus();
+        const sessionDate = kt.isTradingDay ? kt.dateIso : (status.lastClosedSessionDate || status.targetSessionDate || kt.dateIso);
 
-      // STRICT TIMING: Run AFTER market close (>= 15:15 NPT on Monday to Friday, excl. holidays)
-      // Once analyzed, remains locked for sessionDate until next trading session.
-      if (kt.isEodWindow) {
-        if (IS_RENDER_CONSTRAINED && status.nptTotalMinutes >= 960 && isSessionPreSyncedInSqlite(db, sessionDate)) {
-          lastPostMarketSessionAnalyzed = sessionDate;
-          return;
+        // STRICT TIMING: Run AFTER market close (>= 15:15 NPT on Monday to Friday, excl. holidays)
+        // Once analyzed, remains locked for sessionDate until next trading session.
+        if (kt.isEodWindow) {
+          if (IS_RENDER_CONSTRAINED && status.nptTotalMinutes >= 960 && isSessionPreSyncedInSqlite(db, sessionDate)) {
+            lastPostMarketSessionAnalyzed = sessionDate;
+            return;
+          }
+          if (lastPostMarketSessionAnalyzed !== sessionDate || (!IS_RENDER_CONSTRAINED && !hasUnifiedEodDispatchedForDate(sessionDate))) {
+            runPostMarketCloseAnalysis();
+          }
         }
-        if (lastPostMarketSessionAnalyzed !== sessionDate || (!IS_RENDER_CONSTRAINED && !hasUnifiedEodDispatchedForDate(sessionDate))) {
-          runPostMarketCloseAnalysis();
-        }
-      }
-    } catch (_) {}
-  }, 5 * 60 * 1000);
+      } catch (_) {}
+    }, 5 * 60 * 1000);
+  }
 
   // 3. Two-Way Interactive Telegram Command Poller:
   // Polls Telegram every 4 seconds for user messages & commands (/track, /remove, /list, /status, /help).
@@ -1414,8 +1426,8 @@ export function startWorkers() {
     } catch (_) {}
   }, 60000);
 
-  // Initial EOD catch-up check delayed to 180s on Render (90s locally) so health/API probes settle first under Render 512MB/0.1-CPU limit
-  if (process.env.NODE_ENV !== 'test' && process.env.SUPPRESS_TEST_ALERTS !== 'true') {
+  // Initial EOD catch-up check runs locally unless Render fallback is explicitly enabled
+  if (runEodBatchLoopsOnThisHost && process.env.NODE_ENV !== 'test' && process.env.SUPPRESS_TEST_ALERTS !== 'true') {
     setTimeout(async () => {
       try {
         if (!checkRenderMemoryBudget('InitialEodCatchUp').ok) return;

@@ -17625,46 +17625,53 @@ const server = app.listen(PORT, '0.0.0.0', () => {
             return list;
           }
         });
+        const isRenderHost = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL || process.env.ENFORCE_RENDER_MEMORY_GUARD === '1');
+        const shouldRunRenderEodJobs = !isRenderHost || process.env.ENABLE_RENDER_EOD_FALLBACK === '1';
         setTimeout(() => {
           startWorkers();
-          startEodReconciliationScheduler();
+          if (shouldRunRenderEodJobs) { startEodReconciliationScheduler(); } else { console.log('[EodReconciliationEngine] Delegated to GitHub Actions on Render host.'); }
         }, 15000);
       } catch (e) {
         console.error("Failed to start DB/Workers", e.message);
       }
     }, 4000);
 
-    // Single Source of Truth Keep-Alive Heartbeat for Render Container
-    // Strictly aligned to single source of truth: Monday to Friday, 10:45 AM - 3:15 PM NPT (getKathmanduTradingStatus).
-    // Conserves Render free monthly hours outside market hours, Saturday, Sunday, and public holidays.
+    const isRenderHost = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL || process.env.ENFORCE_RENDER_MEMORY_GUARD === '1');
+    const shouldRunRenderEodJobs = !isRenderHost || process.env.ENABLE_RENDER_EOD_FALLBACK === '1';
+
+    // Single Source of Truth Keep-Alive Heartbeat (disabled on Render because Cloudflare Worker Cron pings /api/ping externally)
     const KEEP_ALIVE_INTERVAL_MS = 10 * 60 * 1000; // 10 minutes
     const keepAliveUrl = process.env.RENDER_EXTERNAL_URL
       ? `${process.env.RENDER_EXTERNAL_URL}/api/ping`
       : (process.env.APP_URL ? `${process.env.APP_URL}/api/ping` : `http://127.0.0.1:${PORT}/api/ping`);
 
-    console.log(`📡 Trading hours auto keep-alive enabled: Pinging ${keepAliveUrl} every 10 min (Mon-Fri 10:45-15:15 NPT, excl. weekends & holidays)`);
-    const keepAliveTimer = setInterval(async () => {
-      try {
-        const kt = getKathmanduTradingStatus();
-        if (!kt.isKeepAliveWindow) {
-          return;
-        }
+    if (!isRenderHost || process.env.ENABLE_RENDER_SELF_PING === '1') {
+      console.log(`📡 Trading hours auto keep-alive enabled: Pinging ${keepAliveUrl} every 10 min (Mon-Fri 10:45-15:15 NPT, excl. weekends & holidays)`);
+      const keepAliveTimer = setInterval(async () => {
         try {
-          const client = keepAliveUrl.startsWith('https') ? (await import('https')).default : (await import('http')).default;
-          client.get(keepAliveUrl, (res) => {
-            if (res.statusCode === 200) {
-              console.log(`[KeepAlive] Heartbeat ping successful (${kt.dayName} ${kt.timeStr}) -> HTTP 200 OK`);
-            }
-            res.resume();
-          }).on('error', (err) => {
-            console.log(`[KeepAlive] Heartbeat ping notice: ${err.message}`);
-          });
-        } catch (innerErr) {
-          console.log(`[KeepAlive] Heartbeat ping notice: ${innerErr.message}`);
-        }
-      } catch (_) {}
-    }, KEEP_ALIVE_INTERVAL_MS);
-    keepAliveTimer.unref();
+          const kt = getKathmanduTradingStatus();
+          if (!kt.isKeepAliveWindow) {
+            return;
+          }
+          try {
+            const client = keepAliveUrl.startsWith('https') ? (await import('https')).default : (await import('http')).default;
+            client.get(keepAliveUrl, (res) => {
+              if (res.statusCode === 200) {
+                console.log(`[KeepAlive] Heartbeat ping successful (${kt.dayName} ${kt.timeStr}) -> HTTP 200 OK`);
+              }
+              res.resume();
+            }).on('error', (err) => {
+              console.log(`[KeepAlive] Heartbeat ping notice: ${err.message}`);
+            });
+          } catch (innerErr) {
+            console.log(`[KeepAlive] Heartbeat ping notice: ${innerErr.message}`);
+          }
+        } catch (_) {}
+      }, KEEP_ALIVE_INTERVAL_MS);
+      keepAliveTimer.unref();
+    } else {
+      console.log('📡 Internal self keep-alive disabled on Render (Cloudflare Cron Worker handles external pings).');
+    }
 
     // ── Proactive Background Market Data Warm-Up ──────────────────────────────
     // Pre-fetch live market data into cache immediately on startup and every 25s
@@ -17933,10 +17940,14 @@ const server = app.listen(PORT, '0.0.0.0', () => {
       }
     };
 
-    // Check every 60 seconds
-    setInterval(runPostMarketFloorsheetCollector, 60 * 1000);
-    // Also run a check on startup in case server started after 3:00 PM (staggered to 90s so Render health probes settle first)
-    setTimeout(runPostMarketFloorsheetCollector, (process.env.RENDER || process.env.RENDER_EXTERNAL_URL) ? 90000 : 30000);
+    if (shouldRunRenderEodJobs) {
+      // Check every 60 seconds
+      setInterval(runPostMarketFloorsheetCollector, 60 * 1000);
+      // Also run a check on startup in case server started after 3:00 PM (staggered to 90s so Render health probes settle first)
+      setTimeout(runPostMarketFloorsheetCollector, isRenderHost ? 90000 : 30000);
+    } else {
+      console.log('[auto-archiver] Post-market floorsheet collector delegated to GitHub Actions on Render host.');
+    }
 
     // Auto-warmup on server start: ensures SQLite and broker summary caches have the latest cloud session immediately
     const autoWarmupCloudLedger = async () => {

@@ -1034,14 +1034,15 @@ function pruneExpiredLedgerSessions() {
     `).run();
   }
 
+  const MAX_FLOORSHEET_CONTRACT_SESSIONS = 5;
   const contractDatesCount = db.prepare(`SELECT COUNT(DISTINCT trade_date) as c FROM floorsheet_contracts`).get()?.c || 0;
-  if (contractDatesCount > 30) {
+  if (contractDatesCount > MAX_FLOORSHEET_CONTRACT_SESSIONS) {
     db.prepare(`
       DELETE FROM floorsheet_contracts
       WHERE trade_date NOT IN (
-        SELECT DISTINCT trade_date FROM daily_stock_summary ORDER BY trade_date DESC LIMIT 30
+        SELECT DISTINCT trade_date FROM floorsheet_contracts ORDER BY trade_date DESC LIMIT ?
       )
-    `).run();
+    `).run(MAX_FLOORSHEET_CONTRACT_SESSIONS);
   }
 }
 

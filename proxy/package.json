@@ -6,7 +6,8 @@
   "main": "server.mjs",
   "scripts": {
     "postinstall": "node scripts/patchNepsemanTls.cjs",
-    "start": "node --max-old-space-size=240 --expose-gc server.mjs",
+    "start": "node --max-old-space-size=240 --max-semi-space-size=8 --expose-gc server.mjs",
+    "start:render": "MALLOC_ARENA_MAX=2 node --max-old-space-size=240 --max-semi-space-size=8 --expose-gc server.mjs",
     "keepalive": "node keepalive.mjs"
   },
   "dependencies": {

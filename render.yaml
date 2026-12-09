@@ -9,7 +9,7 @@ services:
     plan: free
     rootDir: proxy
     buildCommand: npm install
-    startCommand: npm start
+    startCommand: npm run start:render
     healthCheckPath: /health
     autoDeploy: true
     envVars:
@@ -17,6 +17,8 @@ services:
         value: production
       - key: PORT
         value: 10000
+      - key: MALLOC_ARENA_MAX
+        value: "2"
       - key: RENDER_EXTERNAL_URL
         value: https://drabyashree-nepse-hub.onrender.com
       - key: NEPSE_SKIP_STATIC_EXPORTS
