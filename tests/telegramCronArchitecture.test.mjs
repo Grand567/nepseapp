@@ -87,4 +87,55 @@ test('Scheduled Telegram Hybrid Architecture (GitHub Actions EOD + Cloudflare Cr
     assert.doesNotMatch(yml, /^\s*proxy\/data\/broker_vault\s*\\?$/m);
     assert.match(yml, /git checkout -- \.\s*\r?\n\s*git pull --rebase origin main/);
   });
+
+  await t.test('7. proxy/db.mjs persists Telegram cron dedup across restarts via local JSON + Cloudflare R2 fallback when DATABASE_URL is absent', async () => {
+    const cloudMod = await import('../proxy/utils/cloudFloorsheetVault.mjs');
+    assert.equal(typeof cloudMod.uploadSystemJsonToR2, 'function');
+    assert.equal(typeof cloudMod.downloadSystemJsonFromR2, 'function');
+
+    const dbMod = await import('../proxy/db.mjs');
+    assert.equal(typeof dbMod.setTelegramDispatchFallbackDepsForTests, 'function');
+    assert.equal(typeof dbMod.resetTelegramDispatchFallbackStateForTests, 'function');
+
+    let mockRemoteStore = null;
+    const os = await import('node:os');
+    const tmpStateFile = path.join(os.tmpdir(), `tg-dispatch-test-${Date.now()}.json`);
+    try {
+      dbMod.setTelegramDispatchFallbackDepsForTests({
+        stateFilePath: tmpStateFile,
+        isR2ConfiguredFn: () => true,
+        downloadJsonFn: async () => mockRemoteStore ? { success: true, data: structuredClone(mockRemoteStore) } : { success: false, reason: 'not_found' },
+        uploadJsonFn: async (_key, payload) => {
+          mockRemoteStore = structuredClone(payload);
+          return { success: true };
+        },
+      });
+      dbMod.resetTelegramDispatchFallbackStateForTests();
+
+      const key = 'market_pulse:2099-05-05_12pm';
+      assert.equal(await dbMod.hasTelegramWindowDispatchedInDb(key), false);
+
+      const saved = await dbMod.markTelegramWindowDispatchedInDb(key, {
+        windowType: 'market_pulse',
+        sessionDate: '2099-05-05',
+        meta: { windowId: '12pm' },
+      });
+      assert.equal(saved, true);
+      assert.ok(mockRemoteStore?.entries?.[key], 'Must upload window state to R2');
+
+      // Simulate cold Render restart (wipe memory + delete ephemeral disk file)
+      dbMod.resetTelegramDispatchFallbackStateForTests();
+      if (fs.existsSync(tmpStateFile)) fs.unlinkSync(tmpStateFile);
+
+      assert.equal(
+        await dbMod.hasTelegramWindowDispatchedInDb(key),
+        true,
+        'Must restore dispatched window key from R2 after simulated container restart'
+      );
+    } finally {
+      dbMod.setTelegramDispatchFallbackDepsForTests(null);
+      dbMod.resetTelegramDispatchFallbackStateForTests();
+      try { if (fs.existsSync(tmpStateFile)) fs.unlinkSync(tmpStateFile); } catch (_) {}
+    }
+  });
 });

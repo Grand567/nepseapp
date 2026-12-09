@@ -1,5 +1,18 @@
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import pg from 'pg';
+import {
+  isR2Configured,
+  uploadSystemJsonToR2,
+  downloadSystemJsonFromR2,
+} from './utils/cloudFloorsheetVault.mjs';
+
 const { Pool } = pg;
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const DEFAULT_DISPATCH_STATE_FILE = path.join(__dirname, 'data', 'telegram_dispatch_log.json');
+const R2_DISPATCH_STATE_KEY = 'system/telegram_dispatch_log.json';
 
 let pool = null;
 if (process.env.DATABASE_URL) {
@@ -171,6 +184,86 @@ export async function saveTelegramConfigToDb({ botToken, chatId, enabled, isTest
 }
 
 let telegramDispatchLogTableReady = false;
+let telegramFallbackHydrated = false;
+let telegramFallbackHydratePromise = null;
+const telegramDispatchFallbackMap = new Map();
+let telegramFallbackTestOverrides = null;
+
+export function setTelegramDispatchFallbackDepsForTests(overrides) {
+  telegramFallbackTestOverrides = overrides && typeof overrides === 'object' ? overrides : null;
+}
+
+export function resetTelegramDispatchFallbackStateForTests() {
+  telegramFallbackHydrated = false;
+  telegramFallbackHydratePromise = null;
+  telegramDispatchFallbackMap.clear();
+}
+
+function getDispatchFallbackConfig() {
+  return {
+    stateFilePath: telegramFallbackTestOverrides?.stateFilePath || DEFAULT_DISPATCH_STATE_FILE,
+    isR2ConfiguredFn: telegramFallbackTestOverrides?.isR2ConfiguredFn
+      || (() => process.env.NODE_ENV !== 'test' && !process.env.NODE_TEST_CONTEXT && isR2Configured()),
+    downloadJsonFn: telegramFallbackTestOverrides?.downloadJsonFn || downloadSystemJsonFromR2,
+    uploadJsonFn: telegramFallbackTestOverrides?.uploadJsonFn || uploadSystemJsonToR2,
+  };
+}
+
+function loadLocalDispatchState(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return;
+    const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    const entries = raw?.entries && typeof raw.entries === 'object' ? raw.entries : {};
+    for (const [k, v] of Object.entries(entries)) {
+      if (k && !telegramDispatchFallbackMap.has(k)) {
+        telegramDispatchFallbackMap.set(k, v);
+      }
+    }
+  } catch (_) {}
+}
+
+function buildPrunedDispatchStatePayload() {
+  const sorted = Array.from(telegramDispatchFallbackMap.entries())
+    .sort((a, b) => String(b[1]?.dispatchedAt || '').localeCompare(String(a[1]?.dispatchedAt || '')))
+    .slice(0, 250);
+  return {
+    updatedAt: new Date().toISOString(),
+    entries: Object.fromEntries(sorted),
+  };
+}
+
+function saveLocalDispatchState(filePath, payload) {
+  try {
+    const dir = path.dirname(filePath);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(filePath, JSON.stringify(payload, null, 2), 'utf8');
+  } catch (_) {}
+}
+
+async function ensureTelegramDispatchFallbackHydrated() {
+  if (telegramFallbackHydrated) return;
+  if (telegramFallbackHydratePromise) return telegramFallbackHydratePromise;
+  const cfg = getDispatchFallbackConfig();
+  telegramFallbackHydratePromise = (async () => {
+    loadLocalDispatchState(cfg.stateFilePath);
+    if (cfg.isR2ConfiguredFn()) {
+      const remote = await cfg.downloadJsonFn(R2_DISPATCH_STATE_KEY).catch(() => null);
+      const entries = remote?.success && remote.data?.entries && typeof remote.data.entries === 'object'
+        ? remote.data.entries
+        : null;
+      if (entries) {
+        for (const [k, v] of Object.entries(entries)) {
+          if (k) telegramDispatchFallbackMap.set(k, v);
+        }
+        saveLocalDispatchState(cfg.stateFilePath, buildPrunedDispatchStatePayload());
+      }
+    }
+    telegramFallbackHydrated = true;
+  })().finally(() => {
+    telegramFallbackHydratePromise = null;
+  });
+  return telegramFallbackHydratePromise;
+}
 
 export async function ensureTelegramDispatchLogTable() {
   if (!pool) return false;
@@ -195,12 +288,16 @@ export async function ensureTelegramDispatchLogTable() {
 }
 
 /**
- * Checks PostgreSQL for whether a scheduled Telegram window key has already dispatched.
- * Returns false gracefully when PostgreSQL is unavailable.
+ * Checks PostgreSQL (or durable local JSON + Cloudflare R2 fallback when DATABASE_URL is unset)
+ * for whether a scheduled Telegram window key has already dispatched.
  */
 export async function hasTelegramWindowDispatchedInDb(windowKey) {
   const cleanKey = String(windowKey || '').trim().slice(0, 120);
-  if (!pool || !cleanKey) return false;
+  if (!cleanKey) return false;
+  if (!pool) {
+    await ensureTelegramDispatchFallbackHydrated();
+    return telegramDispatchFallbackMap.has(cleanKey);
+  }
   try {
     const ready = await ensureTelegramDispatchLogTable();
     if (!ready) return false;
@@ -216,11 +313,28 @@ export async function hasTelegramWindowDispatchedInDb(windowKey) {
 }
 
 /**
- * Records a scheduled Telegram window key in PostgreSQL for cross-restart idempotency.
+ * Records a scheduled Telegram window key in PostgreSQL (or local JSON + Cloudflare R2 fallback
+ * when DATABASE_URL is unset) for cross-restart idempotency.
  */
 export async function markTelegramWindowDispatchedInDb(windowKey, { windowType = null, sessionDate = null, meta = {} } = {}) {
   const cleanKey = String(windowKey || '').trim().slice(0, 120);
-  if (!pool || !cleanKey) return false;
+  if (!cleanKey) return false;
+  if (!pool) {
+    await ensureTelegramDispatchFallbackHydrated();
+    telegramDispatchFallbackMap.set(cleanKey, {
+      windowType: windowType ? String(windowType).slice(0, 40) : null,
+      sessionDate: sessionDate ? String(sessionDate).slice(0, 20) : null,
+      meta: meta && typeof meta === 'object' ? meta : {},
+      dispatchedAt: new Date().toISOString(),
+    });
+    const cfg = getDispatchFallbackConfig();
+    const payload = buildPrunedDispatchStatePayload();
+    saveLocalDispatchState(cfg.stateFilePath, payload);
+    if (cfg.isR2ConfiguredFn()) {
+      await cfg.uploadJsonFn(R2_DISPATCH_STATE_KEY, payload).catch(() => {});
+    }
+    return true;
+  }
   try {
     const ready = await ensureTelegramDispatchLogTable();
     if (!ready) return false;
@@ -248,7 +362,8 @@ export async function markTelegramWindowDispatchedInDb(windowKey, { windowType =
 
 export async function initDB() {
   if (!pool) {
-    console.log('[db] PostgreSQL disabled (no DATABASE_URL configured). Running proxy in lightweight memory mode.');
+    await ensureTelegramDispatchFallbackHydrated().catch(() => {});
+    console.log('[db] PostgreSQL disabled (no DATABASE_URL configured). Using Cloudflare R2 + local JSON state fallback for Telegram dedup.');
     return;
   }
   let client;

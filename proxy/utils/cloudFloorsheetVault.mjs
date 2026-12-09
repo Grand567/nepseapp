@@ -769,6 +769,52 @@ export async function downloadLedgerSnapshotFromR2(destGzPath, { onlyIfNewer = t
   }
 }
 
+export async function uploadSystemJsonToR2(key, payload) {
+  const r2Client = getR2Client();
+  if (!r2Client || !key) {
+    return { success: false, reason: 'R2 not configured' };
+  }
+  try {
+    const { bucketName } = getR2Config();
+    const jsonStr = JSON.stringify(payload ?? {});
+    const bodyBuffer = Buffer.from(jsonStr, 'utf8');
+    await r2Client.send(new PutObjectCommand({
+      Bucket: bucketName,
+      Key: String(key),
+      Body: bodyBuffer,
+      ContentLength: bodyBuffer.length,
+      ContentType: 'application/json'
+    }), { abortSignal: AbortSignal.timeout(4000) });
+    return { success: true, key: String(key), sizeBytes: bodyBuffer.length };
+  } catch (err) {
+    console.warn(`[cloudFloorsheetVault] R2 system JSON upload notice (${key}):`, err?.message || err);
+    return { success: false, reason: err?.message || String(err) };
+  }
+}
+
+export async function downloadSystemJsonFromR2(key) {
+  const r2Client = getR2Client();
+  if (!r2Client || !key) {
+    return { success: false, reason: 'R2 not configured' };
+  }
+  try {
+    const { bucketName } = getR2Config();
+    const res = await r2Client.send(new GetObjectCommand({
+      Bucket: bucketName,
+      Key: String(key)
+    }), { abortSignal: AbortSignal.timeout(4000) });
+    if (!res?.Body) return { success: false, reason: 'Empty R2 response body' };
+    const text = await res.Body.transformToString('utf8');
+    const data = JSON.parse(text);
+    return { success: true, data };
+  } catch (err) {
+    if (err?.name !== 'NoSuchKey' && err?.name !== 'NotFound' && err?.$metadata?.httpStatusCode !== 404) {
+      console.warn(`[cloudFloorsheetVault] R2 system JSON download notice (${key}):`, err?.message || err);
+    }
+    return { success: false, reason: err?.message || String(err) };
+  }
+}
+
 // ─── Backwards-Compatible Aliases ────────────────────────────────────────────
 export const uploadDailyFloorsheetToR2 = uploadDailyFloorsheetToCloud;
 export const fetchFloorsheetFromR2 = fetchFloorsheetFromCloud;

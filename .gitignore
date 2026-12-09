@@ -40,6 +40,7 @@ proxy/data/broker_alltime/
 proxy/data/push_tokens.json
 proxy/data/telegram_config.json
 proxy/data/telegram_offset.json
+proxy/data/telegram_dispatch_log.json
 proxy/data/discord_config.json
 proxy/data/*_config.json
 proxy/data/breakout_alert_state.json

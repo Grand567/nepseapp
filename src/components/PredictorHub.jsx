@@ -257,25 +257,6 @@ export default function PredictorHub({
     return () => { active = false; };
   }, []);
 
-  useEffect(() => {
-    if (!selectedSessionDate) {
-      setDateStocks([]);
-      return;
-    }
-    let active = true;
-    fetchLiveMarketData(selectedSessionDate)
-      .then((res) => {
-        const list = Array.isArray(res) ? res : (res?.stocks || res?.data || []);
-        if (active && Array.isArray(list) && list.length > 0) {
-          setDateStocks(list);
-          dateStocksRef.current = list;
-          fallbackStockScoring(list);
-        }
-      })
-      .catch(() => {});
-    return () => { active = false; };
-  }, [selectedSessionDate, fallbackStockScoring]);
-
   const fallbackStockScoring = React.useCallback((overrideStocks = null) => {
     const currentStocks = Array.isArray(overrideStocks) && overrideStocks.length > 0
       ? overrideStocks
@@ -527,6 +508,25 @@ export default function PredictorHub({
 
     setScoredStocks(computed.sort((a, b) => b.composite_score - a.composite_score));
   }, [activeStrategyPreset, selectedSessionDate]);
+
+  useEffect(() => {
+    if (!selectedSessionDate) {
+      setDateStocks([]);
+      return;
+    }
+    let active = true;
+    fetchLiveMarketData(selectedSessionDate)
+      .then((res) => {
+        const list = Array.isArray(res) ? res : (res?.stocks || res?.data || []);
+        if (active && Array.isArray(list) && list.length > 0) {
+          setDateStocks(list);
+          dateStocksRef.current = list;
+          fallbackStockScoring(list);
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [selectedSessionDate, fallbackStockScoring]);
 
 
   // Fetch prediction data from backend or generate instant deterministic fallback
