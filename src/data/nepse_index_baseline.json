@@ -23356,17 +23356,27 @@
     "low": 2589.5,
     "close": 2600.93,
     "volume": 0,
-    "turnover": 3192854194.85,
+    "turnover": 3138202913.7,
     "isReal": true
   },
   {
     "date": "2026-12-10",
-    "open": 2598.09,
-    "high": 2601.111,
-    "low": 2589.502,
-    "close": 2600.93,
+    "open": 2591.52,
+    "high": 2620.24,
+    "low": 2591.22,
+    "close": 2601.35,
     "volume": 0,
-    "turnover": 3192854194.85,
+    "turnover": 3653598518.37,
+    "isReal": true
+  },
+  {
+    "date": "2026-12-11",
+    "open": 2600.93,
+    "high": 2620.2398,
+    "low": 2591.2234,
+    "close": 2601.35,
+    "volume": 0,
+    "turnover": 3653598518.37,
     "isReal": true
   }
 ]
