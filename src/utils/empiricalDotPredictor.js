@@ -23,6 +23,7 @@
  */
 
 import { calculateEMA } from './indicators.js';
+import { SSD_DOTS_MIN_PCT } from './supplyDemandAlpha.js';
 
 const EPSILON = 1e-8;
 export const MIN_DAILY_TURNOVER_NPR = 1_500_000;
@@ -519,6 +520,8 @@ export function evaluateEmpiricalStockPrediction({
   marketRegime = 'NEUTRAL',
   promoterLockIn = null,
   repeatDefyCount = 0,
+  ssdRank = null,
+  fastGate = null,
 } = {}) {
   const sym = String(symbol || '').toUpperCase().trim();
   const price = computePriceStructureMetrics(candles, nepseCandles);
@@ -731,6 +734,23 @@ export function evaluateEmpiricalStockPrediction({
     convictionTier = isH2RepeatWhale ? 'RADAR' : 'WATCH';
   }
 
+  // S_SD >= 70th percentile cross-sectional gate (#5 Empirical Dots + S_SD Upgrade)
+  const ssdPctVal = ssdRank && Number.isFinite(Number(ssdRank.ssdPct)) ? Number(ssdRank.ssdPct) : null;
+  const ssdRawVal = ssdRank && Number.isFinite(Number(ssdRank.ssdRaw)) ? Number(ssdRank.ssdRaw) : null;
+  let ssdGatedFromStrongBuy = false;
+  let ssdDowngradeReason = null;
+
+  if (stance === 'STRONG_BUY' && ssdPctVal !== null && ssdPctVal < SSD_DOTS_MIN_PCT) {
+    stance = 'BUY_SETUP';
+    convictionTier = 'B';
+    ssdGatedFromStrongBuy = true;
+    ssdDowngradeReason = `S_SD rank ${ssdPctVal.toFixed(1)}% < ${SSD_DOTS_MIN_PCT}% threshold`;
+  }
+
+  const blendedScore = ssdPctVal !== null
+    ? Math.round(0.5 * dotScore + 0.5 * ssdPctVal)
+    : dotScore;
+
   const epsVal = Number(fundamentals?.eps);
   const roeVal = Number(fundamentals?.roe);
   const earningsBadge = Number.isFinite(epsVal) && epsVal > 0
@@ -748,6 +768,16 @@ export function evaluateEmpiricalStockPrediction({
     stance,
     convictionTier,
     dotScore,
+    blendedScore,
+    ssd: ssdPctVal !== null ? {
+      ssdPct: ssdPctVal,
+      ssdRaw: ssdRawVal,
+      isPureSsdEligible: Boolean(ssdRank?.isPureSsdEligible),
+      gatedFromStrongBuy: ssdGatedFromStrongBuy,
+      downgradeReason: ssdDowngradeReason,
+      components: ssdRank?.components || null,
+    } : null,
+    fastGateExposure: fastGate && Number.isFinite(Number(fastGate.exposure)) ? Number(fastGate.exposure) : null,
     matchedPatterns,
     isStealthRadar: isH2RepeatWhale,
     isTrapSpike,

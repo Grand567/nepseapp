@@ -6,7 +6,7 @@ interface EmpiricalDotWorkstationProps {
   onSelectSymbol?: (symbol: string) => void;
 }
 
-type FilterMode = 'actionable' | 'radar' | 'watch' | 'exits' | 'traps' | 'tracker';
+type FilterMode = 'actionable' | 'ssd20d' | 'radar' | 'watch' | 'exits' | 'traps' | 'tracker';
 
 function fmt(n: unknown, digits = 1, suffix = ''): string {
   const num = Number(n);
@@ -59,6 +59,8 @@ export function EmpiricalDotWorkstation({ onSelectSymbol }: EmpiricalDotWorkstat
 
   const summary = snapshot?.summary || {};
   const topSignals: any[] = Array.isArray(snapshot?.topSignals) ? snapshot.topSignals : [];
+  const ssdMomentumTop10: any[] = Array.isArray(snapshot?.ssdMomentumTop10) ? snapshot.ssdMomentumTop10 : [];
+  const fastGate = snapshot?.fastGate || null;
   const stealthRadar: any[] = Array.isArray(snapshot?.stealthRadar) ? snapshot.stealthRadar : [];
   const watchList: any[] = Array.isArray(snapshot?.watchList) ? snapshot.watchList : [];
   const distributionWarnings: any[] = Array.isArray(snapshot?.distributionWarnings) ? snapshot.distributionWarnings : [];
@@ -66,6 +68,30 @@ export function EmpiricalDotWorkstation({ onSelectSymbol }: EmpiricalDotWorkstat
   const openSignals: any[] = Array.isArray(tracker?.openSignals) ? tracker.openSignals : [];
   const closedSignals: any[] = Array.isArray(tracker?.closedSignals) ? tracker.closedSignals : [];
   const trackerSummary = tracker?.summary || {};
+
+  const fgExposure = fastGate && Number.isFinite(Number(fastGate.exposure)) ? Number(fastGate.exposure) : 1.0;
+  const fgLabel = String(fastGate?.label || 'RISK_ON_100');
+  const fgMaxDots = Number.isFinite(Number(fastGate?.maxDotsSlots)) ? Number(fastGate.maxDotsSlots) : 5;
+  const fgMaxSsd = Number.isFinite(Number(fastGate?.maxSsdSlots)) ? Number(fastGate.maxSsdSlots) : 10;
+  const fgBadgeText =
+    fgLabel === 'DEFENSIVE_CASH_0'
+      ? 'DEFENSIVE CASH · 0%'
+      : fgLabel === 'SELECTIVE_50'
+      ? 'SELECTIVE · 50%'
+      : 'RISK ON · 100%';
+  const fgColor =
+    fgLabel === 'DEFENSIVE_CASH_0'
+      ? '#fb7185'
+      : fgLabel === 'SELECTIVE_50'
+      ? '#fbbf24'
+      : '#34d399';
+  const fgBg =
+    fgLabel === 'DEFENSIVE_CASH_0'
+      ? 'rgba(244, 63, 94, 0.12)'
+      : fgLabel === 'SELECTIVE_50'
+      ? 'rgba(245, 158, 11, 0.12)'
+      : 'rgba(16, 185, 129, 0.12)';
+  const activeDeployedNpr = Math.round(capitalNpr * fgExposure);
 
   // Sector concentration count for actionable setups (max 2 per sector guard)
   const sectorCounts: Record<string, number> = {};
@@ -172,6 +198,41 @@ export function EmpiricalDotWorkstation({ onSelectSymbol }: EmpiricalDotWorkstat
           </div>
         </div>
 
+        {/* FastGate_MA20 Macro Exposure Gauge */}
+        {fastGate && (
+          <div style={{
+            padding: '10px 12px',
+            borderRadius: 12,
+            background: fgBg,
+            border: `1px solid ${fgColor}55`,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 10,
+            fontSize: 12,
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{
+                padding: '3px 8px',
+                borderRadius: 6,
+                fontSize: 11.5,
+                fontWeight: 900,
+                background: `${fgColor}26`,
+                color: fgColor,
+              }}>
+                FastGate_MA20: {fgBadgeText}
+              </span>
+              <span style={{ color: '#cbd5e1' }}>
+                Breadth (&gt;20d MA): <strong>{fmt(fastGate.breadthMa20Pct, 1, '%')}</strong> · Turn 10/60: <strong>{fmt(fastGate.turnoverRatio10v60, 2, 'x')}</strong> · Index vs MA20: <strong>{fastGate.aboveMa20 ? 'Above' : 'Below'}</strong>
+              </span>
+            </div>
+            <div style={{ color: '#e2e8f0', fontWeight: 700 }}>
+              Allowed Slots: <strong style={{ color: fgColor }}>Dots {fgMaxDots} · S_SD {fgMaxSsd}</strong>
+            </div>
+          </div>
+        )}
+
         {/* Portfolio Position Sizer & Sector Cap Guard */}
         <div style={{
           padding: '10px 12px',
@@ -209,7 +270,7 @@ export function EmpiricalDotWorkstation({ onSelectSymbol }: EmpiricalDotWorkstat
             ))}
           </div>
           <div style={{ color: '#94a3b8' }}>
-            Per-Position Cap: <strong style={{ color: '#34d399' }}>Rs. {perStockBudget.toLocaleString()}</strong>
+            Deployed ({Math.round(fgExposure * 100)}%): <strong style={{ color: fgColor }}>Rs. {activeDeployedNpr.toLocaleString()}</strong> · Cap/Stock: <strong style={{ color: '#34d399' }}>Rs. {perStockBudget.toLocaleString()}</strong>
           </div>
         </div>
       </div>
@@ -218,6 +279,7 @@ export function EmpiricalDotWorkstation({ onSelectSymbol }: EmpiricalDotWorkstat
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
         {[
           { id: 'actionable' as FilterMode, label: `Actionable Setups (${topSignals.length})`, icon: TrendingUp },
+          { id: 'ssd20d' as FilterMode, label: `S_SD 20d Momentum (${ssdMomentumTop10.length})`, icon: Award },
           { id: 'radar' as FilterMode, label: `Stealth Radar (${stealthRadar.length})`, icon: Activity },
           { id: 'watch' as FilterMode, label: `Developing Watchlist (${watchList.length})`, icon: CheckCircle2 },
           { id: 'exits' as FilterMode, label: `Distribution Exit Warnings (${distributionWarnings.length})`, icon: ShieldAlert },
@@ -359,6 +421,141 @@ export function EmpiricalDotWorkstation({ onSelectSymbol }: EmpiricalDotWorkstat
             </div>
           )}
         </div>
+      ) : filterMode === 'ssd20d' ? (
+        ssdMomentumTop10.length === 0 ? (
+          <div style={{
+            padding: 24,
+            borderRadius: 14,
+            background: 'var(--bg-card, #151922)',
+            border: '1px solid rgba(255,255,255,0.08)',
+            textAlign: 'center',
+            color: 'var(--text-muted, #94a3b8)',
+            fontSize: 13,
+          }}>
+            No liquid non-circuit equities currently qualify for the S_SD 20d Momentum Top-10 track.
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{
+              padding: '10px 14px',
+              borderRadius: 12,
+              background: 'rgba(16, 185, 129, 0.08)',
+              border: '1px solid rgba(16, 185, 129, 0.25)',
+              fontSize: 12,
+              color: '#cbd5e1',
+            }}>
+              <strong style={{ color: '#34d399' }}>5-Year Verified Clean S_SD 20d Momentum Track (#9):</strong> Excludes Dots AVOID, Distribution &amp; Trap Spikes while ranking liquid (&ge; Rs. 20L/day), non-circuit-locked equities by RS &amp; Price proximity to 60d highs + clean 10d broker accumulation + institutional ticket size + sector tailwind, minus churn &amp; crowding (+40.72% Blind OOS, 1.23 Sharpe). Execution: <strong>T+1 Open</strong> (+1.8% gap cap), <strong>T+2 Demat lock</strong>, <strong>20-session hold</strong>. Active Macro Slots: <strong>{fgMaxSsd}</strong>.
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 12 }}>
+              {ssdMomentumTop10.map((item) => {
+                const comp = item.components || {};
+                const tp = item.tradePlan || {};
+                const ltpNum = Number(item.ltp || 0);
+                const ssdSlotCap = fgMaxSsd > 0 ? Math.max(10000, Math.round(activeDeployedNpr / fgMaxSsd)) : 0;
+                const kitta = ltpNum > 0 && ssdSlotCap > 0 ? Math.max(10, Math.floor(ssdSlotCap / ltpNum / 10) * 10) : 0;
+                const withinGate = fgMaxSsd > 0 && Number(item.rank || 99) <= fgMaxSsd;
+
+                return (
+                  <div
+                    key={item.symbol}
+                    onClick={() => onSelectSymbol && onSelectSymbol(item.symbol)}
+                    style={{
+                      cursor: onSelectSymbol ? 'pointer' : 'default',
+                      borderRadius: 16,
+                      border: withinGate ? '1px solid rgba(16, 185, 129, 0.45)' : '1px solid rgba(148, 163, 184, 0.22)',
+                      background: 'var(--bg-card, #151922)',
+                      padding: 14,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 10,
+                      opacity: withinGate ? 1 : 0.72,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: 12, fontWeight: 900, padding: '2px 6px', borderRadius: 6, background: 'rgba(16,185,129,0.18)', color: '#34d399' }}>
+                            #{item.rank}
+                          </span>
+                          <span style={{ fontSize: 16, fontWeight: 900, color: 'var(--text-primary, #f8fafc)' }}>
+                            {item.symbol}
+                          </span>
+                          <span style={{ fontSize: 11.5, color: 'var(--text-muted, #94a3b8)' }}>
+                            Rs. {fmt(item.ltp, 1)}
+                          </span>
+                          {onSelectSymbol && <ArrowUpRight size={14} color="#60a5fa" />}
+                        </div>
+                        <div style={{ fontSize: 11.5, color: 'var(--text-muted, #94a3b8)' }}>
+                          {item.sector || 'Equity'} · Avg Turn: Rs. {fmt(Number(item.avgTurnover20 || 0) / 100000, 1, 'L')}
+                        </div>
+                      </div>
+                      <div style={{ textAlign: 'right' }}>
+                        <div style={{ fontSize: 13, fontWeight: 900, color: '#34d399' }}>
+                          S_SD: {fmt(item.ssdPct, 1, '%')}
+                        </div>
+                        <div style={{ fontSize: 11, color: '#94a3b8' }}>
+                          Dots: {item.stance} ({item.dotScore ?? 0})
+                        </div>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6, fontSize: 11.5 }}>
+                      <div style={{ padding: '5px 7px', borderRadius: 8, background: 'rgba(255,255,255,0.03)' }}>
+                        <div style={{ color: '#64748b' }}>RS vs 60dH</div>
+                        <div style={{ fontWeight: 800, color: '#34d399' }}>{fmt(Number(comp.rsDist60dHigh || 0) * 100, 1, '%')}</div>
+                      </div>
+                      <div style={{ padding: '5px 7px', borderRadius: 8, background: 'rgba(255,255,255,0.03)' }}>
+                        <div style={{ color: '#64748b' }}>Px vs 60dH</div>
+                        <div style={{ fontWeight: 800, color: '#e2e8f0' }}>{fmt(Number(comp.distFrom60dHigh || 0) * 100, 1, '%')}</div>
+                      </div>
+                      <div style={{ padding: '5px 7px', borderRadius: 8, background: 'rgba(255,255,255,0.03)' }}>
+                        <div style={{ color: '#64748b' }}>10d Clean</div>
+                        <div style={{ fontWeight: 800, color: Number(comp.cleanAccum10d) > 0 ? '#34d399' : '#e2e8f0' }}>
+                          {fmt(Number(comp.cleanAccum10d || 0) * 100, 1, '%')}
+                        </div>
+                      </div>
+                      <div style={{ padding: '5px 7px', borderRadius: 8, background: 'rgba(255,255,255,0.03)' }}>
+                        <div style={{ color: '#64748b' }}>Ticket Z</div>
+                        <div style={{ fontWeight: 800, color: Number(comp.ticketSize5dZ) > 0 ? '#34d399' : '#e2e8f0' }}>
+                          {fmt(comp.ticketSize5dZ, 2, 'σ')}
+                        </div>
+                      </div>
+                      <div style={{ padding: '5px 7px', borderRadius: 8, background: 'rgba(255,255,255,0.03)' }}>
+                        <div style={{ color: '#64748b' }}>5d Churn</div>
+                        <div style={{ fontWeight: 800, color: Number(comp.brokerOverlap5d) <= 0.25 ? '#34d399' : '#fbbf24' }}>
+                          {fmt(Number(comp.brokerOverlap5d || 0) * 100, 1, '%')}
+                        </div>
+                      </div>
+                      <div style={{ padding: '5px 7px', borderRadius: 8, background: 'rgba(255,255,255,0.03)' }}>
+                        <div style={{ color: '#64748b' }}>10d Sector</div>
+                        <div style={{ fontWeight: 800, color: Number(comp.sectorRet10d) >= 0 ? '#34d399' : '#fb7185' }}>
+                          {fmt(Number(comp.sectorRet10d || 0) * 100, 1, '%')}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div style={{
+                      borderTop: '1px solid rgba(255,255,255,0.07)',
+                      paddingTop: 8,
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: 6,
+                      fontSize: 11.5,
+                      color: '#94a3b8',
+                    }}>
+                      <span>Gap Cap (+1.8%): <strong style={{ color: '#e2e8f0' }}>Rs. {fmt(tp.gapCapPrice, 1)}</strong></span>
+                      <span>Hold: <strong style={{ color: '#60a5fa' }}>20d (T+2 Lock)</strong></span>
+                      {kitta > 0
+                        ? <span>Lot: <strong style={{ color: '#34d399' }}>{kitta} kitta</strong></span>
+                        : <span style={{ color: '#fb7185' }}>Gated ({fgLabel})</span>}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )
       ) : activeRows.length === 0 ? (
         <div style={{
           padding: 24,
@@ -447,6 +644,11 @@ export function EmpiricalDotWorkstation({ onSelectSymbol }: EmpiricalDotWorkstat
                     </div>
                     <div style={{ fontSize: 11.5, color: 'var(--text-secondary, #cbd5e1)' }}>
                       Dot Score: <strong>{row.dotScore ?? 0}/100</strong>
+                      {row.ssd && Number.isFinite(Number(row.ssd.ssdPct)) && (
+                        <span style={{ marginLeft: 6, color: Number(row.ssd.ssdPct) >= 70 ? '#34d399' : '#fbbf24', fontWeight: 700 }}>
+                          · S_SD {fmt(row.ssd.ssdPct, 0, '%')}
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>

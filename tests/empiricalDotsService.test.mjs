@@ -510,7 +510,7 @@ test('formatEmpiricalDotsTelegramSummary & dispatchEmpiricalDotsSummaryToTelegra
     asOfDate: '2026-12-02',
     marketRegime: 'BULL',
     nepseClose: 2680.5,
-    summary: { scannedCount: 220, aPlusCount: 1, strongBuyCount: 2, buySetupCount: 1, stealthRadarCount: 1, trapWarningCount: 1 },
+    summary: { scannedCount: 220, aPlusCount: 1, strongBuyCount: 2, buySetupCount: 1, stealthRadarCount: 1, trapWarningCount: 1, ssdAvoidFilteredCount: 2 },
     topSignals: [
       {
         symbol: 'SHIVM',
@@ -536,23 +536,68 @@ test('formatEmpiricalDotsTelegramSummary & dispatchEmpiricalDotsSummaryToTelegra
         broker: { bcr3Net3Pct: 8.5, whaleRetentionPct: 88.0 },
         tradePlan: { chaseCapPrice: 540.8, targetPrice: 613.6, trailArmPrice: 572, trailDropPct: 5.0, stopLoss: 473.2, maxHoldDays: 50 },
       },
+      {
+        symbol: 'EBL',
+        ltp: 716,
+        stance: 'BUY_SETUP',
+        convictionTier: 'B',
+        dotScore: 83,
+        historicalWinRatePct: 52.0,
+        ssd: { ssdPct: 98.7 },
+      },
+    ],
+    tierBSsd85: [
+      { symbol: 'EBL', stance: 'BUY_SETUP', convictionTier: 'B', dotScore: 83, ssd: { ssdPct: 98.7 } },
     ],
     stealthRadar: [
       { symbol: 'GHL', ltp: 280, historicalWinRatePct: 50.0, matchedPatterns: ['H2_REPEAT_WHALE'], broker: { bcr3Net5Pct: 16.4, repeatTop1Count5: 3 } },
     ],
     distributionWarnings: [{ symbol: 'DISTX' }],
     trapWarnings: [{ symbol: 'TRAPX' }],
+    fastGate: {
+      exposure: 0,
+      exposurePct: 0,
+      label: 'DEFENSIVE_CASH_0',
+      maxDotsSlots: 0,
+      maxSsdSlots: 0,
+      breadthMa20Pct: 28.9,
+      turnoverRatio10v60: 0.91,
+      isSufficientUniverse: true,
+    },
+    ssdMomentumTop10: [
+      {
+        rank: 1,
+        symbol: 'RBCL',
+        ssdPct: 100.0,
+        ltp: 15300,
+        stance: 'BUY_SETUP',
+        dotScore: 76,
+        tradePlan: { gapCapPrice: 15575.4 },
+      },
+    ],
   };
+
+  sampleSnapshot.topSignals[0].ssd = { ssdPct: 93.6 };
 
   const html = formatEmpiricalDotsTelegramSummary(sampleSnapshot);
   assert.match(html, /EMPIRICAL DOT PREDICTOR/i);
+  assert.match(html, /FastGate_MA20/i);
+  assert.equal((html.match(/FastGate_MA20:/g) || []).length, 1, 'FastGate header should not be duplicated');
+  assert.match(html, /DEFENSIVE CASH/i);
+  assert.match(html, /S_SD: 93\.6%/);
+  assert.match(html, /#8 High-Demand Tier-B/i);
+  assert.match(html, /\$EBL<\/code> \(98\.7%\)/);
+  assert.match(html, /#9 CLEAN S_SD 20d TOP-10/i);
+  assert.match(html, /2 AVOID\/Trap filtered/);
+  assert.match(html, /RBCL/);
+  assert.doesNotMatch(html, /H2 Stealth Radar/i, 'Redundant H2 Stealth Radar section must be removed');
+  assert.ok(html.length < 4096, `Expected Telegram HTML < 4096 chars, got ${html.length}`);
   assert.match(html, /SHIVM/);
   assert.match(html, /90\.9% WR/);
   assert.match(html, /491\.4/);
   assert.match(html, /A_PLUS_VCP_CORE/);
   assert.match(html, /NABIL/);
   assert.match(html, /79\.3% WR/);
-  assert.match(html, /GHL/);
   assert.match(html, /TRAPX/);
 
   const singleHtml = formatEmpiricalDotSingleSymbolTelegram({ found: true, symbol: 'SHIVM', prediction: sampleSnapshot.topSignals[0] });
@@ -574,4 +619,62 @@ test('formatEmpiricalDotsTelegramSummary & dispatchEmpiricalDotsSummaryToTelegra
     getStatus: () => ({ isConfigured: false, enabled: false }),
   });
   assert.equal(disabled.sent, false);
+});
+
+test('buildEmpiricalDotsSnapshot includes fastGate & ssdMomentumTop10 and reconcileEmpiricalDotSignals enforces FastGate_MA20 slot caps', () => {
+  clearEmpiricalDotsCache();
+  const fx = makeTempFixture();
+  try {
+    const snap = buildEmpiricalDotsSnapshot({
+      db: fx.db,
+      brokerAllTimeDir: fx.brokerDir,
+      dividendsPath: fx.divPath,
+      nepseBaselinePath: fx.nepseBaselinePath,
+      forceRefresh: true,
+    });
+    assert.equal(snap.engineRevision, 'combo-b3-a1-ssd-v2');
+    assert.ok(snap.fastGate && typeof snap.fastGate.exposure === 'number');
+    assert.ok(Array.isArray(snap.ssdMomentumTop10));
+
+    // When FastGate_MA20 is in DEFENSIVE_CASH_0 (maxDotsSlots === 0), reconcile opens 0 new positions
+    const blockedSnap = {
+      ...snap,
+      fastGate: { ...snap.fastGate, exposure: 0, label: 'DEFENSIVE_CASH_0', maxDotsSlots: 0 },
+    };
+    const rBlocked = reconcileEmpiricalDotSignals({ db: fx.db, snapshot: blockedSnap });
+    assert.equal(rBlocked.opened.length, 0);
+
+    // When maxDotsSlots === 1, opens at most 1 position
+    const capOneSnap = {
+      ...snap,
+      fastGate: { ...snap.fastGate, exposure: 0.5, label: 'SELECTIVE_50', maxDotsSlots: 1 },
+    };
+    const rOne = reconcileEmpiricalDotSignals({ db: fx.db, snapshot: capOneSnap });
+    assert.ok(rOne.opened.length <= 1);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('buildEmpiricalDotsSnapshot excludes AVOID/EXIT_DISTRIBUTION/TrapSpike from ssdMomentumTop10 and tracks tierBSsd85', () => {
+  clearEmpiricalDotsCache();
+  const fx = makeTempFixture();
+  try {
+    const snap = buildEmpiricalDotsSnapshot({
+      db: fx.db,
+      brokerAllTimeDir: fx.brokerDir,
+      dividendsPath: fx.divPath,
+      nepseBaselinePath: fx.nepseBaselinePath,
+      forceRefresh: true,
+    });
+    assert.ok(typeof snap.summary.ssdAvoidFilteredCount === 'number');
+    assert.ok(Array.isArray(snap.tierBSsd85));
+    for (const r of snap.ssdMomentumTop10) {
+      assert.notEqual(r.stance, 'AVOID');
+      assert.notEqual(r.stance, 'EXIT_DISTRIBUTION');
+      assert.notEqual(snap.stocks[r.symbol]?.isTrapSpike, true);
+    }
+  } finally {
+    fx.cleanup();
+  }
 });

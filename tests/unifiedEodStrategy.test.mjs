@@ -106,7 +106,7 @@ test('computeDynamicNepseOutlook computes dynamic support, RSI, slopes, and cond
   assert.match(html, /2️⃣ <b>Technicals:<\/b>/);
   assert.match(html, /3️⃣ <b>Next-Session \(Conditional Entry\):<\/b>/);
   assert.match(html, /time-scaled turnover &gt; Rs\. 5\.46 Arba/);
-  assert.match(html, /Execution Gate:/);
+  assert.doesNotMatch(html, /Execution Gate:/, 'Duplicate Execution Gate line must be removed');
 });
 
 test('formatLowCapUnder2000TelegramHtml and unified lowCapSpotlight render upgraded 4-addition operator coil picks', () => {
@@ -246,6 +246,40 @@ test('computeDynamicNepseOutlook and formatter track index freshness explicitly'
   assert.equal(staleOutlook.isIndexFresh, false);
   const staleHtml = formatUnifiedEodTelegramHtml(buildUnifiedEodSelection({ outlook: staleOutlook }));
   assert.match(staleHtml, /as of 2026-11-22/);
+});
+
+test('buildUnifiedEodSelection & formatUnifiedEodTelegramHtml integrate FastGate_MA20, WR-first sorting, #8 Tier-B S_SD, and deduplicated #9 Clean S_SD', () => {
+  const selection = buildUnifiedEodSelection({
+    dotSnapshot: {
+      asOfDate: '2026-12-10',
+      marketRegime: 'NEUTRAL',
+      fastGate: { exposure: 0, label: 'DEFENSIVE_CASH_0', maxDotsSlots: 0, maxSsdSlots: 0, breadthMa20Pct: 31.1, turnoverRatio10v60: 0.86 },
+      topSignals: [
+        { symbol: 'SHINE', convictionTier: 'A', historicalWinRatePct: 79.3, dotScore: 82, ssd: { ssdPct: 97.5 }, sector: 'Development Banks', ltp: 406.3, tradePlan: { stopLossPrice: 369.7, targetPrice: 479.4 } },
+        { symbol: 'GBBL', convictionTier: 'A+', historicalWinRatePct: 90.9, dotScore: 93, ssd: { ssdPct: 81.8 }, sector: 'Development Banks', ltp: 414.0, tradePlan: { stopLossPrice: 376.7, targetPrice: 476.1 } },
+        { symbol: 'EBL', stance: 'BUY_SETUP', convictionTier: 'B', historicalWinRatePct: 52.0, dotScore: 83, ssd: { ssdPct: 98.7 }, sector: 'Commercial Banks', ltp: 716.8 },
+      ],
+      ssdMomentumTop10: [
+        { rank: 1, symbol: 'NIL', ssdPct: 99.2, ltp: 527, tradePlan: { gapCapPrice: 536.5 } },
+        { rank: 2, symbol: 'SHINE', ssdPct: 97.5, ltp: 406.3, tradePlan: { gapCapPrice: 413.6 } }, // overlaps picks[1] -> deduped
+        { rank: 3, symbol: 'EBL', ssdPct: 98.7, ltp: 716.8, tradePlan: { gapCapPrice: 729.7 } },
+      ],
+    },
+    twoPillarScan: { sessionDate: '2026-12-10', marketBreadth: { advToday: 70, decToday: 180, advPctToday: 28 }, pillar1BearBounce: [], pillar2AllWeatherLeaders: [] },
+    sixStageScan: null,
+    lowCapScan: null,
+  });
+
+  assert.equal(selection.picks[0].symbol, 'GBBL', 'Higher WR (90.9%) must rank first');
+  assert.equal(selection.picks[1].symbol, 'SHINE');
+  assert.ok(selection.cleanSsdTop5.every((r) => r.symbol !== 'SHINE' && r.symbol !== 'GBBL'));
+
+  const html = formatUnifiedEodTelegramHtml(selection);
+  assert.match(html, /FastGate_MA20:.*DEFENSIVE CASH \(0%\)/);
+  assert.match(html, /#8 Tier-B S_SD ≥ 85%/);
+  assert.match(html, /#9 Clean S_SD 20d \(Excl\. AVOID\)/);
+  assert.match(html, /\$NIL<\/code> 99\.2%/);
+  assert.doesNotMatch(html, /#9 Clean S_SD 20d.*\$SHINE/);
 });
 
 test('buildUnifiedEodSelection normalizes SHINE sector via NEPSE_UNIVERSE instead of stale Commercial Banks', () => {
