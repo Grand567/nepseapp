@@ -61,6 +61,10 @@ import {
   formatEmpiricalDotsTelegramSummary,
   formatEmpiricalDotSingleSymbolTelegram,
 } from './utils/empiricalDotsService.mjs';
+import {
+  buildStockDeepAnalysis,
+  formatStockDeepAnalysisTelegramHtml,
+} from './utils/stockAnalyzeEngine.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2049,6 +2053,7 @@ export async function runBroker58RadarAndDispatch(symbolFilter = null, options =
  */
 export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
   const targetChatId = options?.chatId || null;
+  const dryRun = Boolean(options?.dryRun);
   const sym = String(rawSymbol || '').toUpperCase().replace(/[^A-Z0-9]/g, '').trim();
 
   if (!sym) {
@@ -2056,419 +2061,122 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
       `🔍 <b>DEEP STOCK AUDIT: /analyze</b>`,
       `──────────────────────────`,
       `Please provide a valid stock symbol to analyze.`,
-      `Example: <code>/analyze SHIVM</code> or <code>/analyze GHL</code>`
+      `Example: <code>/analyze GBBL</code> or <code>/analyze SHINE</code>`
     ].join('\n');
-    const res = await sendTelegramMessage(usage, { chatId: targetChatId });
-    return { success: false, telegramResult: res };
+    const res = dryRun ? null : await sendTelegramMessage(usage, { chatId: targetChatId });
+    return { success: false, message: usage, telegramResult: res };
   }
 
   try {
     const { db, getSmartMoneyAggregatedFlow, getSymbolHistoryFromDb } = await import('./db/ledgerStore.js');
 
-    const hist = getSymbolHistoryFromDb(sym, 30);
+    // Fix #7: Fetch 60 sessions so the 20-EMA is properly SMA-seeded and warmed up
+    const hist = getSymbolHistoryFromDb(sym, 60);
     if (!hist || hist.length === 0) {
       const notFoundMsg = [
         `ℹ️ <b>DEEP STOCK AUDIT: <code>$${sym}</code></b>`,
         `──────────────────────────`,
         `No trading history found for <code>$${sym}</code> in the ledger database.`,
-        `Please verify the stock ticker and try again (e.g. <code>/analyze SHIVM</code>).`
+        `Please verify the stock ticker and try again (e.g. <code>/analyze GBBL</code>).`
       ].join('\n');
-      const res = await sendTelegramMessage(notFoundMsg, { chatId: targetChatId });
-      return { success: false, telegramResult: res };
+      const res = dryRun ? null : await sendTelegramMessage(notFoundMsg, { chatId: targetChatId });
+      return { success: false, message: notFoundMsg, telegramResult: res };
     }
 
-    const latest = hist[0];
-    const ltp = Number(latest.closePrice || latest.ltp || 0);
-    const open = Number(latest.openPrice || ltp);
-    const high = Number(latest.highPrice || ltp);
-    const low = Number(latest.lowPrice || ltp);
-    const volume = Number(latest.totalVolume || 0);
-    const turnover = Number(latest.totalTurnover || 0);
-    const tradeDate = latest.date || latest.tradeDate || 'Latest Session';
-    const compName = escapeHtml(stockUniverseMap[sym]?.name || sym);
-    const sector = escapeHtml(stockUniverseMap[sym]?.sector || 'NEPSE Equities');
+    const compName = stockUniverseMap[sym]?.name || sym;
+    const sector = stockUniverseMap[sym]?.sector || 'NEPSE Equities';
+    const ltp = Number(hist[0].closePrice || hist[0].ltp || 0);
 
-    const pChange = open > 0 ? (((ltp - open) / open) * 100) : 0;
-    const pChangeStr = `${pChange >= 0 ? '+' : ''}${pChange.toFixed(2)}%`;
-
-    // 20-period EMA
-    const closes = hist.map(h => h.closePrice).reverse();
-    const k = 2 / (Math.min(closes.length, 20) + 1);
-    let ema20 = closes[0];
-    for (let i = 1; i < closes.length; i++) {
-      ema20 = closes[i] * k + ema20 * (1 - k);
-    }
-    const distFromEmaPct = +(((ltp - ema20) / ema20) * 100).toFixed(1);
-
-    // 20-Day Range & Average Volume
-    const slice20 = hist.slice(0, 20);
-    const minLow20 = Math.min(...slice20.map(h => h.lowPrice || ltp));
-    const maxHigh20 = Math.max(...slice20.map(h => h.highPrice || ltp));
-    const minClose20 = Math.min(...slice20.map(h => h.closePrice || ltp));
-    const maxClose20 = Math.max(...slice20.map(h => h.closePrice || ltp));
-    const avgVol20 = Math.round(slice20.reduce((acc, h) => acc + (h.totalVolume || 0), 0) / Math.max(1, slice20.length));
-    const rvol = avgVol20 > 0 ? +(volume / avgVol20).toFixed(2) : 1.0;
-    
-    // Evaluate closing base compression vs intraday extreme
-    const closeBasePct = minClose20 > 0 ? +(((maxClose20 - minClose20) / minClose20) * 100).toFixed(1) : 0;
-    const baseCategory = closeBasePct <= 7.0 ? 'Tight' : (closeBasePct <= 18.0 ? 'Moderate' : 'Wide');
-
-    // Volume Profile Point of Control (POC) over 20 sessions
-    const vpBuckets = new Map();
-    for (const bar of slice20) {
-      const bHigh = Number(bar.highPrice || bar.ltp || ltp);
-      const bLow = Number(bar.lowPrice || bar.ltp || ltp);
-      const bClose = Number(bar.closePrice || bar.ltp || ltp);
-      const barMid = Math.round((bHigh + bLow + bClose) / 3);
-      if (barMid > 0) {
-        vpBuckets.set(barMid, (vpBuckets.get(barMid) || 0) + Number(bar.totalVolume || 0));
-      }
-    }
-    let maxVpVol = 0, pocPrice = Math.round(ltp);
-    for (const [px, vol] of vpBuckets.entries()) {
-      if (vol > maxVpVol) { maxVpVol = vol; pocPrice = px; }
-    }
-    const pocDist = +(((ltp - pocPrice) / pocPrice) * 100).toFixed(1);
-    const pocSign = pocDist >= 0 ? '+' : '';
-    const isAbovePoc = ltp >= pocPrice;
-
-    // SMC Liquidity Sweep & Structural Invalidation Floor (Past 5 sessions)
-    const slice5 = hist.slice(0, 5);
-    const validSlice5 = slice5.filter(h => (h.lowPrice || ltp) >= minClose20 * 0.75);
-    const priorLows = validSlice5.slice(1).map(h => h.lowPrice || ltp);
-    const minPriorLow = priorLows.length > 0 ? Math.min(...priorLows) : low;
-    const structuralFloor = validSlice5.length > 0 ? Math.min(...validSlice5.map(h => h.lowPrice || ltp)) : low;
-
-    let sweepStatus = '';
-    if (low < minPriorLow && ltp > minPriorLow) {
-      sweepStatus = `⚡ <b>Confirmed Liquidity Sweep</b> (Dipped to Rs. ${low.toFixed(1)}, flushed stops & reclaimed Rs. ${minPriorLow.toFixed(1)})`;
-    } else if (validSlice5.length > 2 && validSlice5[1].lowPrice < minPriorLow && ltp > validSlice5[1].lowPrice) {
-      sweepStatus = `⚡ <b>Recent Liquidity Sweep</b> (Flushed stops at Rs. ${validSlice5[1].lowPrice.toFixed(1)} and absorbed)`;
-    } else {
-      sweepStatus = `🛡️ <b>Orderly Base Accumulation</b> (Holding support shelf at Rs. ${structuralFloor.toFixed(1)})`;
-    }
-
-    // Market Structure Shift (MSS)
-    const priorHighs = slice5.slice(1).map(h => h.highPrice || ltp);
-    const recentSwingHigh = priorHighs.length > 0 ? Math.max(...priorHighs) : high;
-    let mssStatus = '';
-    if (ltp >= recentSwingHigh) {
-      mssStatus = `🟢 <b>Bullish MSS Breakout</b> (Cleared swing high Rs. ${recentSwingHigh.toFixed(1)})`;
-    } else if (ltp >= ema20) {
-      mssStatus = `📈 <b>Bullish Structure</b> (Holding above 20 EMA Rs. ${ema20.toFixed(1)})`;
-    } else {
-      mssStatus = `⚖️ <b>Range Compression</b> (Testing supply below Rs. ${recentSwingHigh.toFixed(1)})`;
-    }
-
-    // Fair Value Gap (FVG / Imbalance)
-    let fvgText = '⚪ <b>Balanced Auction</b> (Continuous order book liquidity)';
-    if (hist.length >= 3) {
-      const b0 = hist[0], b2 = hist[2];
-      if (b0.lowPrice > b2.highPrice && (b0.lowPrice - b2.highPrice) >= 1.0) {
-        fvgText = `🟢 <b>Bullish FVG Retest</b>: <code>Rs. ${b2.highPrice.toFixed(1)} – Rs. ${b0.lowPrice.toFixed(1)}</code> (Demand Imbalance Shelf)`;
-      } else if (hist.length >= 4 && hist[1].lowPrice > hist[3].highPrice && (hist[1].lowPrice - hist[3].highPrice) >= 1.0) {
-        fvgText = `🟢 <b>Active Demand FVG</b>: <code>Rs. ${hist[3].highPrice.toFixed(1)} – Rs. ${hist[1].lowPrice.toFixed(1)}</code>`;
-      }
-    }
-
-    // Multi-Session Broker Flow (last 5 & 20 sessions for Flowchart v2.0 wash-churn audit)
-    const flow = getSmartMoneyAggregatedFlow(sym, 5);
+    // Multi-Session Broker Flow (5D & 20D) + Multi-Timeframe VWAP
+    const flow5 = getSmartMoneyAggregatedFlow(sym, 5);
     const flow20 = getSmartMoneyAggregatedFlow(sym, 20);
-    const flow5Metrics = extract5DayBrokerFlowMetrics(flow, ltp);
+    const flow5Metrics = extract5DayBrokerFlowMetrics(flow5, ltp);
     const flow20Metrics = extract5DayBrokerFlowMetrics(flow20, ltp);
-
-    const buyers = flow.filter(f => f.buyVolume > 0).sort((a, b) => (b.buyVolume - b.sellVolume) - (a.buyVolume - a.sellVolume));
-    const sellers = flow.filter(f => f.sellVolume > 0).sort((a, b) => (b.sellVolume - b.buyVolume) - (a.sellVolume - a.buyVolume));
-
-    const top3Buyers = buyers.slice(0, 3);
-    const top3Sellers = sellers.slice(0, 3);
-
-    const top3GrossBuyVol = top3Buyers.reduce((acc, b) => acc + Number(b.buyVolume || 0), 0);
-    const top3BuyAmt = top3Buyers.reduce((acc, b) => acc + Number(b.buyAmount || 0), 0);
-    const top3NetBuyVol = top3Buyers.reduce((acc, b) => acc + Math.max(0, Number(b.buyVolume || 0) - Number(b.sellVolume || 0)), 0);
-
-    const top3GrossSellVol = top3Sellers.reduce((acc, s) => acc + Number(s.sellVolume || 0), 0);
-    const top3NetSellVol = top3Sellers.reduce((acc, s) => acc + Math.max(0, Number(s.sellVolume || 0) - Number(s.buyVolume || 0)), 0);
-
-    const top3RetPct = top3GrossBuyVol > 0 ? Math.round((top3NetBuyVol / top3GrossBuyVol) * 100) : 0;
-    const institutionalNetSpreadShares = top3NetBuyVol - top3NetSellVol;
-
-    const totalBuyVolAll = flow.reduce((acc, f) => acc + Number(f.buyVolume || 0), 0);
-    const totalSellVolAll = flow.reduce((acc, f) => acc + Number(f.sellVolume || 0), 0);
-
-    const bcr3Buy = totalBuyVolAll > 0 ? +((top3GrossBuyVol / totalBuyVolAll) * 100).toFixed(1) : null;
-    const bcr3Sell = totalSellVolAll > 0 ? +((top3GrossSellVol / totalSellVolAll) * 100).toFixed(1) : null;
-    const bcr3SpreadVal = (bcr3Buy !== null && bcr3Sell !== null) ? +(bcr3Buy - bcr3Sell).toFixed(1) : null;
-    const bcr3SpreadStr = bcr3SpreadVal !== null ? `${bcr3SpreadVal >= 0 ? '+' : ''}${bcr3SpreadVal.toFixed(1)}%` : 'N/A';
-
-    // Combined Average Broker Buy Price
-    let avgBrokerPrice = top3GrossBuyVol > 0 ? +(top3BuyAmt / top3GrossBuyVol).toFixed(1) : ltp;
-    if (!avgBrokerPrice || avgBrokerPrice <= 0) avgBrokerPrice = ltp;
-
-    const distFromBroker = +(((ltp - avgBrokerPrice) / avgBrokerPrice) * 100).toFixed(1);
-    const distSign = distFromBroker >= 0 ? '+' : '';
-
-    // Multi-Timeframe VWAPs
     let vwapData = { vwap5D: null, vwap15D: null, vwap1M: null };
     try {
       vwapData = computeMultiTimeframeVwap(sym, db);
     } catch (_) {}
-    const v5Str = vwapData?.vwap5D ? `Rs. ${vwapData.vwap5D}` : 'N/A';
-    const v15Str = vwapData?.vwap15D ? `Rs. ${vwapData.vwap15D}` : 'N/A';
-    const v1MStr = vwapData?.vwap1M ? `Rs. ${vwapData.vwap1M}` : 'N/A';
 
-    // Lead Accumulator & Wash-Churn Audit
-    const leadBuyer = top3Buyers[0] || null;
-    const leadBrokerId = leadBuyer ? leadBuyer.brokerId : null;
-    const leadBrokerName = leadBrokerId ? (BROKER_NAMES[String(leadBrokerId)] || `Broker #${leadBrokerId}`) : 'Lead Desk';
-    const cleanLeadName = escapeHtml(String(leadBrokerName).replace(/\s+(Securities|Investment|Broking|Stock|House|Limited|Ltd)\b/gi, '').trim());
-    const leadNetVol = leadBuyer ? (leadBuyer.buyVolume - leadBuyer.sellVolume) : 0;
-
-    const leadRetention5D = flow5Metrics.leadRetentionPct;
-    const leadChurn5D = flow5Metrics.leadChurnPct;
-    const leadRetention20D = flow20Metrics.leadRetentionPct;
-    const leadChurn20D = flow20Metrics.leadChurnPct;
-    const churnNums = [leadChurn5D, leadChurn20D].filter(v => v !== null && v !== undefined && Number.isFinite(Number(v))).map(Number);
-    const maxChurn = churnNums.length > 0 ? Math.max(...churnNums) : null;
-
-    // Chronological ASC history for Flowchart v2.0 SMC, CLV, Upper Wick, Pocket Pivot & Dual-Track classification
-    const ascBars = [...hist].reverse().map(b => ({
-      date: b.date || b.tradeDate || '',
-      open: Number(b.openPrice ?? b.open ?? b.closePrice ?? ltp),
-      high: Number(b.highPrice ?? b.high ?? b.closePrice ?? ltp),
-      low: Number(b.lowPrice ?? b.low ?? b.closePrice ?? ltp),
-      close: Number(b.closePrice ?? b.close ?? ltp),
-      volume: Number(b.totalVolume ?? b.volume ?? 0)
-    }));
-    const latestAscBar = ascBars[ascBars.length - 1] || { open: ltp, high: ltp, low: ltp, close: ltp, volume: 0 };
-    const prevAscBar = ascBars.length >= 2 ? ascBars[ascBars.length - 2] : null;
-    const dayChgPctLocal = prevAscBar && prevAscBar.close > 0
-      ? +(((latestAscBar.close - prevAscBar.close) / prevAscBar.close) * 100).toFixed(2)
-      : 0;
-
-    let smcEma20 = ascBars.length > 0 ? ascBars[0].close : ltp;
-    const k20 = 2 / 21;
-    for (let i = 1; i < ascBars.length; i++) {
-      smcEma20 = ascBars[i].close * k20 + smcEma20 * (1 - k20);
-    }
-
-    let maxDownVol10 = 0;
-    const ppStart = Math.max(1, ascBars.length - 11);
-    for (let i = ppStart; i < ascBars.length - 1; i++) {
-      if (ascBars[i].close < ascBars[i - 1].close && ascBars[i].volume > maxDownVol10) {
-        maxDownVol10 = ascBars[i].volume;
-      }
-    }
-    const isPocketPivot = ascBars.length >= 2 && latestAscBar.close >= prevAscBar.close && latestAscBar.volume > maxDownVol10 && maxDownVol10 > 0;
-
-    const candleRange = Math.max(0, latestAscBar.high - latestAscBar.low);
-    const clvPct = candleRange > 0 ? Math.round(((latestAscBar.close - latestAscBar.low) / candleRange) * 100) : 50;
-    const wickPct = candleRange > 0 ? Math.round(((latestAscBar.high - Math.max(latestAscBar.open, latestAscBar.close)) / candleRange) * 100) : 0;
-
-    const smcSetup = evaluateLoopholeProtectedSmcSetup(ascBars, {
-      ltp,
-      ema20: smcEma20,
-      avgBrokerPrice,
-      bcr3Buy,
-      bcr3Sell,
-      leadRetentionPct: leadRetention5D,
-      isTrap: bcr3Sell !== null && bcr3Buy !== null && bcr3Sell > 45 && bcr3Buy < bcr3Sell
-    });
-    let marketRegime = options?.marketRegime || options?.regime || 'BULL';
+    // Load latest Empirical Dots + S_SD + FastGate_MA20 snapshot
+    let dotSnapshot = null;
     try {
-      const { db } = await import('./db/ledgerStore.js');
-      if (db) {
-        marketRegime = evaluateUnbiasedMarketRegime({ db }).regime;
-      }
-    } catch (_) {}
-
-    const trackInfo = classifyDualTrackRally({
-      smc: smcSetup,
-      isPocketPivot,
-      leadRetentionPct: leadRetention5D,
-      dayChgPct: dayChgPctLocal,
-      marketRegime,
-    });
-    const trackDisplay = formatFlowchartTrackDisplay(trackInfo.rallyTrack, trackInfo.rallyHorizonLabel, marketRegime);
-    const ratchetTrigger = +(ltp * 1.055).toFixed(1);
-    const ratchetLock = +(ltp * 1.018).toFixed(1);
-
-    // Lead Seller
-    const leadSeller = top3Sellers[0] || null;
-    const leadSellerId = leadSeller ? leadSeller.brokerId : null;
-    const leadSellerName = leadSellerId ? (BROKER_NAMES[String(leadSellerId)] || `Broker #${leadSellerId}`) : 'Seller Desk';
-    const cleanLeadSeller = escapeHtml(String(leadSellerName).replace(/\s+(Securities|Investment|Broking|Stock|House|Limited|Ltd)\b/gi, '').trim());
-    const leadSellerNet = leadSeller ? (leadSeller.sellVolume - leadSeller.buyVolume) : 0;
-
-    // Decision Gates & Appropriateness Verdict
-    const isNetInstitutionalPositive = (top3NetBuyVol > top3NetSellVol) && (leadNetVol > 0);
-    const isSevereDumping = (top3NetSellVol > top3NetBuyVol * 1.15) || (leadSellerNet > top3NetBuyVol * 0.6) || (bcr3Sell !== null && bcr3Buy !== null && bcr3Sell > 45 && bcr3Buy < bcr3Sell);
-    const isHeavyChurn = (maxChurn !== null && maxChurn > 50) || top3RetPct < 40;
-    const isDistributionCandle = wickPct > 45 && clvPct < 35;
-    const isPriceNearBasis = distFromBroker >= -4.5 && distFromBroker <= 3.8;
-    const isExtended = distFromBroker > 4.5 || pChange > 6.0;
-    const isTrendSafe = ltp >= (ema20 * 0.96);
-    const isFlowchartTrackApproved = trackInfo.rallyTrack === 'TRACK_A_BREAKOUT' || trackInfo.rallyTrack === 'TRACK_B_RETEST';
-    const isTrueCornering = isNetInstitutionalPositive && leadRetention5D !== null && leadRetention5D >= 65 && bcr3Buy !== null && bcr3Buy >= 30 && bcr3SpreadVal !== null && bcr3SpreadVal >= 8.0 && !isHeavyChurn;
-
-    // Tactical Execution Calculations
-    const anchorBase = Math.min(ltp, avgBrokerPrice, pocPrice);
-    const anchorTop = Math.max(ltp, avgBrokerPrice);
-    const buyZoneLow = Math.max(1, Math.floor(anchorBase * 0.990));
-    const buyZoneHigh = Math.max(1, Math.ceil(anchorTop * 1.012));
-    
-    // Structural Stop-Loss anchored strictly below structural sweep floor
-    const structuralStop = Math.max(1, +(Math.min(buyZoneLow * 0.965, structuralFloor * 0.992)).toFixed(1));
-    const slPct = +(((ltp - structuralStop) / ltp) * 100).toFixed(1);
-    const riskPerShare = Math.max(1, ltp - structuralStop);
-    
-    const target1 = +(ltp * 1.082).toFixed(1);
-    const t1Pct = 8.2;
-    const target2 = +(ltp * 1.150).toFixed(1);
-    const t2Pct = 15.0;
-
-    const rrr1 = +((target1 - ltp) / riskPerShare).toFixed(2);
-    const rrr2 = +((target2 - ltp) / riskPerShare).toFixed(2);
-
-    // Position Sizing (1% Capital Risk)
-    const shares1L = Math.max(5, Math.floor(1000 / riskPerShare));
-    const shares5L = Math.max(25, Math.floor(5000 / riskPerShare));
-    const deploy1L = Math.round(shares1L * ltp).toLocaleString();
-    const deploy5L = Math.round(shares5L * ltp).toLocaleString();
-
-    let verdictBadge = '';
-    let verdictReason = '';
-    let tmsActionGuide = '';
-
-    // Unified 3-Tier Check & Hard Liquidity / SCR3 Vetoes
-    const isIlliquid = Number(turnover || 0) < 1_500_000;
-    const isHighSellConc = bcr3Sell != null && Number(bcr3Sell) >= 55;
-    let dotAudit = null;
-    try {
-      const dotRes = getEmpiricalDotForSymbol(sym, {
+      dotSnapshot = getEmpiricalDotsSnapshotWithFallback({
         staticFallbackPath: path.resolve(__dirname, '../public/data/empirical_dots_latest.json'),
       });
-      if (dotRes?.found && dotRes?.prediction) dotAudit = dotRes.prediction;
     } catch (_) {}
-    const isDotStrong = Boolean(dotAudit && (dotAudit.convictionTier === 'A+' || dotAudit.convictionTier === 'A'));
-    const dotStatusStr = isDotStrong
-      ? `✅ PASS (Tier ${dotAudit.convictionTier} • ${Number(dotAudit.historicalWinRatePct || 0).toFixed(1)}% WR • Score ${dotAudit.dotScore ?? 0}/100)`
-      : (dotAudit ? `⚪ Tier ${dotAudit.convictionTier || 'WATCH'}` : '❌ Sub-Threshold');
 
-    if (isIlliquid) {
-      verdictBadge = '🔴 <b>AVOID / TOO ILLIQUID (THIN VOLUME TRAP)</b>';
-      verdictReason = `Today's turnover is only <b>Rs. ${(turnover / 10000000).toFixed(2)} Cr</b> (${volume.toLocaleString()} Kitta), below the Rs. 15 Lakh minimum liquidity floor. Small retail prints inflate broker concentration ratios — <b>not genuine institutional cornering</b>.${isHighSellConc ? ` Seller concentration is also elevated (BCR3 Sell <b>${bcr3Sell}%</b> ≥ 55%).` : ''}`;
-      tmsActionGuide = `<i>STAND ASIDE. Wait for daily turnover ≥ Rs. 50 Lakh and a clean breakout above Rs. ${Math.max(high, maxClose20).toFixed(1)}.</i>`;
-    } else if (isDotStrong && !isSevereDumping) {
-      const dTp = dotAudit.tradePlan || {};
-      verdictBadge = `🟢 <b>STRONG BUY SETUP (P1 DOT TIER ${escapeHtml(dotAudit.convictionTier)} — ${Number(dotAudit.historicalWinRatePct || 0).toFixed(1)}% WR)</b>`;
-      verdictReason = `Cleared <b>Priority 1 Empirical Dot Tier ${escapeHtml(dotAudit.convictionTier)}</b> (Score ${dotAudit.dotScore ?? 0}/100) with real liquidity (Rs. ${(turnover / 10000000).toFixed(2)} Cr) and clean institutional absorption led by Broker #${leadBrokerId} (${cleanLeadName}).`;
-      tmsActionGuide = `Chase ≤ <b>Rs. ${Number(dTp.chaseCapPrice || buyZoneHigh).toFixed(1)}</b> | TP <b>Rs. ${Number(dTp.targetPrice || target1).toFixed(1)}</b> | Trail <b>Rs. ${Number(dTp.trailArmPrice || target1).toFixed(1)}</b> (-${Number(dTp.trailDropPct || 5).toFixed(1)}%) | SL <b>Rs. ${Number(dTp.stopLossPrice ?? dTp.stopLoss ?? structuralStop).toFixed(1)}</b> <i>(No premature BE shakeout)</i>.`;
-    } else if (isSevereDumping || isHighSellConc) {
-      verdictBadge = '🔴 <b>AVOID / HIGH SELLER CONCENTRATION &amp; DISTRIBUTION</b>';
-      verdictReason = `Top sellers (led by Broker #${leadSellerId} ${cleanLeadSeller}) offloaded <b>${top3NetSellVol.toLocaleString()} Kitta</b> (BCR3 Sell <b>${bcr3Sell ?? 'N/A'}%</b>). <b>Preserve capital — do NOT buy into concentrated selling!</b>`;
-      tmsActionGuide = `<i>STAND ASIDE until seller concentration drops below 45% and net institutional flow turns cleanly positive.</i>`;
-    } else if (isDistributionCandle || (isHeavyChurn && !isFlowchartTrackApproved)) {
-      verdictBadge = '⚠️ <b>AVOID / HIGH CHURN DISTRIBUTION PRESSURE (WAIT FOR BASE RESOLUTION)</b>';
-      verdictReason = `Two-way wash churn is elevated (<b>${maxChurn}% churn</b>) with an aggressive <b>${wickPct}% upper distribution wick</b> (CLV ${clvPct}%). Despite gross volume, institutional desks only retained <b>${top3NetBuyVol.toLocaleString()} Kitta</b> (${top3RetPct}% retention) while sellers offloaded <b>${top3NetSellVol.toLocaleString()} Kitta</b> net. Wait for price to clear overhead supply at Rs. ${high.toFixed(1)}.`;
-      tmsActionGuide = `<i>Existing holders HOLD with stop at Rs. ${structuralStop}. Do NOT add fresh capital or front-run; wait for clean volume clearing Rs. ${high.toFixed(1)}.</i>`;
-    } else if (isExtended) {
-      verdictBadge = '🟡 <b>WATCHLIST ONLY / PULLBACK REQUIRED (LATE CHASE RISK)</b>';
-      verdictReason = `Scrip has institutional footprint, but price has jumped <b>${distSign}${distFromBroker}% above the Broker Average Cost Basis (Rs. ${avgBrokerPrice})</b>. Chasing now creates severe T+2 pullback risk. Wait for dip into the Buy Zone.`;
-      tmsActionGuide = `<i>Do NOT chase at market. Wait patiently for a corrective pullback into the Limit Buy Zone (Rs. ${buyZoneLow} – Rs. ${buyZoneHigh}).</i>`;
-    } else if (isNetInstitutionalPositive && isPriceNearBasis && isTrendSafe && isFlowchartTrackApproved && !isHeavyChurn && !isDistributionCandle) {
-      verdictBadge = `🟢 <b>APPROPRIATE TO INVEST (HIGH CONVICTION ${trackInfo.rallyTrack === 'TRACK_A_BREAKOUT' ? 'TRACK A BREAKOUT' : 'TRACK B RETEST'})</b>`;
-      verdictReason = `Top institutional buyers (led by Broker #${leadBrokerId} ${cleanLeadName}) net absorbed <b>${top3NetBuyVol.toLocaleString()} Kitta</b> (${top3GrossBuyVol.toLocaleString()} gross, ${top3RetPct}% retention) at an <b>Average Broker Price of Rs. ${avgBrokerPrice}</b>. Setup meets Flowchart v2.0 criteria with positive net institutional spread (+${institutionalNetSpreadShares.toLocaleString()} shares).`;
-      tmsActionGuide = `Place GTC Limit Buy inside zone (Rs. ${buyZoneLow} – Rs. ${buyZoneHigh}). <i>Do NOT chase pre-open &gt; +1.8%!</i>`;
-    } else if (isNetInstitutionalPositive && isPriceNearBasis && isTrendSafe) {
-      verdictBadge = '🟡 <b>ACCUMULATION ON RADAR / SUB-THRESHOLD (WAIT FOR TRACK A/B TRIGGER)</b>';
-      verdictReason = `Lead buyer Broker #${leadBrokerId} (${cleanLeadName}) is net absorbing (+${leadNetVol.toLocaleString()} Kitta, ${leadRetention5D ?? 'N/A'}% retained), but scrip remains in a standard base below confirmation trigger. Hold existing core position with discipline, but <b>wait for a volume expansion trigger before deploying fresh capital</b>.`;
-      tmsActionGuide = `<i>Existing holders HOLD with stop-loss at Rs. ${structuralStop}. For fresh entries, wait for volume expansion trigger above Rs. ${Math.max(high, maxClose20).toFixed(1)}.</i>`;
-    } else {
-      verdictBadge = '⚪ <b>NEUTRAL / BALANCED RETAIL TURNOVER (WAIT FOR CATALYST)</b>';
-      verdictReason = `Activity is balanced retail turnover with no decisive institutional supply cornering yet. Keep on radar for a volume breakout above 20 EMA.`;
-      tmsActionGuide = `<i>Maintain watchlist only. Capital is better deployed in active Track A/B institutional runners.</i>`;
+    let dotAudit = dotSnapshot?.stocks?.[sym] || null;
+    if (!dotAudit) {
+      try {
+        const singleRes = getEmpiricalDotForSymbol(sym, {
+          staticFallbackPath: path.resolve(__dirname, '../public/data/empirical_dots_latest.json'),
+        });
+        if (singleRes?.found && singleRes?.prediction) dotAudit = singleRes.prediction;
+      } catch (_) {}
     }
 
-    // Format Buyer Lines
-    const buyerLines = top3Buyers.map((b, i) => {
-      const bName = escapeHtml(String(BROKER_NAMES[String(b.brokerId)] || `Broker #${b.brokerId}`).replace(/\s+(Securities|Investment|Broking|Stock|House|Limited|Ltd)\b/gi, '').trim());
-      const bBuy = Number(b.buyVolume || 0);
-      const bSell = Number(b.sellVolume || 0);
-      const bAvg = bBuy > 0 ? +(b.buyAmount / bBuy).toFixed(1) : ltp;
-      const bCr = (Number(b.buyAmount || 0) / 10000000).toFixed(2);
-      const bNet = Number(bBuy - bSell);
-      const bRet = bBuy > 0 ? Math.max(0, Math.min(100, Math.round((bNet / bBuy) * 100))) : 0;
-      const bChurn = bBuy > 0 ? Math.min(100, Math.round((bSell / bBuy) * 100)) : 0;
-      return `  ${i + 1}. <b>Broker #${b.brokerId} (${bName}):</b> ${bBuy.toLocaleString()} Kitta (Net: ${bNet >= 0 ? '+' : ''}${bNet.toLocaleString()} | Ret: ${bRet}% | Churn: ${bChurn}%) @ <b>Avg Rs. ${bAvg}</b> (Rs. ${bCr} Cr)`;
+    const ssdEntry = Array.isArray(dotSnapshot?.ssdMomentumTop10)
+      ? (dotSnapshot.ssdMomentumTop10.find((r) => r.symbol === sym) || null)
+      : null;
+
+    // Fix #12: Load Fundamentals & Promoter Lock-In Registry
+    let fundamentals = null;
+    try {
+      const fundPath = path.resolve(__dirname, '../src/data/nepse_fundamentals_latest.json');
+      if (fs.existsSync(fundPath)) {
+        const fundAll = JSON.parse(fs.readFileSync(fundPath, 'utf8'));
+        fundamentals = fundAll?.[sym] || null;
+      }
+    } catch (_) {}
+
+    let lockinExpiry = null;
+    try {
+      const lockPath = path.join(DATA_DIR, 'promoter_lockin_registry.json');
+      if (fs.existsSync(lockPath)) {
+        const lockList = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+        const hit = Array.isArray(lockList)
+          ? lockList.find((x) => String(x?.symbol || '').toUpperCase().trim() === sym)
+          : null;
+        if (hit?.lockinExpiry) lockinExpiry = String(hit.lockinExpiry).slice(0, 10);
+      }
+    } catch (_) {}
+
+    // Latest market session date for Fix #11 (Stale Data Warning)
+    let latestSessionDate = dotSnapshot?.asOfDate || null;
+    if (!latestSessionDate && db) {
+      try {
+        const row = db.prepare(`SELECT MAX(trade_date) as dt FROM daily_stock_summary WHERE COALESCE(is_quarantined, 0) = 0`).get();
+        if (row?.dt) latestSessionDate = String(row.dt).slice(0, 10);
+      } catch (_) {}
+    }
+
+    const analysis = buildStockDeepAnalysis({
+      sym,
+      compName,
+      sector,
+      hist,
+      flow5,
+      flow20,
+      flow5Metrics,
+      flow20Metrics,
+      vwapData,
+      fundamentals,
+      lockinExpiry,
+      dotAudit,
+      fastGate: options?.fastGate ?? dotSnapshot?.fastGate ?? null,
+      ssdEntry,
+      latestSessionDate,
+      brokerNames: BROKER_NAMES,
     });
 
-    // Format Seller Lines
-    const sellerLines = top3Sellers.map((s, i) => {
-      const sName = escapeHtml(String(BROKER_NAMES[String(s.brokerId)] || `Broker #${s.brokerId}`).replace(/\s+(Securities|Investment|Broking|Stock|House|Limited|Ltd)\b/gi, '').trim());
-      const sAvg = s.sellVolume > 0 ? +(s.sellAmount / s.sellVolume).toFixed(1) : ltp;
-      const sNet = Number(s.sellVolume - s.buyVolume);
-      return `  ${i + 1}. <b>Broker #${s.brokerId} (${sName}):</b> Sold ${Number(s.sellVolume).toLocaleString()} Kitta (Net: -${sNet.toLocaleString()}) @ Avg Rs. ${sAvg}`;
-    });
-
-    const msg = [
-      `📊 <b>DEEP STOCK AUDIT: <code>$${sym}</code></b> (${compName})`,
-      `<b>Session Audited:</b> <code>${tradeDate}</code> | <b>Sector:</b> ${sector}`,
-      `━━━━━━━━━━━━━━━━━━━━━━━━━━`,
-      `📈 <b>1. PRICE &amp; TREND STRUCTURE:</b>`,
-      `• <b>Live Price (LTP):</b> <b>Rs. ${ltp.toFixed(2)}</b> (${pChangeStr})`,
-      `• <b>Day Range:</b> Low Rs. ${low.toFixed(1)} – High Rs. ${high.toFixed(1)}`,
-      `• <b>20-Period Trend (EMA):</b> Rs. ${ema20.toFixed(2)} (${distFromEmaPct >= 0 ? '+' : ''}${distFromEmaPct}% from 20 EMA)`,
-      `• <b>20-Day Base Range:</b> Rs. ${minClose20.toFixed(1)} – Rs. ${maxClose20.toFixed(1)} (${baseCategory} ${closeBasePct}% Base)${minLow20 < minClose20 * 0.85 ? ` <i>[Extremes: Rs. ${minLow20.toFixed(1)} – Rs. ${maxHigh20.toFixed(1)}]</i>` : ''}`,
-      ``,
-      `🎯 <b>2. SMC &amp; ORDER FLOW DIAGNOSTICS:</b>`,
-      `• <b>Liquidity Sweep (Stop Hunt):</b> ${sweepStatus}`,
-      `• <b>Market Structure Shift (MSS):</b> ${mssStatus}`,
-      `• <b>Fair Value Gap (FVG / Imbalance):</b> ${fvgText}`,
-      `• <b>Volume Profile Point of Control:</b> <b>Rs. ${pocPrice.toFixed(1)}</b> (${pocSign}${pocDist}% from LTP | <i>${isAbovePoc ? 'Holding ABOVE POC ✅' : 'Testing below POC ⚠️'}</i>)`,
-      ``,
-      `🏛️ <b>3. UNIFIED 3-TIER CHECK &amp; INSTITUTIONAL COST:</b>`,
-      `• 🧭 <b>P1 Empirical Dot:</b> <b>${dotStatusStr}</b>`,
-      `• 🛡️ <b>Liquidity &amp; SCR3 Gate:</b> ${isIlliquid ? '⛔ <b>ILLIQUID (&lt; Rs. 15L)</b>' : `✅ Liquid (Rs. ${(turnover / 10000000).toFixed(2)} Cr)`} | ${isHighSellConc ? `⚠️ <b>High Seller Conc (BCR3 Sell ${bcr3Sell}% ≥ 55%)</b>` : `✅ SCR3 Safe (${bcr3Sell ?? 'N/A'}%)`}`,
-      `• 🎯 <b>Average Broker Buy Price (Cost Basis):</b> <b>Rs. ${avgBrokerPrice}</b> (${distSign}${distFromBroker}% from LTP)`,
-      `• 📊 <b>Multi-Timeframe VWAP (Cost Basis):</b> 5D: <b>${v5Str}</b> | 15D: <b>${v15Str}</b> | 1M: <b>${v1MStr}</b>`,
-      `• <b>Top Accumulating Desks (Last 5 Sessions):</b>`,
-      ...buyerLines,
-      `• <b>Buyer Dominance (BCR3 Buy):</b> <b>${bcr3Buy != null ? `${bcr3Buy}%` : 'N/A'}</b> vs BCR3 Sell <b>${bcr3Sell != null ? `${bcr3Sell}%` : 'N/A'}</b> (Net Spread: <b>${bcr3SpreadStr}</b>)`,
-      `• <b>Multi-Window Wash-Churn Audit:</b> <b>5D Retention ${leadRetention5D ?? 'N/A'}%</b> (Churn ${leadChurn5D ?? 'N/A'}%) | <b>20D Retention ${leadRetention20D ?? 'N/A'}%</b> (Churn ${leadChurn20D ?? 'N/A'}%) — <i>${maxChurn === null ? '⏳ Churn Unverified' : maxChurn > 35 ? '⚠️ High Two-Way Wash Churn Detected' : '✅ Clean Institutional Absorption'}</i>`,
-      `• <b>Top Selling / Distribution Desks:</b>`,
-      ...sellerLines,
-      ``,
-      `🌊 <b>4. VOLUME &amp; FLOAT ABSORPTION:</b>`,
-      `• <b>Today's Volume:</b> ${volume.toLocaleString()} Kitta (<b>${rvol}x</b> of 20D Avg ${avgVol20.toLocaleString()} Kitta)`,
-      `• <b>Turnover:</b> Rs. ${(turnover / 10000000).toFixed(2)} Crores`,
-      `• <b>Candle &amp; VDU Microstructure:</b> CLV <b>${clvPct}%</b> | Upper Wick <b>${wickPct}%</b> (${wickPct <= 45 ? '&lt;= 45% Safe ✅' : '&gt; 45% Distribution Risk ⚠️'}) | VDU <b>${Number(rvol || 0).toFixed(2)}x</b>${isPocketPivot ? ' | ⚡ <b>Pocket Pivot</b>' : ''}`,
-      `• <b>Supply Status:</b> ${isIlliquid ? '⛔ <b>Thin Volume / Illiquid (Not Institutional Cornering)</b>' : (isTrueCornering ? '🔥 <b>Institutional Float Cornering (Supply Vacuum)</b>' : (isNetInstitutionalPositive ? '📦 <b>Orderly Float Absorption</b>' : (isSevereDumping ? '🚨 <b>Active Institutional Distribution / Supply Influx</b>' : '⚖️ <b>Two-Way Retail &amp; Churn Circulation</b>')))}`,
-      `━━━━━━━━━━━━━━━━━━━━━━━━━━`,
-      `⚖️ <b>5. INVESTMENT &amp; PROFITABILITY VERDICT:</b>`,
-      verdictBadge,
-      `• <b>Audit Findings:</b> ${verdictReason}`,
-      ``,
-      `🎯 <b>6. TACTICAL PROFIT PLAYBOOK:</b>`,
-      `• 🟢 <b>Limit Buy Zone:</b> <code>Rs. ${buyZoneLow} – Rs. ${buyZoneHigh}</code> <i>(Anchored to POC Rs. ${pocPrice.toFixed(1)} &amp; Broker Avg Rs. ${avgBrokerPrice})</i>`,
-      `• 🛑 <b>Structural Invalidation Stop-Loss:</b> <code>Rs. ${structuralStop}</code> (-${slPct}% | <i>Floor: Rs. ${structuralFloor.toFixed(1)}</i>)`,
-      `• 💰 <b>Target 1 (Milestone 1):</b> <code>Rs. ${target1}</code> (+${t1Pct}% | <b>RRR ${rrr1} : 1</b> | <i>Sell 50% &amp; Move SL to BE</i>)`,
-      `• 🚀 <b>Target 2 (Circuit Runner):</b> <code>Rs. ${target2}</code> (+${t2Pct}% | <b>RRR ${rrr2} : 1</b> | <i>Upper Circuit Ceiling</i>)`,
-      `• 📲 <b>TMS Execution:</b> ${tmsActionGuide}`,
-      ``,
-      `💼 <b>7. 1% RISK POSITION SIZING:</b>`,
-      `• <b>Rs. 1 Lakh Portfolio (Rs. 1,000 Max Risk):</b> Buy <b>${shares1L} Kitta</b> (~Rs. ${deploy1L})`,
-      `• <b>Rs. 5 Lakh Portfolio (Rs. 5,000 Max Risk):</b> Buy <b>${shares5L} Kitta</b> (~Rs. ${deploy5L})`,
-      `━━━━━━━━━━━━━━━━━━━━━━━━━━`,
-      `💡 <i>Auto-arm Exit Guard alerts for this stock: <code>/track ${sym}</code></i>`
-    ].join('\n');
-
-    const res = await sendTelegramMessage(msg, { chatId: targetChatId });
-    return { success: Boolean(msg), message: msg, telegramResult: res };
+    const msg = formatStockDeepAnalysisTelegramHtml(analysis);
+    const res = dryRun ? null : await sendTelegramMessage(msg, { chatId: targetChatId });
+    return { success: Boolean(msg), message: msg, analysis, telegramResult: res };
   } catch (err) {
     console.warn('[TelegramNotifier] runStockDeepAnalysis error:', err.message);
-    const errRes = await sendTelegramMessage(`⚠️ Stock audit notice for ${sym}: ${err.message}`, { chatId: targetChatId });
-    return { success: false, error: err.message, telegramResult: errRes };
+    const errMsg = `⚠️ Stock audit notice for ${sym}: ${err.message}`;
+    const errRes = dryRun ? null : await sendTelegramMessage(errMsg, { chatId: targetChatId });
+    return { success: false, error: err.message, message: errMsg, telegramResult: errRes };
   }
 }
 

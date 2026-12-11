@@ -1,0 +1,590 @@
+// proxy/utils/stockAnalyzeEngine.mjs
+/**
+ * ═══════════════════════════════════════════════════════════════════════════
+ * DRAVYASHREE VALIDATED DEEP STOCK AUDIT ENGINE (/analyze SYMBOL)
+ * ───────────────────────────────────────────────────────────────────────────
+ * Built on the 4-year corporate-action-adjusted NEPSE backtest (2023–2026):
+ *   • Macro Gate First: FastGate_MA20 (DEFENSIVE_CASH_0 / SELECTIVE_50 / RISK_ON_100)
+ *   • Validated Tracks:
+ *       - #5 Dots STRONG_BUY + S_SD >= 70%  (66.1% 4Y / 64.2% OOS / 76.2% 2026 WR)
+ *       - #8 Dots BUY_SETUP  + S_SD >= 85%  (68.6% 4Y / 72.1% OOS WR)
+ *       - #9 Clean S_SD Top-10 (Excl. AVOID/Traps, RISK_ON_100 only, +40.72% OOS, 2.51x PF)
+ *   • Fixes all 12 legacy /analyze bugs (capped 1% risk sizing, prev-close % change,
+ *     60-bar SMA-seeded 20-EMA, 20D avg turnover liquidity gate, 0.5%-bin POC,
+ *     safe NEUTRAL regime fallback, data-freshness warning, fundamentals + lock-in,
+ *     validated Dots/20d exits with no premature BE ratchet, and informational-only SMC).
+ * ═══════════════════════════════════════════════════════════════════════════
+ */
+
+export function escapeAnalyzeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function round(v, d = 1) {
+  const n = Number(v);
+  return Number.isFinite(n) ? Number(n.toFixed(d)) : null;
+}
+
+function fmt(v, d = 1, fallback = 'N/A') {
+  const n = Number(v);
+  return Number.isFinite(n) ? n.toFixed(d) : fallback;
+}
+
+/**
+ * Fix #7: Properly warm-started 20-period EMA seeded by the 20-day SMA.
+ */
+export function computeSmaSeededEma(closes = [], period = 20) {
+  const valid = closes.map(Number).filter((v) => Number.isFinite(v) && v > 0);
+  if (valid.length === 0) return null;
+  if (valid.length <= period) {
+    return valid.reduce((a, b) => a + b, 0) / valid.length;
+  }
+  let ema = valid.slice(0, period).reduce((a, b) => a + b, 0) / period;
+  const k = 2 / (period + 1);
+  for (let i = period; i < valid.length; i++) {
+    ema = valid[i] * k + ema * (1 - k);
+  }
+  return ema;
+}
+
+/**
+ * Fix #9: Price-proportional Volume Profile Point of Control (0.5% bin width).
+ */
+export function computeAdaptivePoc(bars = [], ltp = 0) {
+  const refPx = Number(ltp || 0);
+  if (!Array.isArray(bars) || bars.length === 0 || refPx <= 0) {
+    return { pocPrice: refPx, binSize: 1 };
+  }
+  const binSize = Math.max(1, Math.round(refPx * 0.005));
+  const buckets = new Map();
+  for (const bar of bars) {
+    const h = Number(bar.highPrice ?? bar.high ?? bar.closePrice ?? bar.close ?? refPx);
+    const l = Number(bar.lowPrice ?? bar.low ?? bar.closePrice ?? bar.close ?? refPx);
+    const c = Number(bar.closePrice ?? bar.close ?? refPx);
+    const v = Number(bar.totalVolume ?? bar.volume ?? 0);
+    if (c <= 0 || v <= 0) continue;
+    const typical = (h + l + c) / 3;
+    const bucketPx = Math.round(typical / binSize) * binSize;
+    buckets.set(bucketPx, (buckets.get(bucketPx) || 0) + v);
+  }
+  let bestVol = -1;
+  let pocPrice = Math.round(refPx / binSize) * binSize;
+  for (const [px, vol] of buckets.entries()) {
+    if (vol > bestVol) {
+      bestVol = vol;
+      pocPrice = px;
+    }
+  }
+  return { pocPrice: pocPrice > 0 ? pocPrice : refPx, binSize };
+}
+
+/**
+ * Fix #5: Capital-capped 1% risk position sizing (never exceeds portfolio capital,
+ * never forces a minimum share count that violates the 1% risk limit).
+ */
+export function computeCappedPositionSize({
+  portfolioNpr,
+  riskFraction = 0.01,
+  entryPrice,
+  stopPrice,
+}) {
+  const cap = Number(portfolioNpr || 0);
+  const entry = Number(entryPrice || 0);
+  const stop = Number(stopPrice || 0);
+  if (cap <= 0 || entry <= 0) {
+    return { shares: 0, deployedNpr: 0, riskNpr: 0, actualRiskPct: 0, isCappedByCapital: false };
+  }
+  const riskPerShare = stop > 0 && stop < entry ? (entry - stop) : (entry * 0.09);
+  const maxRiskNpr = cap * riskFraction;
+  const riskShares = riskPerShare > 0 ? Math.floor(maxRiskNpr / riskPerShare) : 0;
+  const maxAffordable = Math.floor(cap / entry);
+  const isCappedByCapital = riskShares > maxAffordable;
+  let shares = Math.min(riskShares, maxAffordable);
+  if (shares >= 10) {
+    shares = Math.floor(shares / 10) * 10; // NEPSE 10-kitta board lot
+  }
+  const deployedNpr = Math.round(shares * entry);
+  const riskNpr = Math.round(shares * riskPerShare);
+  const actualRiskPct = cap > 0 ? +((riskNpr / cap) * 100).toFixed(2) : 0;
+  return { shares, deployedNpr, riskNpr, actualRiskPct, isCappedByCapital };
+}
+
+/**
+ * Checks whether a stock is inside a promoter lock-in expiry cliff (-30d to +45d).
+ */
+export function evaluatePromoterLockinCliff(lockinExpiry, refDate) {
+  if (!lockinExpiry || !refDate) return { active: false, expiryDate: null, daysUntil: null };
+  const expIso = String(lockinExpiry).slice(0, 10);
+  const refIso = String(refDate).slice(0, 10);
+  const tExp = Date.parse(`${expIso}T00:00:00Z`);
+  const tRef = Date.parse(`${refIso}T00:00:00Z`);
+  if (!Number.isFinite(tExp) || !Number.isFinite(tRef)) {
+    return { active: false, expiryDate: null, daysUntil: null };
+  }
+  const daysUntil = Math.round((tExp - tRef) / 86400000);
+  return {
+    active: daysUntil >= -30 && daysUntil <= 45,
+    expiryDate: expIso,
+    daysUntil,
+  };
+}
+
+/**
+ * Pure validated deep-stock analysis builder.
+ * `hist` is expected DESCENDING (hist[0] = latest session, hist[1] = previous session).
+ */
+export function buildStockDeepAnalysis({
+  sym,
+  compName = sym,
+  sector = 'NEPSE Equities',
+  hist = [],
+  flow5 = [],
+  flow20 = [],
+  flow5Metrics = {},
+  flow20Metrics = {},
+  vwapData = {},
+  fundamentals = null,
+  lockinExpiry = null,
+  dotAudit = null,
+  fastGate = null,
+  ssdEntry = null,
+  latestSessionDate = null,
+  brokerNames = {},
+} = {}) {
+  const cleanSym = String(sym || '').toUpperCase().trim();
+  const latest = hist[0] || {};
+  const prevBar = hist.length >= 2 ? hist[1] : null;
+
+  const ltp = Number(latest.closePrice ?? latest.ltp ?? 0);
+  const open = Number(latest.openPrice ?? ltp);
+  const high = Number(latest.highPrice ?? ltp);
+  const low = Number(latest.lowPrice ?? ltp);
+  const volume = Number(latest.totalVolume ?? 0);
+  const turnover = Number(latest.totalTurnover ?? 0);
+  const tradeDate = String(latest.date || latest.tradeDate || 'Latest Session').slice(0, 10);
+
+  // Fix #6: Day % change vs PREVIOUS CLOSE (fallback to open only if 1 bar exists)
+  const prevClose = prevBar && Number(prevBar.closePrice || 0) > 0 ? Number(prevBar.closePrice) : open;
+  const pChange = prevClose > 0 ? +(((ltp - prevClose) / prevClose) * 100).toFixed(2) : 0;
+
+  // Fix #11: Data freshness check
+  let isStaleData = false;
+  let staleDaysLag = 0;
+  if (latestSessionDate && /^\d{4}-\d{2}-\d{2}$/.test(tradeDate) && /^\d{4}-\d{2}-\d{2}$/.test(String(latestSessionDate).slice(0, 10))) {
+    const tData = Date.parse(`${tradeDate}T00:00:00Z`);
+    const tLatest = Date.parse(`${String(latestSessionDate).slice(0, 10)}T00:00:00Z`);
+    if (Number.isFinite(tData) && Number.isFinite(tLatest) && tLatest > tData) {
+      staleDaysLag = Math.round((tLatest - tData) / 86400000);
+      isStaleData = staleDaysLag >= 3; // > 1-2 calendar days behind latest synced market session
+    }
+  }
+
+  // Fix #7: Single SMA-seeded 20-EMA over up to 60 chronological bars
+  const ascCloses = [...hist].reverse().map((h) => Number(h.closePrice ?? h.ltp ?? 0)).filter((v) => v > 0);
+  const ema20 = computeSmaSeededEma(ascCloses, 20) || ltp;
+  const distFromEmaPct = ema20 > 0 ? +(((ltp - ema20) / ema20) * 100).toFixed(1) : 0;
+
+  // 20-Day Range, Volume & Fix #8 (20-Day Average Turnover Liquidity Gate)
+  const slice20 = hist.slice(0, 20);
+  const minClose20 = Math.min(...slice20.map((h) => Number(h.closePrice || ltp)));
+  const maxClose20 = Math.max(...slice20.map((h) => Number(h.closePrice || ltp)));
+  const avgVol20 = Math.round(slice20.reduce((s, h) => s + Number(h.totalVolume || 0), 0) / Math.max(1, slice20.length));
+  const avgTurnover20 = Math.round(slice20.reduce((s, h) => s + Number(h.totalTurnover || 0), 0) / Math.max(1, slice20.length));
+  const rvol = avgVol20 > 0 ? +(volume / avgVol20).toFixed(2) : 1.0;
+  const closeBasePct = minClose20 > 0 ? +(((maxClose20 - minClose20) / minClose20) * 100).toFixed(1) : 0;
+  const baseCategory = closeBasePct <= 7.0 ? 'Tight' : (closeBasePct <= 18.0 ? 'Moderate' : 'Wide');
+
+  // Fix #9: Adaptive 0.5%-bin Volume Profile POC
+  const { pocPrice, binSize: pocBinSize } = computeAdaptivePoc(slice20, ltp);
+  const pocDistPct = pocPrice > 0 ? +(((ltp - pocPrice) / pocPrice) * 100).toFixed(1) : 0;
+
+  // Candle microstructure (informational)
+  const candleRange = Math.max(0, high - low);
+  const clvPct = candleRange > 0 ? Math.round(((ltp - low) / candleRange) * 100) : 50;
+  const wickPct = candleRange > 0 ? Math.round(((high - Math.max(open, ltp)) / candleRange) * 100) : 0;
+
+  // 5-Session Structural Floor (for fallback stop reference)
+  const slice5 = hist.slice(0, 5);
+  const validSlice5 = slice5.filter((h) => Number(h.lowPrice || ltp) >= minClose20 * 0.75);
+  const structuralFloor = validSlice5.length > 0 ? Math.min(...validSlice5.map((h) => Number(h.lowPrice || ltp))) : low;
+
+  // Multi-Session Broker Flow (5D & 20D)
+  const buyers = (flow5 || []).filter((f) => Number(f.buyVolume || 0) > 0)
+    .sort((a, b) => (Number(b.buyVolume || 0) - Number(b.sellVolume || 0)) - (Number(a.buyVolume || 0) - Number(a.sellVolume || 0)));
+  const sellers = (flow5 || []).filter((f) => Number(f.sellVolume || 0) > 0)
+    .sort((a, b) => (Number(b.sellVolume || 0) - Number(b.buyVolume || 0)) - (Number(a.sellVolume || 0) - Number(a.buyVolume || 0)));
+
+  const top3Buyers = buyers.slice(0, 3);
+  const top3Sellers = sellers.slice(0, 3);
+  const top3GrossBuyVol = top3Buyers.reduce((acc, b) => acc + Number(b.buyVolume || 0), 0);
+  const top3BuyAmt = top3Buyers.reduce((acc, b) => acc + Number(b.buyAmount || 0), 0);
+  const top3NetBuyVol = top3Buyers.reduce((acc, b) => acc + Math.max(0, Number(b.buyVolume || 0) - Number(b.sellVolume || 0)), 0);
+  const top3GrossSellVol = top3Sellers.reduce((acc, s) => acc + Number(s.sellVolume || 0), 0);
+  const top3NetSellVol = top3Sellers.reduce((acc, s) => acc + Math.max(0, Number(s.sellVolume || 0) - Number(s.buyVolume || 0)), 0);
+
+  const totalBuyVolAll = (flow5 || []).reduce((acc, f) => acc + Number(f.buyVolume || 0), 0);
+  const totalSellVolAll = (flow5 || []).reduce((acc, f) => acc + Number(f.sellVolume || 0), 0);
+  const bcr3Buy = totalBuyVolAll > 0 ? +((top3GrossBuyVol / totalBuyVolAll) * 100).toFixed(1) : null;
+  const bcr3Sell = totalSellVolAll > 0 ? +((top3GrossSellVol / totalSellVolAll) * 100).toFixed(1) : null;
+  const bcr3Spread = (bcr3Buy !== null && bcr3Sell !== null) ? +(bcr3Buy - bcr3Sell).toFixed(1) : null;
+
+  let avgBrokerPrice = top3GrossBuyVol > 0 ? +(top3BuyAmt / top3GrossBuyVol).toFixed(1) : ltp;
+  if (!avgBrokerPrice || avgBrokerPrice <= 0) avgBrokerPrice = ltp;
+  const distFromBrokerPct = avgBrokerPrice > 0 ? +(((ltp - avgBrokerPrice) / avgBrokerPrice) * 100).toFixed(1) : 0;
+
+  const leadBuyer = top3Buyers[0] || null;
+  const leadSeller = top3Sellers[0] || null;
+  const leadSellerNet = leadSeller ? Math.max(0, Number(leadSeller.sellVolume || 0) - Number(leadSeller.buyVolume || 0)) : 0;
+  const leadRetention5D = flow5Metrics?.leadRetentionPct ?? null;
+  const leadChurn5D = flow5Metrics?.leadChurnPct ?? null;
+  const leadRetention20D = flow20Metrics?.leadRetentionPct ?? null;
+  const leadChurn20D = flow20Metrics?.leadChurnPct ?? null;
+  const churnVals = [leadChurn5D, leadChurn20D].filter((v) => v !== null && v !== undefined && Number.isFinite(Number(v))).map(Number);
+  const maxChurn = churnVals.length > 0 ? Math.max(...churnVals) : null;
+
+  // Fix #12: Fundamentals & Promoter Lock-In
+  const eps = fundamentals && Number.isFinite(Number(fundamentals.eps)) ? Number(fundamentals.eps) : null;
+  const bvps = fundamentals && Number.isFinite(Number(fundamentals.bookValue ?? fundamentals.bvps))
+    ? Number(fundamentals.bookValue ?? fundamentals.bvps)
+    : null;
+  const roe = fundamentals && Number.isFinite(Number(fundamentals.roe ?? fundamentals.roePct))
+    ? Number(fundamentals.roe ?? fundamentals.roePct)
+    : null;
+  const peRatio = eps !== null && eps > 0 && ltp > 0 ? +(ltp / eps).toFixed(1) : null;
+  const pbRatio = bvps !== null && bvps > 0 && ltp > 0 ? +(ltp / bvps).toFixed(2) : null;
+  const fiscalQuarter = fundamentals?.fiscalQuarter || null;
+  const lockin = evaluatePromoterLockinCliff(lockinExpiry || fundamentals?.promoterUnlockDate, tradeDate);
+
+  // Validated Stack Signals (#5, #8, #9 + FastGate_MA20)
+  const ssdPct = Number.isFinite(Number(ssdEntry?.ssdPct ?? dotAudit?.ssd?.ssdPct))
+    ? Number(ssdEntry?.ssdPct ?? dotAudit?.ssd?.ssdPct)
+    : null;
+  const ssdTop10Rank = Number.isFinite(Number(ssdEntry?.rank)) ? Number(ssdEntry.rank) : null;
+  const dotStance = dotAudit?.stance || 'NONE';
+  const dotTier = dotAudit?.convictionTier || 'NONE';
+  const dotScore = Number(dotAudit?.dotScore || 0);
+  const patternWrPct = Number.isFinite(Number(dotAudit?.historicalWinRatePct)) ? Number(dotAudit.historicalWinRatePct) : null;
+  const dotAvoidOrTrap = Boolean(
+    dotAudit && (dotStance === 'AVOID' || dotStance === 'EXIT_DISTRIBUTION' || dotAudit.isTrapSpike)
+  );
+
+  // Fix #8: 20-day average turnover liquidity floor (Rs. 15L avg, Rs. 5L today)
+  const isIlliquid = avgTurnover20 < 1_500_000 || turnover < 500_000;
+  const isHighSellConc = bcr3Sell !== null && bcr3Sell >= 55;
+  const isSevereDumping =
+    (top3NetSellVol > top3NetBuyVol * 1.15 && top3NetSellVol > 0) ||
+    (leadSellerNet > top3NetBuyVol * 0.6 && leadSellerNet > 0) ||
+    (bcr3Sell !== null && bcr3Buy !== null && bcr3Sell > 45 && bcr3Buy < bcr3Sell);
+
+  // Fix #10: Safe macro gate fallback (NEUTRAL / SELECTIVE_50 if fastGate missing, never blind BULL)
+  const fg = fastGate && typeof fastGate.exposure === 'number'
+    ? fastGate
+    : { exposure: 0.5, exposurePct: 50, label: 'UNVERIFIED_NEUTRAL', maxDotsSlots: 3, maxSsdSlots: 0, breadthMa20Pct: null, turnoverRatio10v60: null, isFallback: true };
+
+  const qualifies5 = Boolean(dotStance === 'STRONG_BUY' && (dotTier === 'A+' || dotTier === 'A') && (ssdPct === null || ssdPct >= 70));
+  const qualifies8 = Boolean(dotStance === 'BUY_SETUP' && ssdPct !== null && ssdPct >= 85);
+  const qualifies9 = Boolean(ssdTop10Rank !== null && ssdTop10Rank <= 10 && ssdPct !== null && ssdPct >= 85 && !dotAvoidOrTrap);
+
+  // Determine Validated Verdict & Exit Plan
+  let verdictCode = 'WATCHLIST_NEUTRAL';
+  let verdictBadge = '⚪ <b>WATCHLIST ONLY — NO VALIDATED EDGE</b>';
+  let verdictReason = '';
+  let calibratedStatsStr = 'No validated backtest edge (20d OOS baseline: 37.2% WR, -1.46% mean)';
+  let planMode = 'REFERENCE'; // 'DOTS' | 'SSD_20D' | 'REFERENCE'
+
+  const dTp = dotAudit?.tradePlan || {};
+  let stopPrice = Number(dTp.stopLossPrice ?? dTp.stopLoss ?? Math.max(1, +(Math.min(ltp * 0.91, structuralFloor * 0.99)).toFixed(1)));
+  let targetPrice = Number(dTp.targetPrice ?? +(ltp * 1.15).toFixed(1));
+  let chaseCapPrice = Number(dTp.chaseCapPrice ?? +(ltp * 1.04).toFixed(1));
+  let trailArmPrice = Number(dTp.trailArmPrice ?? +(ltp * 1.10).toFixed(1));
+  let trailDropPct = Number(dTp.trailDropPct ?? 5.0);
+  let maxHoldDays = Number(dTp.maxHoldDays ?? 45);
+  let actionGuide = '';
+
+  const leadBuyerName = leadBuyer
+    ? escapeAnalyzeHtml(String(brokerNames[String(leadBuyer.brokerId)] || `Broker #${leadBuyer.brokerId}`).replace(/\s+(Securities|Investment|Broking|Stock|House|Limited|Ltd)\b/gi, '').trim())
+    : 'N/A';
+  const leadSellerName = leadSeller
+    ? escapeAnalyzeHtml(String(brokerNames[String(leadSeller.brokerId)] || `Broker #${leadSeller.brokerId}`).replace(/\s+(Securities|Investment|Broking|Stock|House|Limited|Ltd)\b/gi, '').trim())
+    : 'N/A';
+
+  if (isIlliquid) {
+    verdictCode = 'AVOID_ILLIQUID';
+    verdictBadge = '🔴 <b>AVOID — ILLIQUID (20D AVG &lt; Rs. 15L)</b>';
+    verdictReason = `20D average turnover is only <b>Rs. ${(avgTurnover20 / 1e5).toFixed(1)}L</b> (today Rs. ${(turnover / 1e5).toFixed(1)}L). Illiquid scrips averaged <b>-3.06%</b> (28.6% WR, 0.28x PF) in Blind OOS — thin prints distort broker ratios.`;
+    calibratedStatsStr = '20D Illiquid Trap: 28.6% OOS WR • -3.06% mean 20d (0.28x PF)';
+    actionGuide = 'STAND ASIDE. Require 20D avg turnover ≥ Rs. 20 Lakh before considering.';
+  } else if (dotAvoidOrTrap || isHighSellConc || isSevereDumping) {
+    verdictCode = 'AVOID_DUMP_TRAP';
+    verdictBadge = '🔴 <b>AVOID — DISTRIBUTION / TRAP / SELL PRESSURE</b>';
+    const reasons = [];
+    if (dotStance === 'EXIT_DISTRIBUTION') reasons.push('Dots Whale Distribution Exit active');
+    else if (dotStance === 'AVOID') reasons.push('Dots Veto / AVOID (high churn or weak structure)');
+    if (dotAudit?.isTrapSpike) reasons.push('Trap Spike flagged (price jump without fresh institutional buying)');
+    if (isHighSellConc) reasons.push(`High Seller Concentration (BCR3 Sell ${bcr3Sell}% ≥ 55%)`);
+    else if (isSevereDumping) reasons.push(`Net selling led by Broker #${leadSeller?.brokerId ?? '?'} (${leadSellerName}, -${leadSellerNet.toLocaleString()} Kitta)`);
+    verdictReason = `${reasons.join('; ')}. Do NOT buy into institutional distribution or trap spikes.`;
+    calibratedStatsStr = 'Avoid / Dump Bucket: 38.5% OOS WR • -1.40% mean 20d (0.65x PF)';
+    actionGuide = 'STAND ASIDE. Wait for Dots veto to clear and net broker flow to turn positive.';
+  } else if (qualifies5 || qualifies8 || qualifies9) {
+    const trackTag = qualifies5
+      ? `#5 Dots Tier ${dotTier} + S_SD ${fmt(ssdPct, 1)}%`
+      : (qualifies8 ? `#8 Tier-B High-Demand (S_SD ${fmt(ssdPct, 1)}%)` : `#9 Clean S_SD Top-10 (#${ssdTop10Rank}, ${fmt(ssdPct, 1)}%)`);
+
+    if (fg.exposure === 0 && fg.isSufficientUniverse !== false) {
+      verdictCode = 'STANDBY_CASH_GATE';
+      verdictBadge = `🟡 <b>STANDBY (CASH GATE 0%) — QUALIFIES FOR ${escapeAnalyzeHtml(trackTag)}</b>`;
+      verdictReason = `Stock passes <b>${escapeAnalyzeHtml(trackTag)}</b>, <b>BUT FastGate_MA20 is DEFENSIVE CASH (0%)</b> (Breadth ${fmt(fg.breadthMa20Pct, 1)}% &lt; 40%, Turn ${fmt(fg.turnoverRatio10v60, 2)}x, Index &lt; MA20). Hold cash until FastGate flips to SELECTIVE (50%) or RISK-ON (100%).`;
+      calibratedStatsStr = qualifies5
+        ? 'When Active (#5): 66.1% 4Y WR • 64.2% OOS WR • 76.2% in 2026 (5.68x PF)'
+        : (qualifies8 ? 'When Active (#8): 68.6% 4Y WR • 72.1% OOS WR (1.86x PF)' : 'When Active (#9 in RISK-ON): 56.2% 4Y / 50.0% OOS WR • +40.72% OOS (2.51x PF)');
+      planMode = qualifies9 && !qualifies5 && !qualifies8 ? 'SSD_20D' : 'DOTS';
+      if (planMode === 'SSD_20D') {
+        chaseCapPrice = +(ltp * 1.018).toFixed(1);
+        maxHoldDays = 20;
+      }
+      actionGuide = 'DO NOT ENTER YET. Keep at top of watchlist; deploy only if FastGate flips ≥ 50% (or 100% for #9).';
+    } else if (qualifies5) {
+      verdictCode = 'STRONG_BUY_5';
+      verdictBadge = `🟢 <b>BUY SETUP — #5 DOTS TIER ${escapeAnalyzeHtml(dotTier)} + S_SD (${fmt(ssdPct, 1)}%)</b>`;
+      verdictReason = `Cleared validated <b>#5 Dots ${escapeAnalyzeHtml(dotTier)}</b> (Score ${dotScore}/100, S_SD ${fmt(ssdPct, 1)}%) with FastGate ${escapeAnalyzeHtml(fg.label)} (${fg.exposurePct}%). Real 20D liquidity Rs. ${(avgTurnover20 / 1e5).toFixed(1)}L/day; lead buyer Broker #${leadBuyer?.brokerId ?? '?'} (${leadBuyerName}).`;
+      calibratedStatsStr = `4Y Portfolio: 66.1% WR (1.98x PF) • Blind OOS: 64.2% WR • 2026: 76.2% WR (5.68x PF)${patternWrPct ? ` | Pattern: ${patternWrPct.toFixed(1)}%` : ''}`;
+      planMode = 'DOTS';
+      actionGuide = `T+1 Open Limit ≤ Rs. ${fmt(chaseCapPrice, 1)} (+4% cap). Use Dots Trailing Exit (NO premature BE ratchet). Respect T+2 Demat lock.`;
+    } else if (qualifies8) {
+      verdictCode = 'HIGH_DEMAND_BUY_8';
+      verdictBadge = `🟢 <b>BUY SETUP — #8 HIGH-DEMAND TIER-B (S_SD ${fmt(ssdPct, 1)}%)</b>`;
+      verdictReason = `Cleared validated <b>#8 Tier-B BUY_SETUP + S_SD ≥ 85%</b> (S_SD ${fmt(ssdPct, 1)}%, Dot Score ${dotScore}/100) with FastGate ${escapeAnalyzeHtml(fg.label)} (${fg.exposurePct}%).`;
+      calibratedStatsStr = '4Y Portfolio: 68.6% WR (2.08x PF) • Blind OOS: 72.1% WR (+29.05%, 1.86x PF)';
+      planMode = 'DOTS';
+      actionGuide = `T+1 Open Limit ≤ Rs. ${fmt(chaseCapPrice, 1)}. Follow Dots Trailing Exit & hard SL Rs. ${fmt(stopPrice, 1)} after T+2 lock.`;
+    } else if (qualifies9 && fg.exposure >= 1.0) {
+      verdictCode = 'CLEAN_SSD_20D_9';
+      verdictBadge = `🟢 <b>MOMENTUM BUY — #9 CLEAN S_SD TOP-10 (#${ssdTop10Rank}, ${fmt(ssdPct, 1)}%)</b>`;
+      verdictReason = `Ranked <b>#${ssdTop10Rank}</b> in <b>#9 Clean S_SD 20d Momentum</b> (Dots AVOID/Traps excluded) with <b>FastGate RISK-ON (100%)</b> active.`;
+      calibratedStatsStr = '4Y Portfolio: 56.2% WR (+203.4%, 2.51x PF) • Blind OOS: 50.0% WR (+40.72%, 2.02x PF)';
+      planMode = 'SSD_20D';
+      chaseCapPrice = +(ltp * 1.018).toFixed(1);
+      maxHoldDays = 20;
+      actionGuide = `T+1 Open entry ONLY if gap ≤ +1.8% (Rs. ${fmt(chaseCapPrice, 1)}). Hold fixed 20 sessions (no tight stops); respect T+2 lock.`;
+    } else {
+      verdictCode = 'STANDBY_CHOP_GATE';
+      verdictBadge = `🟡 <b>STANDBY (CHOP DEFENSE) — #9 CLEAN S_SD (#${ssdTop10Rank}, ${fmt(ssdPct, 1)}%)</b>`;
+      verdictReason = `Qualifies for <b>#9 Clean S_SD Top-10</b>, but FastGate is only <b>SELECTIVE (50%)</b>. In 2026 chop, #9 dropped to 41.7% WR — wait for <b>RISK-ON (100%)</b> (Index &gt; MA20 &amp; Breadth ≥ 45%) or a #5/#8 Dots confirmation.`;
+      calibratedStatsStr = '#9 Clean S_SD requires RISK-ON (100%) — 4Y: 56.2% WR (2.51x PF) | 2026 chop: 41.7% WR';
+      planMode = 'SSD_20D';
+      chaseCapPrice = +(ltp * 1.018).toFixed(1);
+      maxHoldDays = 20;
+      actionGuide = 'HOLD OFF in SELECTIVE (50%) chop. Deploy into #9 only when FastGate turns RISK-ON (100%).';
+    }
+  } else {
+    verdictCode = 'WATCHLIST_NEUTRAL';
+    verdictBadge = '⚪ <b>WATCHLIST ONLY — NO VALIDATED BUY SIGNAL</b>';
+    verdictReason = `Did not clear #5 Dots STRONG_BUY (Tier ${escapeAnalyzeHtml(dotTier)}, Score ${dotScore}/100), #8 Tier-B S_SD ≥ 85%, or #9 Clean S_SD Top-10${ssdPct !== null ? ` (S_SD ${fmt(ssdPct, 1)}%)` : ''}. Unvalidated chart patterns alone showed negative OOS expectancy (-1.87%).`;
+    actionGuide = 'WAIT. Deploy capital only into validated #5 / #8 / #9 setups when FastGate permits.';
+  }
+
+  if (lockin.active) {
+    verdictReason += ` ⚠️ <b>Promoter Lock-In Cliff:</b> unlocks ${lockin.expiryDate} (${lockin.daysUntil >= 0 ? `in ${lockin.daysUntil}d` : `${Math.abs(lockin.daysUntil)}d ago`}).`;
+  }
+
+  // Fix #5: Capital-capped 1% risk position sizing
+  const refStopForSizing = planMode === 'SSD_20D' ? +(ltp * 0.91).toFixed(1) : stopPrice;
+  const sizing1L = computeCappedPositionSize({ portfolioNpr: 100_000, riskFraction: 0.01, entryPrice: ltp, stopPrice: refStopForSizing });
+  const sizing5L = computeCappedPositionSize({ portfolioNpr: 500_000, riskFraction: 0.01, entryPrice: ltp, stopPrice: refStopForSizing });
+
+  const formatDesk = (item, isSeller = false) => {
+    const name = escapeAnalyzeHtml(String(brokerNames[String(item.brokerId)] || `Broker #${item.brokerId}`).replace(/\s+(Securities|Investment|Broking|Stock|House|Limited|Ltd)\b/gi, '').trim());
+    const bVol = Number(item.buyVolume || 0);
+    const sVol = Number(item.sellVolume || 0);
+    if (isSeller) {
+      const avg = sVol > 0 ? +(Number(item.sellAmount || 0) / sVol).toFixed(1) : ltp;
+      return { brokerId: item.brokerId, name, vol: sVol, net: Math.max(0, sVol - bVol), avg };
+    }
+    const avg = bVol > 0 ? +(Number(item.buyAmount || 0) / bVol).toFixed(1) : ltp;
+    const net = bVol - sVol;
+    const retPct = bVol > 0 ? Math.max(0, Math.min(100, Math.round((net / bVol) * 100))) : 0;
+    const churnPct = bVol > 0 ? Math.min(100, Math.round((sVol / bVol) * 100)) : 0;
+    return { brokerId: item.brokerId, name, vol: bVol, net, retPct, churnPct, avg, amtCr: +(Number(item.buyAmount || 0) / 1e7).toFixed(2) };
+  };
+
+  return {
+    symbol: cleanSym,
+    compName,
+    sector,
+    tradeDate,
+    isStaleData,
+    staleDaysLag,
+    latestSessionDate,
+    price: { ltp, open, high, low, prevClose, pChange, volume, turnover, avgVol20, avgTurnover20, rvol, ema20: round(ema20, 2), distFromEmaPct, minClose20, maxClose20, closeBasePct, baseCategory, pocPrice, pocBinSize, pocDistPct, clvPct, wickPct, structuralFloor },
+    fastGate: fg,
+    validated: {
+      verdictCode,
+      verdictBadge,
+      verdictReason,
+      calibratedStatsStr,
+      dotStance,
+      dotTier,
+      dotScore,
+      patternWrPct,
+      ssdPct,
+      ssdTop10Rank,
+      qualifies5,
+      qualifies8,
+      qualifies9,
+      isIlliquid,
+      isHighSellConc,
+      isSevereDumping,
+      dotAvoidOrTrap,
+    },
+    tradePlan: {
+      planMode,
+      chaseCapPrice: round(chaseCapPrice, 1),
+      targetPrice: round(targetPrice, 1),
+      trailArmPrice: round(trailArmPrice, 1),
+      trailDropPct: round(trailDropPct, 1),
+      stopPrice: round(stopPrice, 1),
+      slPct: ltp > 0 ? +(((ltp - stopPrice) / ltp) * 100).toFixed(1) : null,
+      maxHoldDays,
+      actionGuide,
+    },
+    sizing: { portfolio1L: sizing1L, portfolio5L: sizing5L },
+    fundamentals: { eps, peRatio, bvps, pbRatio, roe, fiscalQuarter, lockin },
+    broker: {
+      avgBrokerPrice,
+      distFromBrokerPct,
+      vwap5D: vwapData?.vwap5D ?? null,
+      vwap15D: vwapData?.vwap15D ?? null,
+      vwap1M: vwapData?.vwap1M ?? null,
+      bcr3Buy,
+      bcr3Sell,
+      bcr3Spread,
+      leadRetention5D,
+      leadChurn5D,
+      leadRetention20D,
+      leadChurn20D,
+      maxChurn,
+      top3Buyers: top3Buyers.map((b) => formatDesk(b, false)),
+      top3Sellers: top3Sellers.map((s) => formatDesk(s, true)),
+    },
+  };
+}
+
+/**
+ * Formats the validated Deep Stock Audit into clean Telegram HTML (< 4096 chars).
+ */
+export function formatStockDeepAnalysisTelegramHtml(a) {
+  const p = a.price;
+  const v = a.validated;
+  const fg = a.fastGate;
+  const tp = a.tradePlan;
+  const f = a.fundamentals;
+  const b = a.broker;
+  const s1 = a.sizing.portfolio1L;
+  const s5 = a.sizing.portfolio5L;
+
+  const pChgSign = p.pChange >= 0 ? '+' : '';
+  const fgShort = fg.exposure === 0
+    ? `🛡️ DEFENSIVE CASH (0%)`
+    : (fg.exposure >= 1 ? `🟢 RISK-ON (100%)` : `⚖️ SELECTIVE (50%)`);
+  const fgDetail = fg.breadthMa20Pct !== null
+    ? ` (MA20 Breadth ${fmt(fg.breadthMa20Pct, 1)}%, Turn ${fmt(fg.turnoverRatio10v60, 2)}x)`
+    : '';
+
+  const lines = [
+    `📊 <b>DEEP STOCK AUDIT: <code>$${escapeAnalyzeHtml(a.symbol)}</code></b> (${escapeAnalyzeHtml(a.compName)})`,
+    `<b>Session Close:</b> <code>${escapeAnalyzeHtml(a.tradeDate)}</code> | <b>Sector:</b> ${escapeAnalyzeHtml(a.sector)}`,
+    `<b>Close Price:</b> <b>Rs. ${fmt(p.ltp, 2)}</b> (${pChgSign}${fmt(p.pChange, 2)}% vs prev close Rs. ${fmt(p.prevClose, 1)})`,
+    `🚦 <b>FastGate_MA20:</b> ${fgShort}${fgDetail}`,
+  ];
+
+  if (a.isStaleData) {
+    lines.push(`⚠️ <b>Stale Data Notice:</b> Last ledger bar is <code>${escapeAnalyzeHtml(a.tradeDate)}</code> (${a.staleDaysLag}d behind latest session <code>${escapeAnalyzeHtml(a.latestSessionDate)}</code>).`);
+  }
+
+  lines.push(
+    `━━━━━━━━━━━━━━━━━━━━━━━━━━`,
+    `⚖️ <b>1. VALIDATED VERDICT &amp; CALIBRATED EDGE:</b>`,
+    v.verdictBadge,
+    `• <b>Stack Status:</b> Dots <b>${escapeAnalyzeHtml(v.dotStance)}</b> (Tier ${escapeAnalyzeHtml(v.dotTier)}, ${v.dotScore}/100) | <b>S_SD:</b> ${v.ssdPct !== null ? `${fmt(v.ssdPct, 1)}%` : 'N/A'}${v.ssdTop10Rank ? ` (#${v.ssdTop10Rank} Clean Top-10)` : ''}`,
+    `• <b>Calibrated Backtest:</b> <i>${escapeAnalyzeHtml(v.calibratedStatsStr)}</i>`,
+    `• <b>Why:</b> ${v.verdictReason}`,
+    ``,
+    `🎯 <b>2. VALIDATED TRADE PLAN &amp; 1% RISK SIZING:</b>`,
+  );
+
+  const isStandbyOrAvoid = !['STRONG_BUY_5', 'HIGH_DEMAND_BUY_8', 'CLEAN_SSD_20D_9'].includes(v.verdictCode);
+  if (tp.planMode === 'SSD_20D') {
+    lines.push(
+      `• <b>Style:</b> #9 Clean S_SD Fixed 20-Session Hold${isStandbyOrAvoid ? ' <i>(Standby / Reference Only)</i>' : ''}`,
+      `• <b>Pre-Open Gap Cap (+1.8%):</b> ≤ <code>Rs. ${fmt(tp.chaseCapPrice, 1)}</code> | <b>Hold:</b> 20 sessions (CDSC T+2 lock)`,
+      `• <b>Risk Reference (-9%):</b> ~Rs. ${fmt(p.ltp * 0.91, 1)} <i>(No tight stops or early ratchets on S_SD)</i>`,
+    );
+  } else {
+    lines.push(
+      `• <b>Style:</b> Empirical Dots Trailing Plan${isStandbyOrAvoid ? ' <i>(Standby / Reference Only)</i>' : ''}`,
+      `• <b>Chase Cap:</b> ≤ <code>Rs. ${fmt(tp.chaseCapPrice, 1)}</code> | <b>TP:</b> <code>Rs. ${fmt(tp.targetPrice, 1)}</code> | <b>Trail:</b> <code>Rs. ${fmt(tp.trailArmPrice, 1)}</code> (-${fmt(tp.trailDropPct, 1)}%)`,
+      `• <b>Hard Stop-Loss:</b> <code>Rs. ${fmt(tp.stopPrice, 1)}</code> (-${fmt(tp.slPct, 1)}%) | <b>Max Hold:</b> ${tp.maxHoldDays}d <i>(No premature BE shakeout)</i>`,
+    );
+  }
+  lines.push(
+    `• <b>Action:</b> ${escapeAnalyzeHtml(tp.actionGuide)}`,
+    `• <b>1L Port (≤1% Risk):</b> <b>${s1.shares} Kitta</b> (~Rs. ${s1.deployedNpr.toLocaleString()} | Risk ${s1.actualRiskPct}%${s1.isCappedByCapital ? ', cap-limited' : ''})`,
+    `• <b>5L Port (≤1% Risk):</b> <b>${s5.shares} Kitta</b> (~Rs. ${s5.deployedNpr.toLocaleString()} | Risk ${s5.actualRiskPct}%${s5.isCappedByCapital ? ', cap-limited' : ''})`,
+    ``,
+    `📑 <b>3. FUNDAMENTALS &amp; VALUATION:</b>`,
+  );
+
+  const hasFund = f.eps !== null || f.bvps !== null || f.roe !== null;
+  if (hasFund) {
+    lines.push(
+      `• <b>EPS:</b> ${f.eps !== null ? `Rs. ${fmt(f.eps, 2)}` : 'N/A'} | <b>P/E:</b> ${f.peRatio !== null ? `${fmt(f.peRatio, 1)}x` : (f.eps !== null && f.eps <= 0 ? 'Negative' : 'N/A')} | <b>ROE:</b> ${f.roe !== null ? `${fmt(f.roe, 1)}%` : 'N/A'}`,
+      `• <b>Book Value:</b> ${f.bvps !== null ? `Rs. ${fmt(f.bvps, 1)}` : 'N/A'} | <b>P/B:</b> ${f.pbRatio !== null ? `${fmt(f.pbRatio, 2)}x` : 'N/A'}${f.fiscalQuarter ? ` <i>(${escapeAnalyzeHtml(f.fiscalQuarter)})</i>` : ''}`,
+    );
+  } else {
+    lines.push(`• <i>Fundamental ratios unavailable for this scrip in latest snapshot.</i>`);
+  }
+  if (f.lockin.active) {
+    lines.push(`• 🚨 <b>Promoter Lock-In Cliff:</b> Unlocks <code>${escapeAnalyzeHtml(f.lockin.expiryDate)}</code> (${f.lockin.daysUntil >= 0 ? `in ${f.lockin.daysUntil}d` : `${Math.abs(f.lockin.daysUntil)}d ago`})`);
+  } else if (f.lockin.expiryDate) {
+    lines.push(`• 🛡️ <b>Promoter Lock-In:</b> Safe (unlock ${escapeAnalyzeHtml(f.lockin.expiryDate)})`);
+  }
+
+  lines.push(
+    ``,
+    `🏛️ <b>4. INSTITUTIONAL BROKER FLOW &amp; LIQUIDITY:</b>`,
+    `• <b>Liquidity (20D Avg):</b> <b>Rs. ${(p.avgTurnover20 / 1e5).toFixed(1)}L/day</b> (Today: Rs. ${(p.turnover / 1e5).toFixed(1)}L | ${p.rvol}x avg vol) ${v.isIlliquid ? '⛔' : '✅'}`,
+    `• <b>Average Broker Buy Price (Cost Basis):</b> <b>Rs. ${fmt(b.avgBrokerPrice, 1)}</b> (${b.distFromBrokerPct >= 0 ? '+' : ''}${fmt(b.distFromBrokerPct, 1)}% from close)`,
+    `• <b>Multi-Timeframe VWAP:</b> 5D: <b>${b.vwap5D ? `Rs. ${b.vwap5D}` : 'N/A'}</b> | 15D: <b>${b.vwap15D ? `Rs. ${b.vwap15D}` : 'N/A'}</b> | 1M: <b>${b.vwap1M ? `Rs. ${b.vwap1M}` : 'N/A'}</b>`,
+    `• <b>BCR3 Buy vs Sell (5D):</b> <b>${b.bcr3Buy !== null ? `${b.bcr3Buy}%` : 'N/A'}</b> vs <b>${b.bcr3Sell !== null ? `${b.bcr3Sell}%` : 'N/A'}</b> (Net Spread: <b>${b.bcr3Spread !== null ? `${b.bcr3Spread >= 0 ? '+' : ''}${b.bcr3Spread}%` : 'N/A'}</b>)`,
+    `• <b>Wash-Churn Audit:</b> 5D Ret <b>${b.leadRetention5D ?? 'N/A'}%</b> (Churn ${b.leadChurn5D ?? 'N/A'}%) | 20D Ret <b>${b.leadRetention20D ?? 'N/A'}%</b> (Churn ${b.leadChurn20D ?? 'N/A'}%)`,
+  );
+
+  if (b.top3Buyers.length > 0) {
+    lines.push(`• <b>Top Buyers (5D):</b>`);
+    b.top3Buyers.forEach((d, i) => {
+      lines.push(`  ${i + 1}. <b>#${d.brokerId} ${d.name}:</b> ${d.vol.toLocaleString()} (Net ${d.net >= 0 ? '+' : ''}${d.net.toLocaleString()} | Ret ${d.retPct}%) @ Rs. ${d.avg}`);
+    });
+  }
+  if (b.top3Sellers.length > 0) {
+    lines.push(`• <b>Top Sellers (5D):</b>`);
+    b.top3Sellers.forEach((d, i) => {
+      lines.push(`  ${i + 1}. <b>#${d.brokerId} ${d.name}:</b> Sold ${d.vol.toLocaleString()} (Net -${d.net.toLocaleString()}) @ Rs. ${d.avg}`);
+    });
+  }
+
+  lines.push(
+    ``,
+    `📐 <b>5. PRICE CONTEXT <i>(Informational Only — Not Used in Verdict)</i>:</b>`,
+    `• <b>20-EMA (60d Warmed):</b> Rs. ${fmt(p.ema20, 1)} (${p.distFromEmaPct >= 0 ? '+' : ''}${fmt(p.distFromEmaPct, 1)}%) | <b>20D Base:</b> Rs. ${fmt(p.minClose20, 1)}–${fmt(p.maxClose20, 1)} (${p.baseCategory} ${p.closeBasePct}%)`,
+    `• <b>Adaptive POC (Rs. ${p.pocBinSize} bins):</b> Rs. ${fmt(p.pocPrice, 1)} (${p.pocDistPct >= 0 ? '+' : ''}${fmt(p.pocDistPct, 1)}%) | <b>Candle:</b> CLV ${p.clvPct}%, Wick ${p.wickPct}%`,
+    `━━━━━━━━━━━━━━━━━━━━━━━━━━`,
+    `💡 <i>Track exit alerts: <code>/track ${escapeAnalyzeHtml(a.symbol)}</code> • Full list: <code>/dots</code></i>`
+  );
+
+  return lines.join('\n');
+}

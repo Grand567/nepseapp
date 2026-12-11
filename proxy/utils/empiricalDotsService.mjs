@@ -19,6 +19,15 @@ import { bsToAd } from '../../src/utils/bikramSambat.js';
 import { formatNptDateIso } from '../../src/utils/nepseCalendar.js';
 import { calculateEMA } from '../../src/utils/indicators.js';
 import { evaluateEmpiricalStockPrediction } from '../../src/utils/empiricalDotPredictor.js';
+import {
+  SSD_PURE_TRACK_MIN_PCT,
+  computeFastGateMa20,
+  computeLeaveOneOutSectorRet10,
+  computeStockSupplyDemandFeatures,
+  rankCrossSectionalSupplyDemand,
+} from '../../src/utils/supplyDemandAlpha.js';
+
+const ENGINE_REVISION = 'combo-b3-a1-ssd-v2';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -523,14 +532,40 @@ export function buildEmpiricalDotsSnapshot(options = {}) {
     exitDistributionCount: 0,
     trapWarningCount: 0,
     avoidCount: 0,
+    ssdGatedOutCount: 0,
+    ssdTrackCount: 0,
   };
 
+  // Pre-filter active non-stale equities & preload broker rollups once for both S_SD & Dots
+  const activeItems = [];
+  const rollupBySym = new Map();
   for (const item of stockSeries) {
     const lastDate = item.adjusted[item.adjusted.length - 1].date;
     if (staleCutoffMs > 0 && new Date(`${lastDate}T00:00:00Z`).getTime() < staleCutoffMs) {
       continue;
     }
+    const dailyRollup = loadRecentDailyRollup(item.sym, brokerAllTimeDir, db, brokerLookbackDates, asOfDate);
+    rollupBySym.set(item.sym, dailyRollup);
+    activeItems.push(item);
+  }
 
+  // Compute FastGate_MA20 macro exposure + cross-sectional S_SD ranks across active pure equities
+  const fastGateRaw = computeFastGateMa20(activeItems, asOfDate || maxSessionDate || null);
+  const sectorRet10Map = computeLeaveOneOutSectorRet10(activeItems, asOfDate || maxSessionDate || null);
+  const ssdFeatureList = activeItems.map((item) =>
+    computeStockSupplyDemandFeatures({
+      symbol: item.sym,
+      candles: item.adjusted,
+      dailyRollup: rollupBySym.get(item.sym) || {},
+      mktIdxByDate: fastGateRaw.mktIdxByDate,
+      sectorRet10d: sectorRet10Map.get(item.sym) ?? 0,
+      asOfDate: asOfDate || maxSessionDate || null,
+    })
+  );
+  const ssdRankMap = rankCrossSectionalSupplyDemand(ssdFeatureList);
+  const { mktIdxByDate: _dropIdxMap, ...fastGatePublic } = fastGateRaw;
+
+  for (const item of activeItems) {
     let repeatDefyCount = 0;
     let lastDefyIdx = -999;
     const adj = item.adjusted;
@@ -547,7 +582,8 @@ export function buildEmpiricalDotsSnapshot(options = {}) {
       }
     }
 
-    const dailyRollup = loadRecentDailyRollup(item.sym, brokerAllTimeDir, db, brokerLookbackDates, asOfDate);
+    const dailyRollup = rollupBySym.get(item.sym) || {};
+    const ssdRank = ssdRankMap.get(item.sym) || null;
     const pred = evaluateEmpiricalStockPrediction({
       symbol: item.sym,
       candles: item.adjusted,
@@ -564,6 +600,8 @@ export function buildEmpiricalDotsSnapshot(options = {}) {
       marketRegime: nepse.marketRegime,
       promoterLockIn: lockinMap.get(item.sym) || null,
       repeatDefyCount,
+      ssdRank,
+      fastGate: fastGatePublic,
     });
 
     const record = {
@@ -573,6 +611,7 @@ export function buildEmpiricalDotsSnapshot(options = {}) {
     };
 
     counts.scannedCount += 1;
+    if (record.ssd?.gatedFromStrongBuy) counts.ssdGatedOutCount += 1;
     if (record.convictionTier === 'A+') counts.aPlusCount += 1;
     if (record.isStealthRadar) counts.stealthRadarCount += 1;
     if (record.isTrapSpike) counts.trapWarningCount += 1;
@@ -588,11 +627,61 @@ export function buildEmpiricalDotsSnapshot(options = {}) {
   }
 
   allPredictions.sort((a, b) => {
-    const aPlusDiff = (b.convictionTier === 'A+' ? 1 : 0) - (a.convictionTier === 'A+' ? 1 : 0);
-    return aPlusDiff || (STANCE_RANK[b.stance] - STANCE_RANK[a.stance]) || (b.dotScore - a.dotScore);
+    const stanceDiff = (STANCE_RANK[b.stance] ?? 0) - (STANCE_RANK[a.stance] ?? 0);
+    const wrDiff = (Number(b.historicalWinRatePct) || 0) - (Number(a.historicalWinRatePct) || 0);
+    const ssdDiff = (Number(b.ssd?.ssdPct) || 0) - (Number(a.ssd?.ssdPct) || 0);
+    const bScore = b.blendedScore ?? b.dotScore ?? 0;
+    const aScore = a.blendedScore ?? a.dotScore ?? 0;
+    return stanceDiff || wrDiff || ssdDiff || (bScore - aScore);
   });
 
+  // Build Clean S_SD 20d Momentum Top-10 Track (#9: S_SD >= 85th pct, liquid >= NPR 2M/day, non-circuit, excl. Dots AVOID/EXIT_DISTRIBUTION/TrapSpike)
+  const isCleanDots = (r) => {
+    const p = stocksMap[r.symbol];
+    return !p || (p.stance !== 'AVOID' && p.stance !== 'EXIT_DISTRIBUTION' && !p.isTrapSpike);
+  };
+  const ssdCandidatesAll = Array.from(ssdRankMap.values()).filter(
+    (r) => r.isPureSsdEligible && Number.isFinite(Number(r.ssdPct)) && Number.isFinite(Number(r.ssdRaw))
+  );
+  const ssdHighPool = ssdCandidatesAll.filter((r) => r.ssdPct >= SSD_PURE_TRACK_MIN_PCT);
+  const ssdHighClean = ssdHighPool.filter(isCleanDots);
+  const ssdAllClean = ssdCandidatesAll.filter(isCleanDots);
+  counts.ssdAvoidFilteredCount = ssdHighPool.length - ssdHighClean.length;
+  const ssdPool = ssdHighClean.length > 0 ? ssdHighClean : (ssdAllClean.length > 0 ? ssdAllClean : ssdCandidatesAll);
+  const ssdMomentumTop10 = ssdPool
+    .sort((a, b) => (b.ssdPct - a.ssdPct) || (b.ssdRaw - a.ssdRaw))
+    .slice(0, 10)
+    .map((r, idx) => {
+      const pred = stocksMap[r.symbol] || {};
+      const ltp = Number(pred.ltp || r.ltp || 0);
+      return {
+        rank: idx + 1,
+        symbol: r.symbol,
+        sector: pred.sector || 'Equity',
+        ltp,
+        ssdPct: r.ssdPct,
+        ssdRaw: r.ssdRaw,
+        avgTurnover20: r.avgTurnover20,
+        dotScore: pred.dotScore ?? 0,
+        stance: pred.stance || 'WATCH',
+        convictionTier: pred.convictionTier || 'WATCH',
+        historicalWinRatePct: pred.historicalWinRatePct ?? null,
+        matchedPatterns: pred.matchedPatterns || [],
+        components: r.components,
+        tradePlan: {
+          entryPrice: ltp,
+          gapCapPrice: +(ltp * 1.018).toFixed(2),
+          holdDays: 20,
+          exitStyle: 'FIXED_20D_HOLD',
+          t2LockSessions: 2,
+        },
+      };
+    });
+  counts.ssdTrackCount = ssdMomentumTop10.length;
+
   const topSignals = allPredictions.filter((p) => p.stance === 'STRONG_BUY' || p.stance === 'BUY_SETUP');
+  const tierBSsd85 = topSignals.filter((p) => p.stance === 'BUY_SETUP' && Number(p.ssd?.ssdPct || 0) >= 85);
+  counts.tierBSsd85Count = tierBSsd85.length;
   const stealthRadar = allPredictions
     .filter((p) => p.isStealthRadar && p.stance !== 'EXIT_DISTRIBUTION' && p.stance !== 'AVOID')
     .sort((a, b) => (b.broker?.bcr3Net3Pct ?? 0) - (a.broker?.bcr3Net3Pct ?? 0))
@@ -613,14 +702,17 @@ export function buildEmpiricalDotsSnapshot(options = {}) {
   const snapshot = {
     success: true,
     modelVersion: 'empirical-dots-v1',
-    engineRevision: 'combo-b3-a1-h2',
+    engineRevision: ENGINE_REVISION,
     asOfDate: maxSessionDate || (nepse.candles[nepse.candles.length - 1]?.date || null),
     generatedAt: new Date().toISOString(),
     marketRegime: nepse.marketRegime,
+    fastGate: fastGatePublic,
     nepseClose: nepse.lastClose || null,
     nepseRet20Pct: nepse.idxRet20,
     summary: counts,
     topSignals,
+    tierBSsd85,
+    ssdMomentumTop10,
     stealthRadar,
     watchList,
     distributionWarnings,
@@ -652,7 +744,7 @@ export function getEmpiricalDotsSnapshotWithFallback(options = {}) {
     if (
       staticSnap &&
       staticSnap.success &&
-      staticSnap.engineRevision === 'combo-b3-a1-h2' &&
+      staticSnap.engineRevision === ENGINE_REVISION &&
       Number(staticSnap.summary?.scannedCount || 0) > 0 &&
       staticSnap.stocks
     ) {
@@ -871,9 +963,13 @@ export function reconcileEmpiricalDotSignals(options = {}) {
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, 0, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
+  const maxDotsSlots = Number.isFinite(Number(snapshot?.fastGate?.maxDotsSlots))
+    ? Math.max(0, Number(snapshot.fastGate.maxDotsSlots))
+    : 5;
   const candidates = (snapshot?.topSignals || []).filter((s) => s.stance === 'STRONG_BUY');
 
   for (const sig of candidates) {
+    if (openSymbolSet.size >= maxDotsSlots) break;
     if (!sig?.symbol || openSymbolSet.has(sig.symbol) || !Number(sig.ltp)) continue;
     const entryPx = Number(sig.ltp);
     const plan = sig.tradePlan || {};
@@ -939,18 +1035,34 @@ export function formatEmpiricalDotsTelegramSummary(snapshot, options = {}) {
   const asOf = escapeTgHtml(snapshot.asOfDate || 'Latest');
   const regime = escapeTgHtml(snapshot.marketRegime || 'NEUTRAL');
   const nepsePx = snapshot.nepseClose ? ` • NEPSE: ${fmtNum(snapshot.nepseClose, 2)}` : '';
+  const fg = snapshot.fastGate;
   const summary = snapshot.summary || {};
 
   const lines = [
-    `🧬 <b>EMPIRICAL DOT PREDICTOR (v3 • Combo B3/A1)</b>`,
+    `🧬 <b>EMPIRICAL DOT PREDICTOR (v3.2 • #5 Dots + #9 Clean S_SD)</b>`,
     `<i>Date: ${asOf} • Regime: ${regime}${nepsePx}</i>`,
     `<i>Scanned: ${summary.scannedCount || 0} | A+: ${summary.aPlusCount || 0} | Strong Buy: ${summary.strongBuyCount || 0} | Buy Setup: ${summary.buySetupCount || 0}</i>`,
     `──────────────────────────`,
   ];
 
+  if (fg && fg.exposure === 0 && fg.isSufficientUniverse !== false) {
+    lines.push(
+      `🛡️ <b>FastGate_MA20: DEFENSIVE CASH (0%)</b> — Breadth ${fmtNum(fg.breadthMa20Pct, 1)}% (&lt;40%), Turn ${fmtNum(fg.turnoverRatio10v60, 2)}x, Index &lt; MA20. Auto-entries paused (0 slots); ranked standby below:`
+    );
+  } else if (fg && fg.exposure === 0.5) {
+    lines.push(
+      `⚖️ <b>FastGate_MA20: SELECTIVE (50%)</b> — Breadth ${fmtNum(fg.breadthMa20Pct, 1)}%, Turn ${fmtNum(fg.turnoverRatio10v60, 2)}x | Max ${fg.maxDotsSlots} Dots / 0 S_SD slots (chop defense).`
+    );
+  } else if (fg && fg.exposure >= 1) {
+    lines.push(
+      `🟢 <b>FastGate_MA20: RISK-ON (100%)</b> — Breadth ${fmtNum(fg.breadthMa20Pct, 1)}%, Turn ${fmtNum(fg.turnoverRatio10v60, 2)}x | Max ${fg.maxDotsSlots} Dots / ${fg.maxSsdSlots} S_SD slots.`
+    );
+  }
+
   const allTop = Array.isArray(snapshot.topSignals) ? snapshot.topSignals : [];
   const highWinrate = allTop.filter((s) => s.convictionTier === 'A+' || s.convictionTier === 'A');
   const displayList = (highWinrate.length > 0 ? highWinrate : allTop).slice(0, limit);
+  const displayedSyms = new Set(displayList.map((s) => s.symbol));
 
   if (displayList.length === 0) {
     lines.push(
@@ -959,7 +1071,7 @@ export function formatEmpiricalDotsTelegramSummary(snapshot, options = {}) {
   } else {
     lines.push(
       highWinrate.length > 0
-        ? `🏆 <b>HIGHEST-WINRATE SETUPS (Tier A+ / A):</b>`
+        ? `🏆 <b>HIGHEST-WINRATE SETUPS (#5 Dots + S_SD ≥ 70%):</b>`
         : `📈 <b>TOP QUALIFIED SETUPS (Tier B):</b>`
     );
     displayList.forEach((s, idx) => {
@@ -974,21 +1086,35 @@ export function formatEmpiricalDotsTelegramSummary(snapshot, options = {}) {
         ? (rawRet > 100 ? `100% (${(rawRet / 100).toFixed(2)}x)` : `${fmtNum(rawRet, 0)}%`)
         : 'N/A';
       const highPxTag = Number(s.ltp || 0) > 1000 ? ' [>1K]' : '';
+      const ssdBadge = Number.isFinite(Number(s.ssd?.ssdPct)) ? ` | S_SD: ${fmtNum(s.ssd.ssdPct, 1)}%` : '';
       lines.push(
         `\n<b>#${idx + 1} <code>$${escapeTgHtml(s.symbol)}</code> [Tier ${tier}]${highPxTag} — ${wr}% WR (Mean ${mean})</b>\n` +
-        `• LTP: Rs. ${fmtNum(s.ltp, 2)} | Score: ${s.dotScore ?? 0}/100 | 3d BCR3: ${bcr3}% | Ret: ${retStr}\n` +
+        `• LTP: Rs. ${fmtNum(s.ltp, 2)} | Score: ${s.dotScore ?? 0}/100${ssdBadge} | 3d BCR3: ${bcr3}% | Ret: ${retStr}\n` +
         `• Models: <code>${patterns}</code>\n` +
         `• Plan: Chase ≤ ${fmtNum(tp.chaseCapPrice, 1)} | TP: ${fmtNum(tp.targetPrice, 1)} | Trail: ${fmtNum(tp.trailArmPrice, 1)} (-${fmtNum(tp.trailDropPct, 1)}%) | SL: ${fmtNum(tp.stopLossPrice ?? tp.stopLoss, 1)}`
       );
     });
   }
 
-  const stealth = Array.isArray(snapshot.stealthRadar) ? snapshot.stealthRadar.slice(0, 3) : [];
-  if (stealth.length > 0) {
-    lines.push(`\n🥷 <b>H2 Stealth Radar (50.0% OOS WR, Early 3–5d Whale):</b>`);
-    for (const r of stealth) {
+  const tierBSsd85 = Array.isArray(snapshot.tierBSsd85)
+    ? snapshot.tierBSsd85
+    : allTop.filter((s) => s.stance === 'BUY_SETUP' && Number(s.ssd?.ssdPct || 0) >= 85);
+  if (tierBSsd85.length > 0 && highWinrate.length > 0) {
+    const tierBTags = tierBSsd85.slice(0, 6).map(
+      (s) => `<code>$${escapeTgHtml(s.symbol)}</code> (${fmtNum(s.ssd?.ssdPct, 1)}%)`
+    );
+    lines.push(`\n⚡ <b>#8 High-Demand Tier-B (BUY_SETUP + S_SD ≥ 85%, 72.1% OOS WR):</b> ${tierBTags.join(', ')}`);
+  }
+
+  const ssdTop10 = Array.isArray(snapshot.ssdMomentumTop10) ? snapshot.ssdMomentumTop10.slice(0, 10) : [];
+  if (ssdTop10.length > 0) {
+    const filteredCount = Number(summary.ssdAvoidFilteredCount || 0);
+    const filteredNote = filteredCount > 0 ? ` • ${filteredCount} AVOID/Trap filtered` : '';
+    lines.push(`\n🚀 <b>#9 CLEAN S_SD 20d TOP-10 (Excl. AVOID/Traps${filteredNote} • +1.8% Cap, 20d Hold):</b>`);
+    for (const r of ssdTop10) {
+      const overlapStar = displayedSyms.has(r.symbol) ? ' ★' : '';
       lines.push(
-        `• <code>$${escapeTgHtml(r.symbol)}</code> Rs. ${fmtNum(r.ltp, 2)} | 5d BCR3: ${fmtNum(r.broker?.bcr3Net5Pct, 1)}% | Repeat Top1: ${r.broker?.repeatTop1Count5 ?? 0}x`
+        `• #${r.rank} <code>$${escapeTgHtml(r.symbol)}</code>${overlapStar} S_SD ${fmtNum(r.ssdPct, 1)}% | Rs. ${fmtNum(r.ltp, 1)} (Cap ≤ ${fmtNum(r.tradePlan?.gapCapPrice, 1)}) | Dots: ${escapeTgHtml(r.stance || 'WATCH')} (${r.dotScore ?? 0})`
       );
     }
   }

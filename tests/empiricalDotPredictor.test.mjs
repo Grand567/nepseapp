@@ -372,3 +372,32 @@ test('evaluateEmpiricalStockPrediction vetoes stocks with Promoter Lock-In unloc
   assert.equal(pred.stance, 'AVOID');
   assert.ok(pred.vetoReasons.some((r) => /lock-in/i.test(r)));
 });
+
+
+test('evaluateEmpiricalStockPrediction applies optional S_SD >= 70 gate on STRONG_BUY and computes blendedScore', () => {
+  const candles = makeSyntheticCandles(260, 500, 0.0008, { tightLast10: true });
+  const rollup = makeBullishBrokerRollup(candles);
+  const actions = [{ date: '2025-05-01', bonusPercent: 15, cashDividendPercent: 5, totalYield: 20 }];
+
+  const gatedLow = evaluateEmpiricalStockPrediction({
+    symbol: 'LOWSSD',
+    candles,
+    dailyRollup: rollup,
+    corporateActions: actions,
+    ssdRank: { ssdPct: 55, ssdRaw: -0.08, isPureSsdEligible: true },
+  });
+  assert.equal(gatedLow.stance, 'BUY_SETUP');
+  assert.equal(gatedLow.convictionTier, 'B');
+  assert.ok(gatedLow.ssd?.gatedFromStrongBuy);
+
+  const passedHigh = evaluateEmpiricalStockPrediction({
+    symbol: 'HIGHSSD',
+    candles,
+    dailyRollup: rollup,
+    corporateActions: actions,
+    ssdRank: { ssdPct: 84, ssdRaw: 0.24, isPureSsdEligible: true },
+  });
+  assert.equal(passedHigh.stance, 'STRONG_BUY');
+  assert.equal(passedHigh.ssd?.ssdPct, 84);
+  assert.ok(Number.isFinite(passedHigh.blendedScore));
+});

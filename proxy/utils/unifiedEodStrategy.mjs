@@ -977,6 +977,7 @@ export function buildUnifiedEodSelection({
       engineLabel: `Dot Tier ${s.convictionTier}`,
       winRatePct: Number(s.historicalWinRatePct || (s.convictionTier === 'A+' ? 75.0 : 79.3)),
       score: Number(s.dotScore || 0),
+      ssdPct: Number.isFinite(Number(s.ssd?.ssdPct)) ? Number(s.ssd.ssdPct) : null,
       slPrice: Number(tp.stopLossPrice ?? tp.stopLoss ?? round(ltp * 0.91, 1)),
       tpPrice: Number(tp.targetPrice ?? round(ltp * 1.15, 1)),
       exitNote: `+8.5% → -4.5% Trail | Dump Gate`,
@@ -1034,6 +1035,7 @@ export function buildUnifiedEodSelection({
       a.priority - b.priority ||
       b.engines.length - a.engines.length ||
       b.winRatePct - a.winRatePct ||
+      (b.ssdPct ?? 0) - (a.ssdPct ?? 0) ||
       b.score - a.score
   );
 
@@ -1043,9 +1045,19 @@ export function buildUnifiedEodSelection({
     if (hydro) picks.push({ ...hydro, isHydroRotation: true });
   }
 
+  const pickSyms = new Set(picks.map((p) => p.symbol));
+  const tierBSsd85 = (Array.isArray(dotSnapshot?.tierBSsd85)
+    ? dotSnapshot.tierBSsd85
+    : dotTop.filter((s) => s.stance === 'BUY_SETUP' && Number(s.ssd?.ssdPct || 0) >= 85)
+  ).filter((s) => !pickSyms.has(String(s.symbol || '').toUpperCase()));
+  const cleanSsdTop5 = (Array.isArray(dotSnapshot?.ssdMomentumTop10) ? dotSnapshot.ssdMomentumTop10 : [])
+    .filter((r) => !pickSyms.has(String(r.symbol || '').toUpperCase()))
+    .slice(0, 5);
+
   return {
-    sessionDate: twoPillarScan?.sessionDate || sixStageScan?.sessionDate || dotSnapshot?.asOfDate || null,
+    sessionDate: dotSnapshot?.asOfDate || twoPillarScan?.sessionDate || sixStageScan?.sessionDate || null,
     marketRegime: dotSnapshot?.marketRegime || twoPillarScan?.marketBreadth?.structuralRegime || 'NEUTRAL',
+    fastGate: dotSnapshot?.fastGate || null,
     breadth: twoPillarScan?.marketBreadth || null,
     outlook,
     counts: {
@@ -1054,8 +1066,12 @@ export function buildUnifiedEodSelection({
         (twoPillarScan?.pillar1BearBounce?.length || 0) +
         (twoPillarScan?.pillar2AllWeatherLeaders?.length || 0),
       p3SixStage: sixStageScan?.candidates?.length || 0,
+      tierBSsd85: tierBSsd85.length,
+      cleanSsd: Array.isArray(dotSnapshot?.ssdMomentumTop10) ? dotSnapshot.ssdMomentumTop10.length : 0,
     },
     picks,
+    tierBSsd85,
+    cleanSsdTop5,
     lowCapSpotlight: Array.isArray(lowCapScan?.candidates) && lowCapScan.candidates.length > 0
       ? lowCapScan.candidates[0]
       : null,
@@ -1067,12 +1083,23 @@ export function formatUnifiedEodTelegramHtml(selection) {
   const regime = escapeHtml(selection?.marketRegime || 'NEUTRAL');
   const b = selection?.breadth;
   const o = selection?.outlook;
+  const fg = selection?.fastGate;
   const breadthStr = b ? `${b.advToday} Adv / ${b.decToday} Dec (${b.advPctToday}%)` : '';
+  const hasLegacyStacks = (selection?.counts?.p2TwoPillar || 0) > 0 || (selection?.counts?.p3SixStage || 0) > 0;
 
   const lines = [
     `🎯 <b>DRAVYASHREE UNIFIED EOD PICKS</b>`,
     `📅 <b>Session:</b> <code>${dt}</code> | <b>Regime:</b> ${o ? escapeHtml(o.regimeLabel) : regime}`,
   ];
+
+  if (fg) {
+    const fgBadge = fg.exposure === 0
+      ? `🛡️ <b>DEFENSIVE CASH (0%)</b> — Auto-entries paused`
+      : fg.exposure === 0.5
+        ? `⚖️ <b>SELECTIVE (50%)</b> — Max ${fg.maxDotsSlots} Dots`
+        : `🟢 <b>RISK-ON (100%)</b> — Max ${fg.maxDotsSlots} Dots / ${fg.maxSsdSlots} S_SD`;
+    lines.push(`🚦 <b>FastGate_MA20:</b> ${fgBadge} (MA20 Breadth ${round(fg.breadthMa20Pct, 1)}%, Turn ${round(fg.turnoverRatio10v60, 2)}x)`);
+  }
 
   if (o) {
     const staleTag = (o.isIndexFresh === false && o.indexAsOfDate)
@@ -1093,29 +1120,45 @@ export function formatUnifiedEodTelegramHtml(selection) {
   }
 
   lines.push(
-    `<i>Stack: P1 Dot A+/A → P2 Two-Pillar v2 → P3 6-Stage T1</i>`,
+    hasLegacyStacks
+      ? `<i>Stack: P1 Dot A+/A → P2 Two-Pillar v2 → P3 6-Stage T1</i>`
+      : `<i>Stack: #5 Dots + S_SD ≥ 70% • #8 Tier-B S_SD ≥ 85% • #9 Clean S_SD 20d</i>`,
     `──────────────────────────`,
   );
 
   if (!selection?.picks || selection.picks.length === 0) {
     lines.push(
       `🛡️ <b>NO ENTRY TODAY — Hold Cash</b>`,
-      `<i>Zero stocks cleared Empirical Dot Tier A+/A, Two-Pillar v2, or 6-Stage Tier 1 gates.</i>`
+      hasLegacyStacks
+        ? `<i>Zero stocks cleared Empirical Dot Tier A+/A, Two-Pillar v2, or 6-Stage Tier 1 gates.</i>`
+        : `<i>Zero stocks under Rs. 1,000 cleared #5 Empirical Dot Tier A+/A + S_SD ≥ 70% today.</i>`
     );
   } else {
     selection.picks.forEach((p, idx) => {
       const conf = p.engines.length > 1 ? ` | 🔥 <b>${p.engines.length}/3 Confluence</b>` : '';
+      const ssdTag = Number.isFinite(Number(p.ssdPct)) ? ` | S_SD ${round(p.ssdPct, 1)}%` : '';
       const hydroTag = p.isHydroRotation ? ` <i>[Hydro Rotation]</i>` : '';
       lines.push(
         `<b>#${idx + 1} <code>$${escapeHtml(p.symbol)}</code></b> (${escapeHtml(p.sector)})${hydroTag}`,
-        `• <b>Engine:</b> ${escapeHtml(p.engineLabel)} (<b>${round(p.winRatePct, 1)}% WR</b>)${conf}`,
+        `• <b>Engine:</b> ${escapeHtml(p.engineLabel)} (<b>${round(p.winRatePct, 1)}% WR</b>${ssdTag})${conf}`,
         `• <b>Plan:</b> LTP Rs. ${p.ltp} | SL Rs. ${p.slPrice} | TP Rs. ${p.tpPrice} (<i>${escapeHtml(p.exitNote)}</i>)`,
         ``
       );
     });
-    if (o && o.stanceLabel !== 'Normal Entry') {
-      lines.push(`⚠️ <b>Execution Gate:</b> <i>${escapeHtml(o.gateText)}</i>`);
-    }
+  }
+
+  if (Array.isArray(selection?.tierBSsd85) && selection.tierBSsd85.length > 0) {
+    const tbList = selection.tierBSsd85.slice(0, 4).map(
+      (s) => `<code>$${escapeHtml(s.symbol)}</code> (${round(s.ssd?.ssdPct, 1)}%)`
+    );
+    lines.push(`⚡ <b>#8 Tier-B S_SD ≥ 85% (72.1% OOS WR):</b> ${tbList.join(', ')}`);
+  }
+
+  if (Array.isArray(selection?.cleanSsdTop5) && selection.cleanSsdTop5.length > 0) {
+    const ssdLine = selection.cleanSsdTop5.map(
+      (r) => `<code>$${escapeHtml(r.symbol)}</code> ${round(r.ssdPct, 1)}% (≤${round(r.tradePlan?.gapCapPrice, 1)})`
+    );
+    lines.push(`🚀 <b>#9 Clean S_SD 20d (Excl. AVOID):</b> ${ssdLine.join(' • ')}`);
   }
 
   if (selection?.lowCapSpotlight) {
@@ -1131,7 +1174,9 @@ export function formatUnifiedEodTelegramHtml(selection) {
 
   lines.push(
     `──────────────────────────`,
-    `<i>P1: ${selection?.counts?.p1Dot || 0} | P2: ${selection?.counts?.p2TwoPillar || 0} | P3: ${selection?.counts?.p3SixStage || 0} • Post T+2 Lockup</i>`
+    hasLegacyStacks
+      ? `<i>P1: ${selection?.counts?.p1Dot || 0} | P2: ${selection?.counts?.p2TwoPillar || 0} | P3: ${selection?.counts?.p3SixStage || 0} • Post T+2 Lockup</i>`
+      : `<i>#5 Dots: ${selection?.counts?.p1Dot || 0} | #8 Tier-B S_SD: ${selection?.counts?.tierBSsd85 || 0} | #9 Clean S_SD: ${selection?.counts?.cleanSsd || 0} • T+2 Lockup</i>`
   );
   return lines.join('\n');
 }
@@ -1187,7 +1232,7 @@ export async function dispatchUnifiedEodStrategy({
     let dotSnapshot = null;
     try {
       const { getEmpiricalDotsSnapshotWithFallback } = await import('./empiricalDotsService.mjs');
-      dotSnapshot = getEmpiricalDotsSnapshotWithFallback({ db: activeDb });
+      dotSnapshot = getEmpiricalDotsSnapshotWithFallback({ db: activeDb, forceRefresh: true });
     } catch (_) {}
 
     let sendFn = sendMessage;
@@ -1196,15 +1241,27 @@ export async function dispatchUnifiedEodStrategy({
       sendFn = sendTelegramMessage;
     }
 
-    const sixStageScan = scanSixStageTier1Candidates({ db: activeDb, targetDate: effectiveDate });
-    const lowCapScan = scanLowCapUnder2000Candidates({ db: activeDb, targetDate: effectiveDate, maxLtp: 2000, limit: 3 });
     const outlook = computeDynamicNepseOutlook({
       db: activeDb,
       targetDate: effectiveDate,
       breadth: twoPillarScan?.marketBreadth || null,
       indexSeries: syncedIndexSeries,
     });
-    const selection = buildUnifiedEodSelection({ dotSnapshot, twoPillarScan, sixStageScan, lowCapScan, outlook });
+    const cleanBreadthOnlyScan = twoPillarScan
+      ? {
+          sessionDate: effectiveDate,
+          marketBreadth: twoPillarScan.marketBreadth || null,
+          pillar1BearBounce: [],
+          pillar2AllWeatherLeaders: [],
+        }
+      : null;
+    const selection = buildUnifiedEodSelection({
+      dotSnapshot,
+      twoPillarScan: cleanBreadthOnlyScan,
+      sixStageScan: null,
+      lowCapScan: null,
+      outlook,
+    });
     const html = formatUnifiedEodTelegramHtml(selection);
 
     if (dryRun) {
