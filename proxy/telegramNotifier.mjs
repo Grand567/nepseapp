@@ -65,6 +65,11 @@ import {
   buildStockDeepAnalysis,
   formatStockDeepAnalysisTelegramHtml,
 } from './utils/stockAnalyzeEngine.mjs';
+import {
+  fetchLiveCompanyFundamentals,
+  mergeFundamentalsWithLive,
+  fetchStockSpecificNews,
+} from './utils/liveFundamentalsFetcher.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2120,7 +2125,7 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
       ? (dotSnapshot.ssdMomentumTop10.find((r) => r.symbol === sym) || null)
       : null;
 
-    // Fix #12: Load Fundamentals & Promoter Lock-In Registry
+    // Fix #12 + Live Quarterly Sync: Load static baseline then overlay live quarterly fundamentals (Overview tab parity)
     let fundAll = {};
     let fundamentals = null;
     try {
@@ -2130,6 +2135,17 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
         fundamentals = fundAll?.[sym] || null;
       }
     } catch (_) {}
+
+    if (!options?.skipNetwork) {
+      try {
+        const liveFund = await fetchLiveCompanyFundamentals(sym, { timeoutMs: 4000 });
+        if (liveFund) {
+          fundamentals = mergeFundamentalsWithLive(fundamentals, liveFund);
+          if (fundamentals) fundAll[sym] = fundamentals;
+        }
+      } catch (_) {}
+    }
+
     if (fundamentals?.sector && (!sector || sector === 'NEPSE Equities' || sector === 'Unknown')) {
       sector = fundamentals.sector;
     }
@@ -2299,30 +2315,11 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
       } catch (_) {}
     }
 
-    // Upgrade #1: Stock-specific recent corporate news / notices (fast 3s timeout, never blocks /analyze)
+    // Upgrade #1: Stock-specific recent corporate news / notices from unified 10-portal News Engine
     let recentNews = Array.isArray(options?.recentNews) ? options.recentNews : [];
     if (recentNews.length === 0 && !options?.skipNetwork) {
       try {
-        const newsCtrl = new AbortController();
-        const newsTimer = setTimeout(() => newsCtrl.abort(), 3000);
-        try {
-          const mlUrl = `https://merolagani.com/handlers/webrequesthandler.ashx?type=get_company_news&symbol=${encodeURIComponent(sym)}`;
-          const nResp = await fetch(mlUrl, {
-            signal: newsCtrl.signal,
-            headers: { Accept: 'application/json', 'User-Agent': 'DrabyashreeNepse/1.0' },
-          });
-          if (nResp.ok) {
-            const nJson = await nResp.json();
-            const arr = Array.isArray(nJson) ? nJson : (Array.isArray(nJson?.news) ? nJson.news : []);
-            recentNews = arr.slice(0, 3).map((item) => ({
-              title: item?.newsTitle || item?.title || item?.headline || '',
-              date: item?.newsDate || item?.date || '',
-              source: 'MeroLagani',
-            })).filter((x) => x.title);
-          }
-        } finally {
-          clearTimeout(newsTimer);
-        }
+        recentNews = await fetchStockSpecificNews(sym, compName, { timeoutMs: 3000 });
       } catch (_) {}
     }
 

@@ -440,7 +440,14 @@ export function buildStockDeepAnalysis({
     : null;
   const peRatio = eps !== null && eps > 0 && ltp > 0 ? +(ltp / eps).toFixed(1) : null;
   const pbRatio = bvps !== null && bvps > 0 && ltp > 0 ? +(ltp / bvps).toFixed(2) : null;
-  const fiscalQuarter = fundamentals?.fiscalQuarter || null;
+  const fiscalQuarter = fundamentals?.fiscalQuarter || fundamentals?.fiscalYear || null;
+  const latestDividend = (fundamentals && (Number(fundamentals.dividend) > 0 || Number(fundamentals.bonus) > 0))
+    ? {
+        cash: Number(fundamentals.dividend || 0),
+        bonus: Number(fundamentals.bonus || 0),
+        fy: fundamentals.dividendFy || null,
+      }
+    : null;
   const npl = fundamentals && Number.isFinite(Number(fundamentals.npl ?? fundamentals.npl_pct))
     ? Number(fundamentals.npl ?? fundamentals.npl_pct)
     : null;
@@ -756,7 +763,7 @@ export function buildStockDeepAnalysis({
       actionGuide,
     },
     sizing: { portfolio1L: sizing1L, portfolio5L: sizing5L },
-    fundamentals: { eps, peRatio, bvps, pbRatio, roe, npl, car, fiscalQuarter, freshness: fundamentalFreshness, lockin },
+    fundamentals: { eps, peRatio, bvps, pbRatio, roe, npl, car, fiscalQuarter, latestDividend, source: fundamentals?.source || null, freshness: fundamentalFreshness, lockin },
     broker: {
       avgBrokerPrice,
       distFromBrokerPct,
@@ -880,6 +887,14 @@ export function formatStockDeepAnalysisTelegramHtml(a) {
       `• <b>EPS:</b> ${f.eps !== null ? `Rs. ${fmt(f.eps, 2)}` : 'N/A'} | <b>P/E:</b> ${f.peRatio !== null ? `${fmt(f.peRatio, 1)}x` : (f.eps !== null && f.eps <= 0 ? 'Negative' : 'N/A')} | <b>ROE:</b> ${f.roe !== null ? `${fmt(f.roe, 1)}%` : 'N/A'}`,
       `• <b>Book Value:</b> ${f.bvps !== null ? `Rs. ${fmt(f.bvps, 1)}` : 'N/A'} | <b>P/B:</b> ${f.pbRatio !== null ? `${fmt(f.pbRatio, 2)}x` : 'N/A'}${qLabel ? ` <i>(${escapeAnalyzeHtml(qLabel)})</i>` : ''}`,
     );
+    if (f.latestDividend) {
+      const divParts = [];
+      if (f.latestDividend.bonus > 0) divParts.push(`Bonus ${fmt(f.latestDividend.bonus, 1)}%`);
+      if (f.latestDividend.cash > 0) divParts.push(`Cash ${fmt(f.latestDividend.cash, 1)}%`);
+      if (divParts.length > 0) {
+        lines.push(`• 🎁 <b>Last Dividend:</b> ${divParts.join(' + ')}${f.latestDividend.fy ? ` <i>(${escapeAnalyzeHtml(f.latestDividend.fy)})</i>` : ''}`);
+      }
+    }
   } else {
     lines.push(`• <i>Fundamental ratios unavailable for this scrip in latest snapshot.</i>`);
   }

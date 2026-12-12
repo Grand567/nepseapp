@@ -11,6 +11,10 @@ import {
   buildStockDeepAnalysis,
   formatStockDeepAnalysisTelegramHtml,
 } from '../proxy/utils/stockAnalyzeEngine.mjs';
+import {
+  parseMeroLaganiFiscalQuarter,
+  mergeFundamentalsWithLive,
+} from '../proxy/utils/liveFundamentalsFetcher.mjs';
 
 function makeDescHist(n = 30, { baseClose = 400, latestClose = 414, prevClose = 400, latestOpen = 412, avgTurn = 5_000_000, latestTurn = 5_000_000, latestDate = '2026-12-10' } = {}) {
   const out = [];
@@ -259,4 +263,16 @@ test('evaluateFundamentalFreshness, summarizeMarketDepthObir, and summarizeCorpo
   assert.equal(news.items.length, 2);
   assert.ok(news.eventFlags.includes('BOOK CLOSE'));
   assert.ok(news.eventFlags.includes('REGULATORY'));
+
+  assert.equal(parseMeroLaganiFiscalQuarter('14.50 (FY:083-084, Q:1)'), 'Q1 2083/84');
+  assert.equal(parseMeroLaganiFiscalQuarter('10.00 (FY:082-083)'), 'FY 2082/83');
+  const mergedFund = mergeFundamentalsWithLive(
+    { eps: 25.5, bookValue: 170.2, npl: 2.1, fiscalQuarter: 'Q4 2081/82' },
+    { eps: 14.5, pe: 28.55, bookValue: 155.68, roe: null, fiscalQuarter: 'Q1 2083/84', bonus: 10, dividend: 10 }
+  );
+  assert.equal(mergedFund.eps, 14.5);
+  assert.equal(mergedFund.fiscalQuarter, 'Q1 2083/84');
+  assert.equal(mergedFund.npl, 2.1);
+  assert.equal(mergedFund.bonus, 10);
+  assert.ok(mergedFund.roe > 9 && mergedFund.roe < 10);
 });

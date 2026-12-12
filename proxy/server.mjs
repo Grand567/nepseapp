@@ -144,6 +144,7 @@ import {
   revokeServerLicenseStatus
 } from './utils/licenseServerEngine.mjs';
 import { assembleScripDossier, buildAgentAnalysisPrompt } from './agentTools.mjs';
+import { fetchLiveCompanyFundamentals } from './utils/liveFundamentalsFetcher.mjs';
 import { getDetailedMarketStatus, isNepseWeekend, isNepsePublicHoliday, isNepseTradingDay, formatNptDateIso, setLiveMarketOverride, generateTradingDaysSequence, getLastValidTradingDay, isMarketOpen, latestTradingSession, tradingDayWindow, getAppNow, setAppFakeNow, getNptMinutesOfDay } from '../src/utils/nepseCalendar.js';
 import { getKathmanduTradingStatus } from './utils/kathmanduTime.mjs';
 import { 
@@ -17395,7 +17396,7 @@ app.get('/api/company/:symbol/quarterly-reports', async (req, res) => {
   try {
     let baseDetail = null;
     try {
-      baseDetail = await fetchStockFundamentals(sym);
+      baseDetail = await fetchLiveCompanyFundamentals(sym);
     } catch (_) {}
 
     if (!baseDetail || (baseDetail.eps == null && baseDetail.bookValue == null)) {
@@ -17473,7 +17474,7 @@ app.get('/api/company/:symbol/industry-comparison', async (req, res) => {
   try {
     let base = null;
     try {
-      base = await fetchStockFundamentals(sym);
+      base = await fetchLiveCompanyFundamentals(sym);
     } catch (_) {}
 
     const toOptNum = (v) => {
