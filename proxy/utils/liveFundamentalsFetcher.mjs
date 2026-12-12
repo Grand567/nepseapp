@@ -1,10 +1,53 @@
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import axios from 'axios';
 import * as cheerio from 'cheerio';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const CACHE_DIR = (process.env.NEPSE_DATA_DIR && fs.existsSync(process.env.NEPSE_DATA_DIR))
+  ? process.env.NEPSE_DATA_DIR
+  : path.resolve(__dirname, '../data');
+const DISK_FUND_CACHE_PATH = path.join(CACHE_DIR, 'live_fundamentals_cache.json');
 
 const FUNDAMENTALS_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const NEWS_FEED_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const _fundCache = new Map();
+let _diskCacheLoaded = false;
 let _newsFeedCache = { ts: 0, items: [] };
+
+function loadDiskFundCacheOnce() {
+  if (_diskCacheLoaded) return;
+  _diskCacheLoaded = true;
+  try {
+    if (fs.existsSync(DISK_FUND_CACHE_PATH)) {
+      const raw = JSON.parse(fs.readFileSync(DISK_FUND_CACHE_PATH, 'utf8'));
+      if (raw && typeof raw === 'object') {
+        const now = Date.now();
+        for (const [k, v] of Object.entries(raw)) {
+          if (v && v.data && Number(v.ts || 0) > 0 && (now - Number(v.ts)) < FUNDAMENTALS_CACHE_TTL_MS) {
+            _fundCache.set(k.toUpperCase(), { ts: Number(v.ts), data: v.data });
+          }
+        }
+      }
+    }
+  } catch (_) {}
+}
+
+function saveDiskFundCache() {
+  try {
+    if (!fs.existsSync(CACHE_DIR)) return;
+    const obj = {};
+    const now = Date.now();
+    for (const [k, v] of _fundCache.entries()) {
+      if (v && v.data && (now - v.ts) < FUNDAMENTALS_CACHE_TTL_MS) {
+        obj[k] = v;
+      }
+    }
+    fs.writeFileSync(DISK_FUND_CACHE_PATH, JSON.stringify(obj), 'utf8');
+  } catch (_) {}
+}
 
 const DEFAULT_HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
@@ -40,13 +83,51 @@ export function parseMeroLaganiFiscalQuarter(rawText) {
 }
 
 /**
+ * Converts a fiscal year label like "FY 2082/83" into a comparable integer key (e.g. 2082083).
+ */
+function parseFySortKey(fyLabel) {
+  const m = String(fyLabel || '').match(/(20\d{2})\s*[\/\-]\s*(\d{2,4})/);
+  if (!m) return 0;
+  return Number(m[1]) * 100 + Number(m[2].slice(-2));
+}
+
+/**
+ * Resolves the latest fiscal year dividend breakdown without merging components from different years.
+ */
+export function resolveLatestDividendSummary(fund = null) {
+  if (!fund || typeof fund !== 'object') return null;
+  const cash = Number(fund.dividend || 0);
+  const bonus = Number(fund.bonus || 0);
+  if (cash <= 0 && bonus <= 0) return null;
+
+  const cashFy = fund.cashFy || fund.dividendFy || null;
+  const bonusFy = fund.bonusFy || fund.dividendFy || null;
+  const cashKey = parseFySortKey(cashFy);
+  const bonusKey = parseFySortKey(bonusFy);
+
+  if (cashKey > 0 && bonusKey > 0 && cashKey !== bonusKey) {
+    if (cashKey > bonusKey) {
+      return { cash, bonus: 0, fy: cashFy };
+    }
+    return { cash: 0, bonus, fy: bonusFy };
+  }
+  const fy = cashKey >= bonusKey ? (cashFy || bonusFy) : bonusFy;
+  return {
+    cash: cash > 0 ? cash : 0,
+    bonus: bonus > 0 ? bonus : 0,
+    fy: fy || null,
+  };
+}
+
+/**
  * Fetches latest live quarterly fundamentals for a symbol from MeroLagani (primary)
  * with ShareSansar fallback, matching the Stock Overview & Quarterly Reports tabs.
  */
-export async function fetchLiveCompanyFundamentals(symbol, { timeoutMs = 4500, forceRefresh = false } = {}) {
+export async function fetchLiveCompanyFundamentals(symbol, { timeoutMs = 4500, forceRefresh = false, skipDiskWrite = false } = {}) {
   const sym = String(symbol || '').toUpperCase().replace(/[^A-Z0-9]/g, '').trim();
   if (!sym) return null;
 
+  loadDiskFundCacheOnce();
   const cached = _fundCache.get(sym);
   if (!forceRefresh && cached && (Date.now() - cached.ts) < FUNDAMENTALS_CACHE_TTL_MS) {
     return cached.data;
@@ -65,8 +146,12 @@ export async function fetchLiveCompanyFundamentals(symbol, { timeoutMs = 4500, f
     paidUpCapital: null,
     sharesOutstanding: null,
     marketCap: null,
+    marketPrice: null,
+    lastTradedOn: null,
     dividend: null,
     bonus: null,
+    cashFy: null,
+    bonusFy: null,
     dividendFy: null,
     fiscalQuarter: null,
     fiscalYear: null,
@@ -110,6 +195,11 @@ export async function fetchLiveCompanyFundamentals(symbol, { timeoutMs = 4500, f
         out.roe = val;
       } else if (label.includes('npl') && val !== null) {
         out.npl = val;
+      } else if ((label === 'market price' || label === 'ltp') && val !== null && val > 0) {
+        out.marketPrice = val;
+      } else if (label.includes('last traded') && valueStr) {
+        const dtM = valueStr.match(/(\d{4})[\/\-](\d{2})[\/\-](\d{2})/);
+        if (dtM) out.lastTradedOn = `${dtM[1]}-${dtM[2]}-${dtM[3]}`;
       } else if (label.includes('market cap') && val !== null && val > 0) {
         out.marketCap = val;
       } else if ((label.includes('shares outstanding') || label.includes('listed shares')) && val !== null && val > 0) {
@@ -119,11 +209,17 @@ export async function fetchLiveCompanyFundamentals(symbol, { timeoutMs = 4500, f
       } else if ((label.includes('% dividend') || label.includes('cash dividend')) && val !== null) {
         out.dividend = val;
         const fy = parseMeroLaganiFiscalQuarter(valueStr);
-        if (fy) out.dividendFy = fy;
+        if (fy) {
+          out.cashFy = fy;
+          out.dividendFy = fy;
+        }
       } else if (label.includes('% bonus') && !label.includes('right') && val !== null) {
         out.bonus = val;
         const fy = parseMeroLaganiFiscalQuarter(valueStr);
-        if (fy && !out.dividendFy) out.dividendFy = fy;
+        if (fy) {
+          out.bonusFy = fy;
+          if (!out.dividendFy) out.dividendFy = fy;
+        }
       } else if (label === 'sector' && valueStr && valueStr !== '-') {
         out.sector = valueStr;
       }
@@ -177,36 +273,93 @@ export async function fetchLiveCompanyFundamentals(symbol, { timeoutMs = 4500, f
 
   if (out.eps !== null || out.bookValue !== null || out.pe !== null) {
     _fundCache.set(sym, { ts: Date.now(), data: out });
+    if (!skipDiskWrite) saveDiskFundCache();
     return out;
   }
   return null;
 }
 
 /**
- * Merges live quarterly fundamentals over static baseline, preserving static fields (NPL/CAR/lock-in)
- * only when live does not report them, while ensuring live quarterly EPS/BVPS/PE/ROE override stale values.
+ * Fetches/reads live quarterly fundamentals for sector peers in parallel so peer P/E comparisons
+ * never mix fresh live Q1 ratios against year-old static JSON baseline numbers.
+ */
+export async function fetchSectorPeersLiveFundamentals(peerSymbols = [], { maxFetch = 10, timeoutMs = 2500 } = {}) {
+  loadDiskFundCacheOnce();
+  const out = {};
+  const toFetch = [];
+  for (const raw of peerSymbols) {
+    const sym = String(raw || '').toUpperCase().trim();
+    if (!sym) continue;
+    const cached = _fundCache.get(sym);
+    if (cached && cached.data && (Date.now() - cached.ts) < FUNDAMENTALS_CACHE_TTL_MS) {
+      out[sym] = cached.data;
+    } else if (toFetch.length < maxFetch) {
+      toFetch.push(sym);
+    }
+  }
+  if (toFetch.length > 0) {
+    const results = await Promise.allSettled(
+      toFetch.map((sym) => fetchLiveCompanyFundamentals(sym, { timeoutMs, skipDiskWrite: true }))
+    );
+    for (let i = 0; i < toFetch.length; i++) {
+      if (results[i].status === 'fulfilled' && results[i].value) {
+        out[toFetch[i]] = results[i].value;
+      }
+    }
+    saveDiskFundCache();
+  }
+  return out;
+}
+
+/**
+ * Merges live quarterly fundamentals over static baseline, preventing stale NPL/CAR ratios from an
+ * older static quarter from masquerading as the live reported quarter.
  */
 export function mergeFundamentalsWithLive(staticFund = null, liveFund = null) {
   if (!staticFund && !liveFund) return null;
   if (!liveFund) return staticFund;
   const base = staticFund && typeof staticFund === 'object' ? { ...staticFund } : {};
   const merged = { ...base };
+  const liveQuarter = liveFund.fiscalQuarter || liveFund.fiscalYear || null;
+  const staticQuarter = base.fiscalQuarter || base.fiscalYear || null;
+  if (liveQuarter && staticQuarter && liveQuarter !== staticQuarter) {
+    merged.npl = null;
+    merged.car = null;
+  }
   for (const key of [
     'sector', 'eps', 'pe', 'bookValue', 'bvps', 'pbv', 'roe', 'npl', 'car',
-    'paidUpCapital', 'sharesOutstanding', 'marketCap',
-    'dividend', 'bonus', 'dividendFy', 'fiscalQuarter', 'fiscalYear', 'source',
+    'paidUpCapital', 'sharesOutstanding', 'marketCap', 'marketPrice', 'lastTradedOn',
+    'dividend', 'bonus', 'cashFy', 'bonusFy', 'dividendFy', 'fiscalQuarter', 'fiscalYear', 'source',
   ]) {
     if (liveFund[key] !== undefined && liveFund[key] !== null) {
       merged[key] = liveFund[key];
     }
   }
-  if (liveFund.eps !== null && liveFund.bookValue !== null && liveFund.bookValue > 0 && liveFund.roe === null) {
+  merged.latestDividend = resolveLatestDividendSummary(merged);
+  if (liveFund.eps !== null && liveFund.bookValue !== null && liveFund.bookValue > 0 && (liveFund.roe === null || liveFund.roe === undefined)) {
     merged.roe = +((liveFund.eps / liveFund.bookValue) * 100).toFixed(2);
     merged.roePct = merged.roe;
-  } else if (merged.roe !== undefined) {
+  } else if (merged.roe !== undefined && merged.roe !== null) {
     merged.roePct = merged.roe;
   }
   return merged;
+}
+
+/**
+ * Fetches live corporate dividend / book-close records from local proxy /api/dividends/:symbol.
+ */
+export async function fetchLiveStockDividends(symbol, { localPort = process.env.PORT || 5000, timeoutMs = 2500 } = {}) {
+  const sym = String(symbol || '').toUpperCase().replace(/[^A-Z0-9]/g, '').trim();
+  if (!sym) return [];
+  try {
+    const resp = await axios.get(`http://127.0.0.1:${localPort}/api/dividends/${encodeURIComponent(sym)}`, {
+      timeout: timeoutMs,
+    });
+    const list = resp?.data?.data?.dividends || resp?.data?.data?.data || [];
+    return Array.isArray(list) ? list : [];
+  } catch (_) {
+    return [];
+  }
 }
 
 /**
@@ -275,6 +428,8 @@ export async function fetchStockSpecificNews(symbol, compName = '', { localPort 
   const distinctPhrase = nameTokens.slice(0, 2).join(' ');
   const primaryTokenRe = nameTokens[0] ? new RegExp(`\\b${nameTokens[0]}\\b`, 'i') : null;
 
+  const nowMs = Date.now();
+  const maxAgeMs = 30 * 86400 * 1000;
   const matched = [];
   for (const item of allNews) {
     const title = String(item?.title || item?.headline || '').trim();
@@ -283,13 +438,17 @@ export async function fetchStockSpecificNews(symbol, compName = '', { localPort 
     const hitPhrase = distinctPhrase.length >= 6 && title.toLowerCase().includes(distinctPhrase);
     const hitPrimary = Boolean(primaryTokenRe && nameTokens[0].length >= 5 && primaryTokenRe.test(title));
     if (hitSym || hitPhrase || hitPrimary) {
+      const rawDate = String(item?.date || item?.pubDate || '').trim();
+      const parsedMs = rawDate ? Date.parse(rawDate) : NaN;
+      if (Number.isFinite(parsedMs) && (nowMs - parsedMs) > maxAgeMs) continue;
       matched.push({
         title,
-        date: String(item?.date || item?.pubDate || '').trim(),
+        date: rawDate,
         source: String(item?.source || 'NEPSE News').trim(),
+        _ts: Number.isFinite(parsedMs) ? parsedMs : 0,
       });
     }
-    if (matched.length >= 3) break;
   }
-  return matched;
+  matched.sort((a, b) => b._ts - a._ts);
+  return matched.slice(0, 3).map(({ title, date, source }) => ({ title, date, source }));
 }

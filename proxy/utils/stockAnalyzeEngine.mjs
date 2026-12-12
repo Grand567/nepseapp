@@ -16,6 +16,8 @@
  * ═══════════════════════════════════════════════════════════════════════════
  */
 
+import { resolveLatestDividendSummary } from './liveFundamentalsFetcher.mjs';
+
 export function escapeAnalyzeHtml(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -49,6 +51,33 @@ export function computeSmaSeededEma(closes = [], period = 20) {
     ema = valid[i] * k + ema * (1 - k);
   }
   return ema;
+}
+
+/**
+ * Computes Wilder's 14-period RSI from chronological (ascending) close prices.
+ */
+export function computeRsi(ascCloses = [], period = 14) {
+  const valid = ascCloses.map(Number).filter((v) => Number.isFinite(v) && v > 0);
+  if (valid.length < period + 1) return null;
+  let avgGain = 0;
+  let avgLoss = 0;
+  for (let i = 1; i <= period; i++) {
+    const diff = valid[i] - valid[i - 1];
+    if (diff >= 0) avgGain += diff;
+    else avgLoss -= diff;
+  }
+  avgGain /= period;
+  avgLoss /= period;
+  for (let i = period + 1; i < valid.length; i++) {
+    const diff = valid[i] - valid[i - 1];
+    const gain = diff >= 0 ? diff : 0;
+    const loss = diff < 0 ? -diff : 0;
+    avgGain = ((avgGain * (period - 1)) + gain) / period;
+    avgLoss = ((avgLoss * (period - 1)) + loss) / period;
+  }
+  if (avgLoss === 0) return avgGain === 0 ? 50.0 : 100.0;
+  const rs = avgGain / avgLoss;
+  return +(100 - (100 / (1 + rs))).toFixed(1);
 }
 
 /**
@@ -219,7 +248,7 @@ export function summarizeMarketDepthObir(marketDepth = null, ltp = 0) {
 /**
  * Classifies recent stock-specific corporate news/notices and extracts high-impact event flags.
  */
-export function summarizeCorporateNews(newsItems = []) {
+export function summarizeCorporateNews(newsItems = [], { refDate = null, maxAgeDays = 30 } = {}) {
   if (!Array.isArray(newsItems) || newsItems.length === 0) return null;
   const KEYWORD_RULES = [
     { tag: 'TRADING HALT', re: /\b(halt|suspend|suspended|circuit|freeze)\b/i },
@@ -230,11 +259,22 @@ export function summarizeCorporateNews(newsItems = []) {
     { tag: 'REGULATORY', re: /\b(sebon|nrb|nepse\s*notice|directive|clarification)\b/i },
     { tag: 'LOCK-IN', re: /\b(lock[\s-]*in|promoter\s*unlock)\b/i },
   ];
+  const refMs = refDate && /^\d{4}-\d{2}-\d{2}$/.test(String(refDate).slice(0, 10))
+    ? Date.parse(`${String(refDate).slice(0, 10)}T23:59:59Z`)
+    : Date.now();
+  const maxAgeMs = maxAgeDays > 0 ? maxAgeDays * 86400 * 1000 : null;
   const eventFlagsSet = new Set();
   const items = [];
-  for (const raw of newsItems.slice(0, 3)) {
+  for (const raw of newsItems) {
     const title = String(raw?.title || raw?.headline || '').trim();
     if (!title) continue;
+    const rawDt = String(raw?.date || raw?.pubDate || '').slice(0, 10);
+    if (maxAgeMs && /^\d{4}-\d{2}-\d{2}$/.test(rawDt)) {
+      const dtMs = Date.parse(`${rawDt}T00:00:00Z`);
+      if (Number.isFinite(dtMs) && Number.isFinite(refMs) && (refMs - dtMs) > maxAgeMs) {
+        continue;
+      }
+    }
     let eventTag = null;
     for (const rule of KEYWORD_RULES) {
       if (rule.re.test(title)) {
@@ -245,10 +285,11 @@ export function summarizeCorporateNews(newsItems = []) {
     }
     items.push({
       title: title.length > 110 ? `${title.slice(0, 107)}...` : title,
-      date: String(raw?.date || raw?.pubDate || '').slice(0, 10) || null,
+      date: rawDt || null,
       source: String(raw?.source || 'Market News').trim(),
       eventTag,
     });
+    if (items.length >= 3) break;
   }
   if (items.length === 0) return null;
   return { items, eventFlags: Array.from(eventFlagsSet) };
@@ -278,6 +319,7 @@ export function buildStockDeepAnalysis({
   standbyRank = null,
   sectorPeers = null,
   liveMarketDepth = null,
+  liveQuote = null,
   recentNews = [],
   dotAudit = null,
   fastGate = null,
@@ -318,6 +360,7 @@ export function buildStockDeepAnalysis({
   const ema20 = computeSmaSeededEma(ascCloses, 20) || ltp;
   const ema50 = ascCloses.length >= 50 ? computeSmaSeededEma(ascCloses, 50) : null;
   const ema200 = ascCloses.length >= 200 ? computeSmaSeededEma(ascCloses, 200) : null;
+  const rsi14 = computeRsi(ascCloses, 14);
   const distFromEmaPct = ema20 > 0 ? +(((ltp - ema20) / ema20) * 100).toFixed(1) : 0;
 
   const slice250 = hist.slice(0, 250);
@@ -441,13 +484,7 @@ export function buildStockDeepAnalysis({
   const peRatio = eps !== null && eps > 0 && ltp > 0 ? +(ltp / eps).toFixed(1) : null;
   const pbRatio = bvps !== null && bvps > 0 && ltp > 0 ? +(ltp / bvps).toFixed(2) : null;
   const fiscalQuarter = fundamentals?.fiscalQuarter || fundamentals?.fiscalYear || null;
-  const latestDividend = (fundamentals && (Number(fundamentals.dividend) > 0 || Number(fundamentals.bonus) > 0))
-    ? {
-        cash: Number(fundamentals.dividend || 0),
-        bonus: Number(fundamentals.bonus || 0),
-        fy: fundamentals.dividendFy || null,
-      }
-    : null;
+  const latestDividend = fundamentals?.latestDividend || resolveLatestDividendSummary(fundamentals);
   const npl = fundamentals && Number.isFinite(Number(fundamentals.npl ?? fundamentals.npl_pct))
     ? Number(fundamentals.npl ?? fundamentals.npl_pct)
     : null;
@@ -457,7 +494,7 @@ export function buildStockDeepAnalysis({
   const lockin = evaluatePromoterLockinCliff(lockinExpiry || fundamentals?.promoterUnlockDate, tradeDate);
   const fundamentalFreshness = evaluateFundamentalFreshness(fiscalQuarter, tradeDate);
   const depthSummary = summarizeMarketDepthObir(liveMarketDepth, ltp);
-  const newsSummary = summarizeCorporateNews(recentNews);
+  const newsSummary = summarizeCorporateNews(recentNews, { refDate: tradeDate, maxAgeDays: 30 });
 
   // Upgrade #5: Fundamental Risk Badges (non-blocking)
   const fundamentalRiskFlags = [];
@@ -718,8 +755,9 @@ export function buildStockDeepAnalysis({
     isStaleData,
     staleDaysLag,
     latestSessionDate,
-    price: { ltp, open, high, low, prevClose, pChange, volume, turnover, avgVol20, avgTurnover20, rvol, ema20: round(ema20, 2), ema50: ema50 !== null ? round(ema50, 2) : null, ema200: ema200 !== null ? round(ema200, 2) : null, distFromEmaPct, high52w, low52w, distFrom52wHighPct, stockRet20Pct, rsVsNepse20Pct, trendStructure, minClose20, maxClose20, closeBasePct, baseCategory, pocPrice, pocBinSize, pocDistPct, clvPct, wickPct, structuralFloor },
+    price: { ltp, open, high, low, prevClose, pChange, volume, turnover, avgVol20, avgTurnover20, rvol, ema20: round(ema20, 2), ema50: ema50 !== null ? round(ema50, 2) : null, ema200: ema200 !== null ? round(ema200, 2) : null, rsi14, distFromEmaPct, high52w, low52w, distFrom52wHighPct, stockRet20Pct, rsVsNepse20Pct, trendStructure, minClose20, maxClose20, closeBasePct, baseCategory, pocPrice, pocBinSize, pocDistPct, clvPct, wickPct, structuralFloor },
     fastGate: fg,
+    liveQuote: (liveQuote && Number(liveQuote.price) > 0) ? liveQuote : null,
     userPosition,
     standbyRank: (standbyRank && Number(standbyRank.rank) > 0 && Number(standbyRank.total) > 0) ? standbyRank : null,
     sectorPeers: sectorPeers || null,
@@ -810,6 +848,7 @@ export function formatStockDeepAnalysisTelegramHtml(a) {
     `📊 <b>DEEP STOCK AUDIT: <code>$${escapeAnalyzeHtml(a.symbol)}</code></b> (${escapeAnalyzeHtml(a.compName)})`,
     `<b>Session Close:</b> <code>${escapeAnalyzeHtml(a.tradeDate)}</code> | <b>Sector:</b> ${escapeAnalyzeHtml(a.sector)}`,
     `<b>Close Price:</b> <b>Rs. ${fmt(p.ltp, 2)}</b> (${pChgSign}${fmt(p.pChange, 2)}% vs prev close Rs. ${fmt(p.prevClose, 1)})`,
+    ...(a.liveQuote ? [`⚡ <b>Live Intraday LTP:</b> <b>Rs. ${fmt(a.liveQuote.price, 2)}</b>${a.liveQuote.date ? ` (${escapeAnalyzeHtml(a.liveQuote.date)})` : ''}`] : []),
     `🚦 <b>FastGate_MA20:</b> ${fgShort}${fgDetail}`,
   ];
 
@@ -918,7 +957,10 @@ export function formatStockDeepAnalysisTelegramHtml(a) {
   if (f.lockin.active) {
     lines.push(`• 🚨 <b>Promoter Lock-In Cliff:</b> Unlocks <code>${escapeAnalyzeHtml(f.lockin.expiryDate)}</code> (${f.lockin.daysUntil >= 0 ? `in ${f.lockin.daysUntil}d` : `${Math.abs(f.lockin.daysUntil)}d ago`})`);
   } else if (f.lockin.expiryDate) {
-    lines.push(`• 🛡️ <b>Promoter Lock-In:</b> Safe (unlock ${escapeAnalyzeHtml(f.lockin.expiryDate)})`);
+    const pastNote = f.lockin.daysUntil !== null && f.lockin.daysUntil < 0
+      ? `🔓 <b>Promoter Lock-In:</b> Unlocked (since ${escapeAnalyzeHtml(f.lockin.expiryDate)})`
+      : `🛡️ <b>Promoter Lock-In:</b> Locked (unlock ${escapeAnalyzeHtml(f.lockin.expiryDate)}, ${f.lockin.daysUntil}d)`;
+    lines.push(`• ${pastNote}`);
   }
 
   lines.push(
@@ -951,6 +993,9 @@ export function formatStockDeepAnalysisTelegramHtml(a) {
     p.ema50 !== null ? `50E: ${fmt(p.ema50, 1)}` : null,
     p.ema200 !== null ? `200E: ${fmt(p.ema200, 1)}` : null,
   ].filter(Boolean).join(' | ');
+  const rsiTag = p.rsi14 !== null
+    ? ` | <b>RSI(14):</b> ${fmt(p.rsi14, 1)}${p.rsi14 >= 72 ? ' ⚠️OB' : (p.rsi14 <= 30 ? ' OS' : '')}`
+    : '';
   const rsStr = p.rsVsNepse20Pct !== null
     ? ` | <b>20D RS vs NEPSE:</b> ${p.rsVsNepse20Pct >= 0 ? '+' : ''}${fmt(p.rsVsNepse20Pct, 1)}%`
     : '';
@@ -958,7 +1003,7 @@ export function formatStockDeepAnalysisTelegramHtml(a) {
   lines.push(
     ``,
     `📐 <b>5. PRICE CONTEXT <i>(Informational Only — Not Used in Verdict)</i>:</b>`,
-    `• <b>Trend (${escapeAnalyzeHtml(p.trendStructure || 'Base')}):</b> ${emaStackStr} (${p.distFromEmaPct >= 0 ? '+' : ''}${fmt(p.distFromEmaPct, 1)}% vs 20E)`,
+    `• <b>Trend (${escapeAnalyzeHtml(p.trendStructure || 'Base')}):</b> ${emaStackStr} (${p.distFromEmaPct >= 0 ? '+' : ''}${fmt(p.distFromEmaPct, 1)}% vs 20E)${rsiTag}`,
     `• <b>52W Range:</b> Rs. ${fmt(p.low52w, 1)}–${fmt(p.high52w, 1)} (${fmt(p.distFrom52wHighPct, 1)}% from 52W High)${rsStr}`,
     `• <b>20D Base:</b> Rs. ${fmt(p.minClose20, 1)}–${fmt(p.maxClose20, 1)} (${p.baseCategory} ${p.closeBasePct}%) | <b>POC:</b> Rs. ${fmt(p.pocPrice, 1)} (${p.pocDistPct >= 0 ? '+' : ''}${fmt(p.pocDistPct, 1)}%)`,
     `━━━━━━━━━━━━━━━━━━━━━━━━━━`,

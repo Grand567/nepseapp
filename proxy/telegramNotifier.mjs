@@ -47,6 +47,7 @@ import {
 export { evaluateLoopholeProtectedSmcSetup };
 import {
   fetchLiveNepseIndexHistory,
+  buildNepseIndexSeries,
   evaluateDailySelectionGuide,
   formatDailySelectionGuideHtml
 } from './stockSelectionGuideEngine.mjs';
@@ -67,8 +68,10 @@ import {
 } from './utils/stockAnalyzeEngine.mjs';
 import {
   fetchLiveCompanyFundamentals,
+  fetchSectorPeersLiveFundamentals,
   mergeFundamentalsWithLive,
   fetchStockSpecificNews,
+  fetchLiveStockDividends,
 } from './utils/liveFundamentalsFetcher.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -2136,14 +2139,26 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
       }
     } catch (_) {}
 
+    let liveFund = null;
     if (!options?.skipNetwork) {
       try {
-        const liveFund = await fetchLiveCompanyFundamentals(sym, { timeoutMs: 4000 });
+        liveFund = await fetchLiveCompanyFundamentals(sym, { timeoutMs: 4000 });
         if (liveFund) {
           fundamentals = mergeFundamentalsWithLive(fundamentals, liveFund);
           if (fundamentals) fundAll[sym] = fundamentals;
         }
       } catch (_) {}
+    }
+
+    const histTradeDate = String(hist[0].date || hist[0].tradeDate || '').slice(0, 10);
+    let liveQuote = null;
+    if (
+      liveFund &&
+      Number(liveFund.marketPrice) > 0 &&
+      (isMarketOpen() || (liveFund.lastTradedOn && histTradeDate && liveFund.lastTradedOn > histTradeDate)) &&
+      Math.abs(Number(liveFund.marketPrice) - ltp) > 0.01
+    ) {
+      liveQuote = { price: Number(liveFund.marketPrice), date: liveFund.lastTradedOn || formatNptDateIso() };
     }
 
     if (fundamentals?.sector && (!sector || sector === 'NEPSE Equities' || sector === 'Unknown')) {
@@ -2182,18 +2197,29 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
           const recentDatesRows = db.prepare(`SELECT DISTINCT trade_date FROM daily_stock_summary WHERE COALESCE(is_quarantined, 0) = 0 ORDER BY trade_date DESC LIMIT 6`).all();
           const dLatest = recentDatesRows[0]?.trade_date;
           const d5Ago = recentDatesRows[recentDatesRows.length - 1]?.trade_date;
+          const latestMap = new Map();
+          const prev5Map = new Map();
           if (dLatest && d5Ago) {
             const pxRows = db.prepare(`
-              SELECT symbol, trade_date, close_price
+              SELECT symbol, trade_date, close_price, total_turnover
               FROM daily_stock_summary
               WHERE symbol IN (${placeholders}) AND trade_date IN (?, ?) AND COALESCE(is_quarantined, 0) = 0
             `).all(...peerList, dLatest, d5Ago);
-            const latestMap = new Map();
-            const prev5Map = new Map();
+            const peerTurnMap = new Map();
             for (const pr of pxRows) {
-              if (pr.trade_date === dLatest) latestMap.set(pr.symbol, Number(pr.close_price || 0));
+              if (pr.trade_date === dLatest) {
+                latestMap.set(pr.symbol, Number(pr.close_price || 0));
+                peerTurnMap.set(pr.symbol, Number(pr.total_turnover || 0));
+              }
               if (pr.trade_date === d5Ago) prev5Map.set(pr.symbol, Number(pr.close_price || 0));
             }
+            const topPeerSyms = peerList
+              .filter((ps) => ps !== sym && (latestMap.get(ps) || 0) > 0)
+              .sort((a, b) => (peerTurnMap.get(b) || 0) - (peerTurnMap.get(a) || 0))
+              .slice(0, 10);
+            const livePeerMap = !options?.skipNetwork && topPeerSyms.length > 0
+              ? await fetchSectorPeersLiveFundamentals(topPeerSyms, { maxFetch: 10, timeoutMs: 2500 }).catch(() => ({}))
+              : {};
             for (const ps of peerList) {
               const cNow = latestMap.get(ps) || 0;
               const cOld = prev5Map.get(ps) || 0;
@@ -2202,7 +2228,8 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
                 ret5ds.push(r5);
                 if (ps === sym) stockRet5dPct = +r5.toFixed(1);
               }
-              const epsVal = Number(fundAll?.[ps]?.eps ?? 0);
+              const livePeer = ps === sym ? liveFund : livePeerMap[ps];
+              const epsVal = Number(livePeer?.eps ?? 0);
               if (cNow > 0 && epsVal > 0) {
                 const peVal = cNow / epsVal;
                 if (peVal > 0 && peVal < 250) pes.push(peVal);
@@ -2210,7 +2237,7 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
             }
           }
           pes.sort((a, b) => a - b);
-          const sectorMedianPe = pes.length > 0 ? +(pes[Math.floor(pes.length / 2)]).toFixed(1) : null;
+          const sectorMedianPe = pes.length >= 3 ? +(pes[Math.floor(pes.length / 2)]).toFixed(1) : null;
           const sectorAvgRet5dPct = ret5ds.length > 0 ? +(ret5ds.reduce((a, b) => a + b, 0) / ret5ds.length).toFixed(1) : null;
           sectorPeers = {
             sectorName: sector,
@@ -2285,17 +2312,37 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
         if (Array.isArray(rec)) corporateActions = rec;
         else if (Array.isArray(rec?.dividends)) corporateActions = rec.dividends;
       }
+      if (!options?.skipNetwork) {
+        const liveDivs = await fetchLiveStockDividends(sym, { timeoutMs: 2200 });
+        if (Array.isArray(liveDivs) && liveDivs.length > 0) {
+          corporateActions = [...liveDivs, ...corporateActions];
+        }
+      }
     } catch (_) {}
 
     let nepseRet20Pct = null;
     try {
-      const idxPath = path.resolve(__dirname, '../src/data/nepse_index_baseline.json');
-      if (fs.existsSync(idxPath)) {
-        const idxRaw = JSON.parse(fs.readFileSync(idxPath, 'utf8'));
-        const arr = Array.isArray(idxRaw) ? idxRaw : (idxRaw?.history || idxRaw?.data || []);
-        if (arr.length >= 21) {
-          const cNow = Number(arr[arr.length - 1]?.close ?? arr[arr.length - 1]?.value ?? 0);
-          const c20 = Number(arr[arr.length - 21]?.close ?? arr[arr.length - 21]?.value ?? 0);
+      const refTargetDate = latestSessionDate || histTradeDate || formatNptDateIso();
+      let liveIdxHist = [];
+      if (!options?.skipNetwork) {
+        try {
+          liveIdxHist = await fetchLiveNepseIndexHistory({ timeoutMs: 2500 });
+        } catch (_) {}
+      }
+      const idxSeries = buildNepseIndexSeries({
+        db,
+        targetDate: refTargetDate,
+        liveHistory: liveIdxHist,
+        stockUniverseMap,
+      });
+      if (Array.isArray(idxSeries) && idxSeries.length >= 21) {
+        const lastIdxDate = String(idxSeries[idxSeries.length - 1]?.date || '').slice(0, 10);
+        const lagDays = (lastIdxDate && histTradeDate)
+          ? Math.abs(Math.round((Date.parse(`${histTradeDate}T00:00:00Z`) - Date.parse(`${lastIdxDate}T00:00:00Z`)) / 86400000))
+          : 0;
+        if (lagDays <= 5) {
+          const cNow = Number(idxSeries[idxSeries.length - 1]?.close || 0);
+          const c20 = Number(idxSeries[idxSeries.length - 21]?.close || 0);
           if (cNow > 0 && c20 > 0) nepseRet20Pct = +(((cNow - c20) / c20) * 100).toFixed(1);
         }
       }
@@ -2343,6 +2390,7 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
       standbyRank,
       sectorPeers,
       liveMarketDepth,
+      liveQuote,
       recentNews,
       dotAudit,
       fastGate: options?.fastGate ?? dotSnapshot?.fastGate ?? null,
