@@ -39,7 +39,7 @@ function getCorsHeaders(request) {
   return {
     'Access-Control-Allow-Origin': allowOrigin,
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS, HEAD',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-api-key, x-openrouter-key, x-glm-key, x-no-compression, x-portfolio-key, x-admin-key, x-cron-secret, If-None-Match, If-Modified-Since, Cache-Control, Pragma, Expires, Bypass-Tunnel-Reminder, X-Requested-With, Accept, Origin',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-api-key, x-openrouter-key, x-glm-key, x-no-compression, x-portfolio-key, x-admin-key, x-cron-secret, x-device-id, x-simulate-tier, If-None-Match, If-Modified-Since, Cache-Control, Pragma, Expires, Bypass-Tunnel-Reminder, X-Requested-With, Accept, Origin',
     'Access-Control-Allow-Credentials': allowOrigin === '*' ? 'false' : 'true',
     'Access-Control-Max-Age': '86400'
   };
@@ -89,6 +89,10 @@ function isPrivateOrStreamRoute(pathname) {
     pathname.includes('/meroshare') ||
     pathname.includes('/admin') ||
     pathname.includes('/auth') ||
+    pathname.includes('/license') ||
+    pathname.includes('/signals') ||
+    pathname.includes('/radar/dual-tier') ||
+    pathname.includes('/swing/dual-tier') ||
     pathname.includes('/telegram') ||
     pathname.includes('/notifications') ||
     pathname.includes('/stream') ||
@@ -124,6 +128,8 @@ function buildOriginHeaders(request, url, targetOrigin, isPrivate) {
     'x-portfolio-key',
     'x-admin-key',
     'x-cron-secret',
+    'x-device-id',
+    'x-simulate-tier',
     'origin',
     'referer',
   ];

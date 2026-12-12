@@ -3,6 +3,8 @@ import express from "express";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
+import { resolveSubscriptionTier } from "../middleware/resolveSubscriptionTier.mjs";
+import { gateDualTierRadarResponse } from "../utils/proSignalGate.mjs";
 import { 
   HOT_CACHE, 
   rebuildHotCache, 
@@ -1419,20 +1421,19 @@ export async function warmDualTierCache() {
  * GET /api/radar/dual-tier & /api/swing/dual-tier
  * Serves walk-forward Dual-Tier Unbiased Break & Retest setups (Tier-1 Sniper 87.5% WR, Combined Dual-Tier 75.0% WR).
  */
-router.get(["/radar/dual-tier", "/swing/dual-tier"], async (req, res) => {
+router.get(["/radar/dual-tier", "/swing/dual-tier"], resolveSubscriptionTier, async (req, res) => {
   try {
     const rawMaxPrice = req.query.maxPrice !== undefined ? Number(req.query.maxPrice) : 650;
     const maxPrice = Number.isFinite(rawMaxPrice) && rawMaxPrice >= 0 ? Math.min(50000, rawMaxPrice) : 650;
     const rawMinTurnover = req.query.minTurnover !== undefined ? Number(req.query.minTurnover) : 2500000;
     const minTurnover = Number.isFinite(rawMinTurnover) && rawMinTurnover >= 0 ? rawMinTurnover : 2500000;
-    const force = req.query.refresh === "true" || req.query.force === "true";
+    const force = req.isPro && (req.query.refresh === "true" || req.query.force === "true");
     const cacheKey = `${maxPrice}_${minTurnover}`;
 
     const cached = dualTierCache.get(cacheKey);
     const cacheAgeMs = cached ? Date.now() - cached.at : Infinity;
     if (!(force && cacheAgeMs >= FLOWCHART_V3_REFRESH_COOLDOWN_MS) && cached && cacheAgeMs < FLOWCHART_V3_TTL_MS) {
-      res.set("Cache-Control", "public, max-age=60");
-      return res.json({ success: true, cached: true, ...cached.data });
+      return res.json(gateDualTierRadarResponse({ success: true, cached: true, ...cached.data }, { isPro: req.isPro }));
     }
 
     let pending = dualTierInFlight.get(cacheKey);
@@ -1444,8 +1445,7 @@ router.get(["/radar/dual-tier", "/swing/dual-tier"], async (req, res) => {
     }
 
     const result = await pending;
-    res.set("Cache-Control", "public, max-age=60");
-    return res.json({ success: true, cached: false, ...result });
+    return res.json(gateDualTierRadarResponse({ success: true, cached: false, ...result }, { isPro: req.isPro }));
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
   }
