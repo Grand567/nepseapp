@@ -2070,8 +2070,8 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
   try {
     const { db, getSmartMoneyAggregatedFlow, getSymbolHistoryFromDb } = await import('./db/ledgerStore.js');
 
-    // Fix #7: Fetch 60 sessions so the 20-EMA is properly SMA-seeded and warmed up
-    const hist = getSymbolHistoryFromDb(sym, 60);
+    // Fetch 250 sessions so 20/50/200 EMAs and 52W High/Low are exact
+    const hist = getSymbolHistoryFromDb(sym, 250);
     if (!hist || hist.length === 0) {
       const notFoundMsg = [
         `ℹ️ <b>DEEP STOCK AUDIT: <code>$${sym}</code></b>`,
@@ -2087,7 +2087,8 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
     const sector = stockUniverseMap[sym]?.sector || 'NEPSE Equities';
     const ltp = Number(hist[0].closePrice || hist[0].ltp || 0);
 
-    // Multi-Session Broker Flow (5D & 20D) + Multi-Timeframe VWAP
+    // Multi-Session Broker Flow (1D, 5D & 20D) + Multi-Timeframe VWAP
+    const flow1 = getSmartMoneyAggregatedFlow(sym, 1);
     const flow5 = getSmartMoneyAggregatedFlow(sym, 5);
     const flow20 = getSmartMoneyAggregatedFlow(sym, 20);
     const flow5Metrics = extract5DayBrokerFlowMetrics(flow5, ltp);
@@ -2150,11 +2151,37 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
       } catch (_) {}
     }
 
+    let corporateActions = [];
+    try {
+      const divPath = path.join(DATA_DIR, 'nepse_all_dividends.json');
+      if (fs.existsSync(divPath)) {
+        const divAll = JSON.parse(fs.readFileSync(divPath, 'utf8'));
+        const rec = divAll?.[sym];
+        if (Array.isArray(rec)) corporateActions = rec;
+        else if (Array.isArray(rec?.dividends)) corporateActions = rec.dividends;
+      }
+    } catch (_) {}
+
+    let nepseRet20Pct = null;
+    try {
+      const idxPath = path.resolve(__dirname, '../src/data/nepse_index_baseline.json');
+      if (fs.existsSync(idxPath)) {
+        const idxRaw = JSON.parse(fs.readFileSync(idxPath, 'utf8'));
+        const arr = Array.isArray(idxRaw) ? idxRaw : (idxRaw?.history || idxRaw?.data || []);
+        if (arr.length >= 21) {
+          const cNow = Number(arr[arr.length - 1]?.close ?? arr[arr.length - 1]?.value ?? 0);
+          const c20 = Number(arr[arr.length - 21]?.close ?? arr[arr.length - 21]?.value ?? 0);
+          if (cNow > 0 && c20 > 0) nepseRet20Pct = +(((cNow - c20) / c20) * 100).toFixed(1);
+        }
+      }
+    } catch (_) {}
+
     const analysis = buildStockDeepAnalysis({
       sym,
       compName,
       sector,
       hist,
+      flow1,
       flow5,
       flow20,
       flow5Metrics,
@@ -2162,6 +2189,9 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
       vwapData,
       fundamentals,
       lockinExpiry,
+      corporateActions,
+      nepseRet20Pct,
+      userBuyPrice: options?.userBuyPrice ?? null,
       dotAudit,
       fastGate: options?.fastGate ?? dotSnapshot?.fastGate ?? null,
       ssdEntry,
@@ -5171,8 +5201,11 @@ export async function handleTelegramCommand(text, {
     }
 
     // Specific stock symbol e.g. /b58 GHL -> Unified Deep Stock Audit
-    const cleanSym = rawArg.toUpperCase().replace(/[^A-Z0-9]/g, '');
-    const res = await runStockDeepAnalysisAndDispatch(cleanSym, { chatId });
+    const argParts = rawArg.split(/\s+/).filter(Boolean);
+    const cleanSym = (argParts[0] || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const parsedBuyPx = argParts[1] ? Number(String(argParts[1]).replace(/[^0-9.]/g, '')) : null;
+    const userBuyPrice = Number.isFinite(parsedBuyPx) && parsedBuyPx > 0 ? parsedBuyPx : null;
+    const res = await runStockDeepAnalysisAndDispatch(cleanSym, { chatId, userBuyPrice });
     return res.telegramResult;
   }
 
@@ -5197,8 +5230,11 @@ export async function handleTelegramCommand(text, {
       ].join('\n');
       return await sendTelegramMessage(usageMsg, { chatId });
     }
-    const cleanSym = rawArg.toUpperCase().replace(/[^A-Z0-9]/g, '');
-    const res = await runStockDeepAnalysisAndDispatch(cleanSym, { chatId });
+    const argParts = rawArg.split(/\s+/).filter(Boolean);
+    const cleanSym = (argParts[0] || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const parsedBuyPx = argParts[1] ? Number(String(argParts[1]).replace(/[^0-9.]/g, '')) : null;
+    const userBuyPrice = Number.isFinite(parsedBuyPx) && parsedBuyPx > 0 ? parsedBuyPx : null;
+    const res = await runStockDeepAnalysisAndDispatch(cleanSym, { chatId, userBuyPrice });
     return res.telegramResult;
   }
 

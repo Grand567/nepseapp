@@ -165,3 +165,63 @@ test('evaluatePromoterLockinCliff flags -30d to +45d window accurately', () => {
   assert.equal(evaluatePromoterLockinCliff('2026-12-30', '2026-12-10').active, true);
   assert.equal(evaluatePromoterLockinCliff('2027-06-01', '2026-12-10').active, false);
 });
+
+test('buildStockDeepAnalysis computes position-aware P&L, 1D flow velocity, book-close alert, 52W/RS, and fundamental risk flags', () => {
+  const hist220 = Array.from({ length: 220 }, (_, i) => {
+    const px = 420 - i * 0.2; // uptrend (newest first: index 0 = 420)
+    const d = new Date(Date.parse('2026-12-11T00:00:00Z') - i * 86400000).toISOString().slice(0, 10);
+    return {
+      date: d,
+      openPrice: px - 2,
+      highPrice: px + 4,
+      lowPrice: px - 4,
+      closePrice: px,
+      totalVolume: 20000,
+      totalTurnover: px * 20000,
+    };
+  });
+  const flow5 = makeCleanFlow5(420);
+  // Lead 5D buyer (#58) flips net seller today in flow1
+  const flow1 = [
+    { brokerId: '58', buyVolume: 200, sellVolume: 3000, buyAmount: 84000, sellAmount: 1260000 },
+    { brokerId: '45', buyVolume: 2500, sellVolume: 100, buyAmount: 1050000, sellAmount: 42000 },
+  ];
+
+  const a = buildStockDeepAnalysis({
+    sym: 'GBBL',
+    hist: hist220,
+    flow1,
+    flow5,
+    fundamentals: { eps: -5.2, bookValue: 110, npl: 6.4, car: 9.8 },
+    corporateActions: [{ bookCloseDate: '2026-12-16', bonusShare: 10, cashDividend: 5 }],
+    nepseRet20Pct: -2.0,
+    userBuyPrice: 390,
+    dotAudit: {
+      stance: 'STRONG_BUY',
+      convictionTier: 'A+',
+      dotScore: 95,
+      ssd: { ssdPct: 90.2 },
+      tradePlan: { stopLossPrice: 376.7, targetPrice: 476.1, chaseCapPrice: 430.6, trailArmPrice: 449.2, trailDropPct: 4.5, maxHoldDays: 45 },
+    },
+    fastGate: { exposure: 1, exposurePct: 100, label: 'RISK_ON_100', breadthMa20Pct: 55, turnoverRatio10v60: 1.2, isSufficientUniverse: true },
+  });
+
+  assert.equal(a.validated.overallCall, 'STRONG BUY');
+  assert.equal(a.validated.overallTier, 'Tier 1');
+  assert.ok(a.userPosition && a.userPosition.netPnlPct > 5);
+  assert.equal(a.broker.flowVelocity.status, 'EARLY_EXIT_WARNING');
+  assert.equal(a.bookCloseAlert.bookCloseDate, '2026-12-16');
+  assert.equal(a.bookCloseAlert.daysUntil, 5);
+  assert.ok(a.fundamentalRiskFlags.length >= 3);
+  assert.ok(a.price.ema50 !== null && a.price.ema200 !== null);
+  assert.equal(a.price.trendStructure, 'Bull Stack');
+  assert.ok(a.price.rsVsNepse20Pct > 0);
+
+  const html = formatStockDeepAnalysisTelegramHtml(a);
+  assert.match(html, /OVERALL VERDICT:.*STRONG BUY/);
+  assert.match(html, /YOUR POSITION \(Buy Rs\. 390\.0\)/);
+  assert.match(html, /Early Exit Warning/);
+  assert.match(html, /Book-Close Alert:/);
+  assert.match(html, /Quality Flags:/);
+  assert.match(html, /20D RS vs NEPSE:/);
+});
