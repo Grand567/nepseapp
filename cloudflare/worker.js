@@ -340,6 +340,21 @@ export function isScheduledTelegramTickWindow(nowMs = Date.now()) {
   );
 }
 
+/**
+ * Exact-timing EOD workflow_dispatch windows (Mon-Fri NPT) for 10-minute Cloudflare Cron.
+ * Bypasses GitHub Actions `schedule:` queue delays (which can slip 12-18 hours).
+ * Fires once per window at 15:15-15:24, 15:45-15:54, and 16:30-16:39 NPT.
+ */
+export function isScheduledEodDispatchWindow(nowMs = Date.now()) {
+  const { day, mins } = getNptTimeInfo(nowMs);
+  if (day === 0 || day === 6) return false;
+  return (
+    (mins >= 915 && mins < 925) ||
+    (mins >= 945 && mins < 955) ||
+    (mins >= 990 && mins < 1000)
+  );
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -546,6 +561,36 @@ export default {
         }
       };
       tasks.push(doTelegramTick());
+    }
+
+    const ghDispatchToken = env && env.GH_DISPATCH_TOKEN ? String(env.GH_DISPATCH_TOKEN).trim() : '';
+    const ghDispatchRepo = (env && env.GH_DISPATCH_REPO ? String(env.GH_DISPATCH_REPO).trim() : 'Grand567/Drabyashree-Nepse-Hub');
+    if (ghDispatchToken && isScheduledEodDispatchWindow(scheduledMs)) {
+      const dispatchUrl = `https://api.github.com/repos/${ghDispatchRepo}/actions/workflows/eod_sync.yml/dispatches`;
+      const doEodDispatch = async () => {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 15000);
+        try {
+          const res = await fetch(dispatchUrl, {
+            method: 'POST',
+            signal: controller.signal,
+            headers: {
+              'Authorization': `Bearer ${ghDispatchToken}`,
+              'Accept': 'application/vnd.github+json',
+              'Content-Type': 'application/json',
+              'X-GitHub-Api-Version': '2022-11-28',
+              'User-Agent': 'Drabyashree-Cloudflare-EodDispatch/1.0'
+            },
+            body: JSON.stringify({ ref: 'main' })
+          });
+          console.log(`[Cron EOD Dispatch] ${ghDispatchRepo} eod_sync.yml -> HTTP ${res.status}`);
+        } catch (err) {
+          console.warn(`[Cron EOD Dispatch] ${ghDispatchRepo} error: ${err?.message || err}`);
+        } finally {
+          clearTimeout(timeoutId);
+        }
+      };
+      tasks.push(doEodDispatch());
     }
 
     ctx.waitUntil(Promise.allSettled(tasks));
