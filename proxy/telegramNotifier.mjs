@@ -22,7 +22,7 @@ import crypto from 'crypto';
 import dns from 'dns';
 import dnsPromises from 'dns/promises';
 import { fileURLToPath } from 'url';
-import { getDetailedMarketStatus, formatNptDateIso } from '../src/utils/nepseCalendar.js';
+import { getDetailedMarketStatus, formatNptDateIso, isMarketOpen } from '../src/utils/nepseCalendar.js';
 import { auditAntiDematDumpGuard, db } from './db/ledgerStore.js';
 import {
   getTelegramConfigFromDb,
