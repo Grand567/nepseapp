@@ -2121,17 +2121,92 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
       : null;
 
     // Fix #12: Load Fundamentals & Promoter Lock-In Registry
+    let fundAll = {};
     let fundamentals = null;
     try {
       const fundPath = path.resolve(__dirname, '../src/data/nepse_fundamentals_latest.json');
       if (fs.existsSync(fundPath)) {
-        const fundAll = JSON.parse(fs.readFileSync(fundPath, 'utf8'));
+        fundAll = JSON.parse(fs.readFileSync(fundPath, 'utf8')) || {};
         fundamentals = fundAll?.[sym] || null;
       }
     } catch (_) {}
     if (fundamentals?.sector && (!sector || sector === 'NEPSE Equities' || sector === 'Unknown')) {
       sector = fundamentals.sector;
     }
+
+    // Upgrade #3: Sector Peer Comparison (Rank in sector, 5D sector avg return, sector median P/E)
+    let sectorPeers = null;
+    try {
+      const normSec = (s) => String(s || '').toLowerCase().replace(/\blimited\b|\bltd\.?\b/g, '').replace(/\bbanks?\b/g, 'bank').trim();
+      const targetNormSec = normSec(sector);
+      if (targetNormSec && targetNormSec !== 'nepse equities' && targetNormSec !== 'unknown') {
+        const peerSyms = new Set([sym]);
+        for (const [k, v] of Object.entries(stockUniverseMap || {})) {
+          if (normSec(v?.sector) === targetNormSec) peerSyms.add(k);
+        }
+        for (const [k, v] of Object.entries(fundAll || {})) {
+          if (normSec(v?.sector) === targetNormSec) peerSyms.add(k);
+        }
+        const peerList = Array.from(peerSyms);
+        if (peerList.length > 1) {
+          const dotStocks = dotSnapshot?.stocks || {};
+          const rankedPeers = peerList
+            .map((ps) => ({
+              sym: ps,
+              score: Number(dotStocks[ps]?.dotScore ?? 0),
+              ssd: Number(dotStocks[ps]?.ssd?.ssdPct ?? 0),
+            }))
+            .sort((a, b) => (b.score - a.score) || (b.ssd - a.ssd));
+          const rankIdx = rankedPeers.findIndex((p) => p.sym === sym);
+
+          const pes = [];
+          const ret5ds = [];
+          let stockRet5dPct = null;
+          const placeholders = peerList.map(() => '?').join(',');
+          const recentDatesRows = db.prepare(`SELECT DISTINCT trade_date FROM daily_stock_summary WHERE COALESCE(is_quarantined, 0) = 0 ORDER BY trade_date DESC LIMIT 6`).all();
+          const dLatest = recentDatesRows[0]?.trade_date;
+          const d5Ago = recentDatesRows[recentDatesRows.length - 1]?.trade_date;
+          if (dLatest && d5Ago) {
+            const pxRows = db.prepare(`
+              SELECT symbol, trade_date, close_price
+              FROM daily_stock_summary
+              WHERE symbol IN (${placeholders}) AND trade_date IN (?, ?) AND COALESCE(is_quarantined, 0) = 0
+            `).all(...peerList, dLatest, d5Ago);
+            const latestMap = new Map();
+            const prev5Map = new Map();
+            for (const pr of pxRows) {
+              if (pr.trade_date === dLatest) latestMap.set(pr.symbol, Number(pr.close_price || 0));
+              if (pr.trade_date === d5Ago) prev5Map.set(pr.symbol, Number(pr.close_price || 0));
+            }
+            for (const ps of peerList) {
+              const cNow = latestMap.get(ps) || 0;
+              const cOld = prev5Map.get(ps) || 0;
+              if (cNow > 0 && cOld > 0) {
+                const r5 = ((cNow - cOld) / cOld) * 100;
+                ret5ds.push(r5);
+                if (ps === sym) stockRet5dPct = +r5.toFixed(1);
+              }
+              const epsVal = Number(fundAll?.[ps]?.eps ?? 0);
+              if (cNow > 0 && epsVal > 0) {
+                const peVal = cNow / epsVal;
+                if (peVal > 0 && peVal < 250) pes.push(peVal);
+              }
+            }
+          }
+          pes.sort((a, b) => a - b);
+          const sectorMedianPe = pes.length > 0 ? +(pes[Math.floor(pes.length / 2)]).toFixed(1) : null;
+          const sectorAvgRet5dPct = ret5ds.length > 0 ? +(ret5ds.reduce((a, b) => a + b, 0) / ret5ds.length).toFixed(1) : null;
+          sectorPeers = {
+            sectorName: sector,
+            peerCount: peerList.length,
+            rankInSector: rankIdx >= 0 ? rankIdx + 1 : null,
+            stockRet5dPct,
+            sectorAvgRet5dPct,
+            sectorMedianPe,
+          };
+        }
+      }
+    } catch (_) {}
 
     // Compute Watchlist Priority Rank among qualifying Standby picks when FastGate is defensive
     let standbyRank = null;
@@ -2210,6 +2285,47 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
       }
     } catch (_) {}
 
+    // Upgrade #2: Live TMS Market Depth (only during live trading hours, fast 2.5s timeout)
+    let liveMarketDepth = options?.liveMarketDepth ?? null;
+    if (!liveMarketDepth && !options?.skipNetwork && isMarketOpen()) {
+      try {
+        const { default: nepseClient } = await import('./nepseClientManager.mjs');
+        if (nepseClient && typeof nepseClient.getMarketDepth === 'function') {
+          liveMarketDepth = await Promise.race([
+            nepseClient.getMarketDepth(sym),
+            new Promise((resolve) => setTimeout(() => resolve(null), 2500)),
+          ]);
+        }
+      } catch (_) {}
+    }
+
+    // Upgrade #1: Stock-specific recent corporate news / notices (fast 3s timeout, never blocks /analyze)
+    let recentNews = Array.isArray(options?.recentNews) ? options.recentNews : [];
+    if (recentNews.length === 0 && !options?.skipNetwork) {
+      try {
+        const newsCtrl = new AbortController();
+        const newsTimer = setTimeout(() => newsCtrl.abort(), 3000);
+        try {
+          const mlUrl = `https://merolagani.com/handlers/webrequesthandler.ashx?type=get_company_news&symbol=${encodeURIComponent(sym)}`;
+          const nResp = await fetch(mlUrl, {
+            signal: newsCtrl.signal,
+            headers: { Accept: 'application/json', 'User-Agent': 'DrabyashreeNepse/1.0' },
+          });
+          if (nResp.ok) {
+            const nJson = await nResp.json();
+            const arr = Array.isArray(nJson) ? nJson : (Array.isArray(nJson?.news) ? nJson.news : []);
+            recentNews = arr.slice(0, 3).map((item) => ({
+              title: item?.newsTitle || item?.title || item?.headline || '',
+              date: item?.newsDate || item?.date || '',
+              source: 'MeroLagani',
+            })).filter((x) => x.title);
+          }
+        } finally {
+          clearTimeout(newsTimer);
+        }
+      } catch (_) {}
+    }
+
     const analysis = buildStockDeepAnalysis({
       sym,
       compName,
@@ -2228,6 +2344,9 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
       userBuyPrice: options?.userBuyPrice ?? null,
       userPositionSource: options?.userPositionSource || 'manual',
       standbyRank,
+      sectorPeers,
+      liveMarketDepth,
+      recentNews,
       dotAudit,
       fastGate: options?.fastGate ?? dotSnapshot?.fastGate ?? null,
       ssdEntry,

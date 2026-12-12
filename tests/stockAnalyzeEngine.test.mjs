@@ -5,6 +5,9 @@ import {
   computeSmaSeededEma,
   computeAdaptivePoc,
   evaluatePromoterLockinCliff,
+  evaluateFundamentalFreshness,
+  summarizeMarketDepthObir,
+  summarizeCorporateNews,
   buildStockDeepAnalysis,
   formatStockDeepAnalysisTelegramHtml,
 } from '../proxy/utils/stockAnalyzeEngine.mjs';
@@ -224,4 +227,36 @@ test('buildStockDeepAnalysis computes position-aware P&L, 1D flow velocity, book
   assert.match(html, /Book-Close Alert:/);
   assert.match(html, /Quality Flags:/);
   assert.match(html, /20D RS vs NEPSE:/);
+});
+
+test('evaluateFundamentalFreshness, summarizeMarketDepthObir, and summarizeCorporateNews work accurately', () => {
+  const staleF = evaluateFundamentalFreshness('Q4 2081/82', '2026-12-11');
+  assert.equal(staleF.isStale, true);
+  assert.match(staleF.label, /old ⚠️/);
+
+  const freshF = evaluateFundamentalFreshness('Q1 2083/84', '2026-12-11');
+  assert.equal(freshF.isStale, false);
+
+  const depth = summarizeMarketDepthObir({
+    buyMarketDepthList: [
+      { orderBookOrderPrice: 414, quantity: 15000 },
+      { orderBookOrderPrice: 413, quantity: 10000 },
+    ],
+    sellMarketDepthList: [
+      { orderBookOrderPrice: 415, quantity: 2000 },
+      { orderBookOrderPrice: 416, quantity: 18000 },
+    ],
+  }, 414);
+  assert.equal(depth.totalBidQty, 25000);
+  assert.equal(depth.totalAskQty, 20000);
+  assert.equal(depth.spread, 1);
+  assert.equal(depth.obir, 0.11);
+
+  const news = summarizeCorporateNews([
+    { title: 'GBBL announces 10% Bonus Share and Book Close date', date: '2026-12-10', source: 'MeroLagani' },
+    { title: 'SEBON issues new directive on margin lending', date: '2026-12-09', source: 'MeroLagani' },
+  ]);
+  assert.equal(news.items.length, 2);
+  assert.ok(news.eventFlags.includes('BOOK CLOSE'));
+  assert.ok(news.eventFlags.includes('REGULATORY'));
 });
