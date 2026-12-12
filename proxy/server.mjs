@@ -32,6 +32,12 @@ import { setMacroCache, getMacroCache } from './quant/macroCache.mjs';
 import syncRouter from './syncRouter.mjs';
 import { requireAdminSecret, isValidAdminRequest } from './middleware/requireAdminSecret.mjs';
 import { requirePortfolioAuth } from './middleware/requirePortfolioAuth.mjs';
+import { resolveSubscriptionTier } from './middleware/resolveSubscriptionTier.mjs';
+import {
+  gateEmpiricalDotsSnapshot,
+  gateEmpiricalDotSymbolResponse,
+  gateEmpiricalDotsTracker,
+} from './utils/proSignalGate.mjs';
 import radarRouter, { warmDualTierCache } from './routes/radarRoutes.js';
 import aiGuruRouter from './routes/aiGuruRoutes.mjs';
 import floorsheetHubRouter, { broadcastSseContracts } from './routes/floorsheetHubRoutes.mjs';
@@ -138,6 +144,7 @@ import {
   revokeServerLicenseStatus
 } from './utils/licenseServerEngine.mjs';
 import { assembleScripDossier, buildAgentAnalysisPrompt } from './agentTools.mjs';
+import { fetchLiveCompanyFundamentals } from './utils/liveFundamentalsFetcher.mjs';
 import { getDetailedMarketStatus, isNepseWeekend, isNepsePublicHoliday, isNepseTradingDay, formatNptDateIso, setLiveMarketOverride, generateTradingDaysSequence, getLastValidTradingDay, isMarketOpen, latestTradingSession, tradingDayWindow, getAppNow, setAppFakeNow, getNptMinutesOfDay } from '../src/utils/nepseCalendar.js';
 import { getKathmanduTradingStatus } from './utils/kathmanduTime.mjs';
 import { 
@@ -9780,29 +9787,21 @@ app.get('/api/smart-money/distribution', async (req, res) => {
   }
 });
 
-app.get('/api/signals/empirical-dots', async (req, res) => {
-  const isLive = isMarketOpen();
-  res.setHeader('Cache-Control', isLive ? 'no-store, no-cache, must-revalidate' : 'public, max-age=120');
+app.get('/api/signals/empirical-dots', resolveSubscriptionTier, async (req, res) => {
   try {
-    const forceRefresh = req.query.refresh === 'true';
-    const includeStocks = req.query.includeStocks === 'true';
+    const forceRefresh = req.isPro && req.query.refresh === 'true';
+    const includeStocks = req.isPro && req.query.includeStocks === 'true';
     const snapshot = getEmpiricalDotsSnapshotWithFallback({ forceRefresh });
-    if (includeStocks) {
-      return res.json(snapshot);
-    }
-    const { stocks: _omitStocks, ...compactSnapshot } = snapshot;
-    return res.json(compactSnapshot);
+    return res.json(gateEmpiricalDotsSnapshot(snapshot, { isPro: req.isPro, includeStocks }));
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message, topSignals: [], stealthRadar: [], watchList: [], distributionWarnings: [], trapWarnings: [] });
   }
 });
 
-app.get('/api/signals/empirical-dots/tracker', async (req, res) => {
-  const isLive = isMarketOpen();
-  res.setHeader('Cache-Control', isLive ? 'no-store, no-cache, must-revalidate' : 'public, max-age=120');
+app.get('/api/signals/empirical-dots/tracker', resolveSubscriptionTier, async (req, res) => {
   try {
     let reconcileResult = null;
-    if (req.query.reconcile === 'true') {
+    if (req.isPro && req.query.reconcile === 'true') {
       reconcileResult = reconcileEmpiricalDotSignals({ forceRefresh: req.query.refresh === 'true' });
       // Dispatch concise Telegram alerts for A+/A entries and Whale Distribution exits if Telegram is configured
       try {
@@ -9820,21 +9819,19 @@ app.get('/api/signals/empirical-dots/tracker', async (req, res) => {
         } catch (_) {}
       }
     }
-    return res.json({ ...tracker, reconcileResult });
+    return res.json(gateEmpiricalDotsTracker({ ...tracker, reconcileResult }, { isPro: req.isPro }));
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message, openSignals: [], closedSignals: [] });
   }
 });
 
-app.get('/api/signals/empirical-dots/:symbol', async (req, res) => {
-  const isLive = isMarketOpen();
-  res.setHeader('Cache-Control', isLive ? 'no-store, no-cache, must-revalidate' : 'public, max-age=120');
+app.get('/api/signals/empirical-dots/:symbol', resolveSubscriptionTier, async (req, res) => {
   try {
     const symbol = sanitizeSymbol(req.params.symbol);
     if (!symbol) {
       return res.status(400).json({ success: false, found: false, error: 'Invalid stock symbol', prediction: null });
     }
-    const forceRefresh = req.query.refresh === 'true';
+    const forceRefresh = req.isPro && req.query.refresh === 'true';
     const result = getEmpiricalDotForSymbol(symbol, {
       forceRefresh,
       staticFallbackPath: path.join(__serverDir, '..', 'public', 'data', 'empirical_dots_latest.json'),
@@ -9842,7 +9839,7 @@ app.get('/api/signals/empirical-dots/:symbol', async (req, res) => {
     if (!result.found) {
       return res.status(404).json({ ...result, error: `No empirical dot profile available for ${symbol}` });
     }
-    return res.json(result);
+    return res.json(gateEmpiricalDotSymbolResponse(result, { isPro: req.isPro }));
   } catch (err) {
     return res.status(500).json({ success: false, found: false, error: err.message, prediction: null });
   }
@@ -17399,7 +17396,7 @@ app.get('/api/company/:symbol/quarterly-reports', async (req, res) => {
   try {
     let baseDetail = null;
     try {
-      baseDetail = await fetchStockFundamentals(sym);
+      baseDetail = await fetchLiveCompanyFundamentals(sym);
     } catch (_) {}
 
     if (!baseDetail || (baseDetail.eps == null && baseDetail.bookValue == null)) {
@@ -17477,7 +17474,7 @@ app.get('/api/company/:symbol/industry-comparison', async (req, res) => {
   try {
     let base = null;
     try {
-      base = await fetchStockFundamentals(sym);
+      base = await fetchLiveCompanyFundamentals(sym);
     } catch (_) {}
 
     const toOptNum = (v) => {

@@ -48,22 +48,41 @@ jobs:
         run: |
           node --input-type=module -e "
             import fs from 'fs';
-            import { formatNptDateIso, isNepseTradingDay } from './src/utils/nepseCalendar.js';
+            import { formatNptDateIso, isNepseTradingDay, latestTradingSession, getNptMinutesOfDay } from './src/utils/nepseCalendar.js';
             const inputDate = (process.env.INPUT_DATE || '').trim();
-            const targetDate = inputDate || formatNptDateIso(new Date());
-            const isTrading = inputDate ? true : isNepseTradingDay(new Date(targetDate + 'T12:00:00+05:45'));
-            let alreadySynced = false;
-            if (!inputDate && fs.existsSync('proxy/data/broker_matrix_latest.json')) {
+            const now = new Date();
+            const today = formatNptDateIso(now);
+            const nptMins = getNptMinutesOfDay(now);
+            const todayIsTrading = isNepseTradingDay(now);
+            // Only target today after market close (15:15 NPT = 915 mins); if GitHub Actions cron fires late the next morning, sync the previous settled trading session instead of requesting an un-opened day.
+            const targetDate = inputDate || ((todayIsTrading && nptMins >= 915) ? today : latestTradingSession(now, true));
+            const isTrading = inputDate ? true : Boolean(targetDate);
+            let matrixSynced = false;
+            if (!inputDate && targetDate && fs.existsSync('proxy/data/broker_matrix_latest.json')) {
               try {
                 const latest = JSON.parse(fs.readFileSync('proxy/data/broker_matrix_latest.json', 'utf8'));
                 const latestDate = latest.date || latest.businessDate || '';
                 const count = Array.isArray(latest.matrix) ? latest.matrix.length : 0;
-                alreadySynced = latestDate === targetDate && count > 0;
+                matrixSynced = latestDate === targetDate && count > 0;
               } catch (_) {}
             }
+            let releaseAssetExists = false;
+            if (!inputDate && targetDate && matrixSynced && process.env.GITHUB_TOKEN && process.env.GITHUB_REPO) {
+              try {
+                const year = targetDate.slice(0, 4);
+                const res = await fetch('https://api.github.com/repos/' + process.env.GITHUB_REPO + '/releases/tags/floorsheets-' + year, {
+                  headers: { Authorization: 'Bearer ' + process.env.GITHUB_TOKEN, Accept: 'application/vnd.github.v3+json', 'User-Agent': 'DrabyashreeEodSync/1.0' }
+                });
+                if (res.ok) {
+                  const rel = await res.json();
+                  releaseAssetExists = Array.isArray(rel.assets) && rel.assets.some(a => a.name === 'floorsheet-' + targetDate + '.json.gz');
+                }
+              } catch (_) {}
+            }
+            const alreadySynced = !inputDate && matrixSynced && releaseAssetExists;
             const shouldRun = isTrading && !alreadySynced;
             let telegramAlreadyDispatched = false;
-            if (!inputDate && fs.existsSync('proxy/data/unified_eod_dispatch_state.json')) {
+            if (!inputDate && targetDate && fs.existsSync('proxy/data/unified_eod_dispatch_state.json')) {
               try {
                 const st = JSON.parse(fs.readFileSync('proxy/data/unified_eod_dispatch_state.json', 'utf8'));
                 telegramAlreadyDispatched = String(st?.lastDispatchedDate || '').slice(0, 10) === targetDate;
@@ -74,10 +93,12 @@ jobs:
             fs.appendFileSync(process.env.GITHUB_OUTPUT, 'should_run=' + (shouldRun ? 'true' : 'false') + '\n');
             fs.appendFileSync(process.env.GITHUB_OUTPUT, 'already_synced=' + (alreadySynced ? 'true' : 'false') + '\n');
             fs.appendFileSync(process.env.GITHUB_OUTPUT, 'eod_telegram_needed=' + (eodTelegramNeeded ? 'true' : 'false') + '\n');
-            console.log('Target session:', targetDate, '| isTrading:', isTrading, '| alreadySynced:', alreadySynced, '| should_run:', shouldRun, '| eod_telegram_needed:', eodTelegramNeeded);
+            console.log('Target session:', targetDate, '| nptMins:', nptMins, '| isTrading:', isTrading, '| matrixSynced:', matrixSynced, '| releaseAssetExists:', releaseAssetExists, '| alreadySynced:', alreadySynced, '| should_run:', shouldRun, '| eod_telegram_needed:', eodTelegramNeeded);
           "
         env:
           INPUT_DATE: ${{ github.event.inputs.session_date }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPO: ${{ github.repository }}
 
       - name: Run EOD floorsheet & sub-files sync
         if: steps.session.outputs.should_run == 'true'
@@ -85,6 +106,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPO: ${{ github.repository }}
+          GITHUB_MIRROR_REPOS: Grand567/nepseapp
+          GITHUB_MIRROR_TOKEN: ${{ secrets.GH_MIRROR_TOKEN }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -136,7 +159,7 @@ jobs:
           echo "Packed drabyashree_ledger.db.gz size: $SIZE_BYTES bytes (stored in Cloudflare R2)"
 
       - name: Commit and push updated EOD data
-        if: (steps.session.outputs.should_run == 'true' && steps.verify.outputs.matrix_ready == 'true') || steps.session.outputs.eod_telegram_needed == 'true'
+        if: (steps.session.outputs.should_run == 'true' && steps.verify.outputs.matrix_ready == 'true') || (steps.session.outputs.eod_telegram_needed == 'true' && (steps.verify.outputs.matrix_ready == 'true' || steps.session.outputs.already_synced == 'true'))
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

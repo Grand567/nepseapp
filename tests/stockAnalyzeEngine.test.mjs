@@ -3,11 +3,20 @@ import assert from 'node:assert/strict';
 import {
   computeCappedPositionSize,
   computeSmaSeededEma,
+  computeRsi,
   computeAdaptivePoc,
   evaluatePromoterLockinCliff,
+  evaluateFundamentalFreshness,
+  summarizeMarketDepthObir,
+  summarizeCorporateNews,
   buildStockDeepAnalysis,
   formatStockDeepAnalysisTelegramHtml,
 } from '../proxy/utils/stockAnalyzeEngine.mjs';
+import {
+  parseMeroLaganiFiscalQuarter,
+  mergeFundamentalsWithLive,
+  resolveLatestDividendSummary,
+} from '../proxy/utils/liveFundamentalsFetcher.mjs';
 
 function makeDescHist(n = 30, { baseClose = 400, latestClose = 414, prevClose = 400, latestOpen = 412, avgTurn = 5_000_000, latestTurn = 5_000_000, latestDate = '2026-12-10' } = {}) {
   const out = [];
@@ -164,4 +173,157 @@ test('buildStockDeepAnalysis flags Dots AVOID/Trap as AVOID_DUMP_TRAP even if S_
 test('evaluatePromoterLockinCliff flags -30d to +45d window accurately', () => {
   assert.equal(evaluatePromoterLockinCliff('2026-12-30', '2026-12-10').active, true);
   assert.equal(evaluatePromoterLockinCliff('2027-06-01', '2026-12-10').active, false);
+});
+
+test('buildStockDeepAnalysis computes position-aware P&L, 1D flow velocity, book-close alert, 52W/RS, and fundamental risk flags', () => {
+  const hist220 = Array.from({ length: 220 }, (_, i) => {
+    const px = 420 - i * 0.2; // uptrend (newest first: index 0 = 420)
+    const d = new Date(Date.parse('2026-12-11T00:00:00Z') - i * 86400000).toISOString().slice(0, 10);
+    return {
+      date: d,
+      openPrice: px - 2,
+      highPrice: px + 4,
+      lowPrice: px - 4,
+      closePrice: px,
+      totalVolume: 20000,
+      totalTurnover: px * 20000,
+    };
+  });
+  const flow5 = makeCleanFlow5(420);
+  // Lead 5D buyer (#58) flips net seller today in flow1
+  const flow1 = [
+    { brokerId: '58', buyVolume: 200, sellVolume: 3000, buyAmount: 84000, sellAmount: 1260000 },
+    { brokerId: '45', buyVolume: 2500, sellVolume: 100, buyAmount: 1050000, sellAmount: 42000 },
+  ];
+
+  const a = buildStockDeepAnalysis({
+    sym: 'GBBL',
+    hist: hist220,
+    flow1,
+    flow5,
+    fundamentals: { eps: -5.2, bookValue: 110, npl: 6.4, car: 9.8 },
+    corporateActions: [{ bookCloseDate: '2026-12-16', bonusShare: 10, cashDividend: 5 }],
+    nepseRet20Pct: -2.0,
+    userBuyPrice: 390,
+    dotAudit: {
+      stance: 'STRONG_BUY',
+      convictionTier: 'A+',
+      dotScore: 95,
+      ssd: { ssdPct: 90.2 },
+      tradePlan: { stopLossPrice: 376.7, targetPrice: 476.1, chaseCapPrice: 430.6, trailArmPrice: 449.2, trailDropPct: 4.5, maxHoldDays: 45 },
+    },
+    fastGate: { exposure: 1, exposurePct: 100, label: 'RISK_ON_100', breadthMa20Pct: 55, turnoverRatio10v60: 1.2, isSufficientUniverse: true },
+  });
+
+  assert.equal(a.validated.overallCall, 'STRONG BUY');
+  assert.equal(a.validated.overallTier, 'Tier 1');
+  assert.ok(a.userPosition && a.userPosition.netPnlPct > 5);
+  assert.equal(a.broker.flowVelocity.status, 'EARLY_EXIT_WARNING');
+  assert.equal(a.bookCloseAlert.bookCloseDate, '2026-12-16');
+  assert.equal(a.bookCloseAlert.daysUntil, 5);
+  assert.ok(a.fundamentalRiskFlags.length >= 3);
+  assert.ok(a.price.ema50 !== null && a.price.ema200 !== null);
+  assert.equal(a.price.trendStructure, 'Bull Stack');
+  assert.ok(a.price.rsVsNepse20Pct > 0);
+
+  const html = formatStockDeepAnalysisTelegramHtml(a);
+  assert.match(html, /OVERALL VERDICT:.*STRONG BUY/);
+  assert.match(html, /YOUR POSITION \(Buy Rs\. 390\.0\)/);
+  assert.match(html, /Early Exit Warning/);
+  assert.match(html, /Book-Close Alert:/);
+  assert.match(html, /Quality Flags:/);
+  assert.match(html, /20D RS vs NEPSE:/);
+});
+
+test('evaluateFundamentalFreshness, summarizeMarketDepthObir, and summarizeCorporateNews work accurately', () => {
+  const staleF = evaluateFundamentalFreshness('Q4 2081/82', '2026-12-11');
+  assert.equal(staleF.isStale, true);
+  assert.match(staleF.label, /old ⚠️/);
+
+  const freshF = evaluateFundamentalFreshness('Q1 2083/84', '2026-12-11');
+  assert.equal(freshF.isStale, false);
+
+  const depth = summarizeMarketDepthObir({
+    buyMarketDepthList: [
+      { orderBookOrderPrice: 414, quantity: 15000 },
+      { orderBookOrderPrice: 413, quantity: 10000 },
+    ],
+    sellMarketDepthList: [
+      { orderBookOrderPrice: 415, quantity: 2000 },
+      { orderBookOrderPrice: 416, quantity: 18000 },
+    ],
+  }, 414);
+  assert.equal(depth.totalBidQty, 25000);
+  assert.equal(depth.totalAskQty, 20000);
+  assert.equal(depth.spread, 1);
+  assert.equal(depth.obir, 0.11);
+
+  const news = summarizeCorporateNews([
+    { title: 'GBBL announces 10% Bonus Share and Book Close date', date: '2026-12-10', source: 'MeroLagani' },
+    { title: 'SEBON issues new directive on margin lending', date: '2026-12-09', source: 'MeroLagani' },
+  ]);
+  assert.equal(news.items.length, 2);
+  assert.ok(news.eventFlags.includes('BOOK CLOSE'));
+  assert.ok(news.eventFlags.includes('REGULATORY'));
+
+  assert.equal(parseMeroLaganiFiscalQuarter('14.50 (FY:083-084, Q:1)'), 'Q1 2083/84');
+  assert.equal(parseMeroLaganiFiscalQuarter('10.00 (FY:082-083)'), 'FY 2082/83');
+
+  // Stale Q4 2081/82 NPL/CAR must NOT leak into live Q1 2083/84 fundamentals
+  const mergedFund = mergeFundamentalsWithLive(
+    { eps: 25.5, bookValue: 170.2, npl: 6.1, car: 9.5, fiscalQuarter: 'Q4 2081/82' },
+    { eps: 14.5, pe: 28.55, bookValue: 155.68, roe: null, fiscalQuarter: 'Q1 2083/84', bonus: 10, bonusFy: 'FY 2082/83', dividend: 10, cashFy: 'FY 2082/83' }
+  );
+  assert.equal(mergedFund.eps, 14.5);
+  assert.equal(mergedFund.fiscalQuarter, 'Q1 2083/84');
+  assert.equal(mergedFund.npl, null);
+  assert.equal(mergedFund.car, null);
+  assert.equal(mergedFund.bonus, 10);
+  assert.ok(mergedFund.roe > 9 && mergedFund.roe < 10);
+
+  // Separate fiscal years (MANDU: 12% Cash FY 2082/83 + 10% Bonus FY 2081/82) must NOT combine under FY 2082/83
+  const manduDiv = resolveLatestDividendSummary({
+    dividend: 12,
+    cashFy: 'FY 2082/83',
+    bonus: 10,
+    bonusFy: 'FY 2081/82',
+  });
+  assert.equal(manduDiv.fy, 'FY 2082/83');
+  assert.equal(manduDiv.cash, 12);
+  assert.equal(manduDiv.bonus, 0);
+
+  const gbblDiv = resolveLatestDividendSummary({
+    dividend: 10,
+    cashFy: 'FY 2082/83',
+    bonus: 10,
+    bonusFy: 'FY 2082/83',
+  });
+  assert.equal(gbblDiv.fy, 'FY 2082/83');
+  assert.equal(gbblDiv.cash, 10);
+  assert.equal(gbblDiv.bonus, 10);
+
+  // RSI(14) Wilder accuracy
+  const upCloses = Array.from({ length: 30 }, (_, i) => 100 + i * 2);
+  const downCloses = Array.from({ length: 30 }, (_, i) => 200 - i * 2);
+  assert.ok(computeRsi(upCloses, 14) > 95);
+  assert.ok(computeRsi(downCloses, 14) < 5);
+
+  // Stale news (>30d older than refDate) filtered out
+  const filteredNews = summarizeCorporateNews([
+    { title: 'Old notice from months ago about AGM', date: '2026-09-01', source: 'MeroLagani' },
+    { title: 'GBBL announces recent Q1 earnings growth', date: '2026-12-08', source: 'MeroLagani' },
+  ], { refDate: '2026-12-11', maxAgeDays: 30 });
+  assert.equal(filteredNews.items.length, 1);
+  assert.match(filteredNews.items[0].title, /Q1 earnings/);
+
+  // Past promoter unlock (>30d ago) prints "Unlocked (since ...)" rather than "Safe (unlock ...)"
+  const unlockedHtml = formatStockDeepAnalysisTelegramHtml(buildStockDeepAnalysis({
+    sym: 'MEN',
+    hist: makeDescHist(30, { latestDate: '2026-12-11' }),
+    flow5: makeCleanFlow5(414),
+    lockinExpiry: '2026-10-01',
+    fastGate: { exposure: 1, exposurePct: 100, label: 'RISK_ON_100', breadthMa20Pct: 55, turnoverRatio10v60: 1.2, isSufficientUniverse: true },
+  }));
+  assert.match(unlockedHtml, /Unlocked \(since 2026-10-01\)/);
+  assert.match(unlockedHtml, /RSI\(14\):/);
 });

@@ -78,6 +78,8 @@ export function createCorsOptions() {
       'x-glm-key',
       'x-no-compression',
       'x-portfolio-key',
+      'x-device-id',
+      'x-simulate-tier',
       'x-admin-key',
       'x-cron-secret',
       'Cache-Control',

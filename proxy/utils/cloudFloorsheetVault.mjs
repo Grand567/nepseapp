@@ -75,19 +75,35 @@ export function getGitHubToken() {
   return (process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '').trim();
 }
 
+export function getGitHubMirrorToken() {
+  return (process.env.GITHUB_MIRROR_TOKEN || process.env.GH_PAT || getGitHubToken()).trim();
+}
+
 export function getGitHubRepo() {
   return (process.env.GITHUB_REPO || 'Grand567/nepseapp').trim();
+}
+
+export function getGitHubMirrorRepos() {
+  const primary = getGitHubRepo();
+  const raw = process.env.GITHUB_MIRROR_REPOS;
+  if (raw !== undefined) {
+    return raw
+      .split(',')
+      .map(s => s.trim())
+      .filter(r => r && r !== primary);
+  }
+  return [];
 }
 
 export function isGitHubConfigured() {
   return Boolean(getGitHubToken());
 }
 
-async function getOrCreateGitHubRelease(tag, year) {
-  const token = getGitHubToken();
+async function getOrCreateGitHubRelease(tag, year, repoOverride = null, tokenOverride = null) {
+  const token = (tokenOverride || getGitHubToken()).trim();
   if (!token) return null;
 
-  const repo = getGitHubRepo();
+  const repo = (repoOverride || getGitHubRepo()).trim();
   const headers = {
     'Authorization': `Bearer ${token}`,
     'Accept': 'application/vnd.github.v3+json',
@@ -99,7 +115,7 @@ async function getOrCreateGitHubRelease(tag, year) {
     if (res.data && res.data.id) return res.data;
   } catch (err) {
     if (err.response?.status !== 404) {
-      console.warn(`[cloudFloorsheetVault] Warning checking GitHub release tag ${tag}:`, err.message);
+      console.warn(`[cloudFloorsheetVault] Warning checking GitHub release tag ${tag} on ${repo}:`, err.message);
     }
   }
 
@@ -116,14 +132,14 @@ async function getOrCreateGitHubRelease(tag, year) {
     console.log(`[cloudFloorsheetVault] 📦 Created GitHub release: ${tag} on ${repo}`);
     return res.data;
   } catch (err) {
-    console.error(`[cloudFloorsheetVault] Failed to create GitHub release ${tag}:`, err.message, err.response?.data);
+    console.error(`[cloudFloorsheetVault] Failed to create GitHub release ${tag} on ${repo}:`, err.message, err.response?.data);
     return null;
   }
 }
 
-async function uploadAssetToGitHubRelease(release, fileName, bufferToUpload) {
-  const token = getGitHubToken();
-  const repo = getGitHubRepo();
+async function uploadAssetToGitHubRelease(release, fileName, bufferToUpload, repoOverride = null, tokenOverride = null) {
+  const token = (tokenOverride || getGitHubToken()).trim();
+  const repo = (repoOverride || getGitHubRepo()).trim();
   const headers = {
     'Authorization': `Bearer ${token}`,
     'Accept': 'application/vnd.github.v3+json',
@@ -135,7 +151,7 @@ async function uploadAssetToGitHubRelease(release, fileName, bufferToUpload) {
   if (existingAsset) {
     try {
       await axios.delete(`https://api.github.com/repos/${repo}/releases/assets/${existingAsset.id}`, { headers });
-      console.log(`[cloudFloorsheetVault] Overwriting existing asset ${fileName} in GitHub release...`);
+      console.log(`[cloudFloorsheetVault] Overwriting existing asset ${fileName} in GitHub release on ${repo}...`);
     } catch (_) {}
   }
 
@@ -332,18 +348,20 @@ export async function uploadDailyFloorsheetToCloud(dateStr, contentOrPath = null
     }
   }
 
-  // 2. Upload to GitHub Releases (Permanent Free Backup & Disaster Recovery)
+  // 2. Upload to GitHub Releases (Permanent Free Backup & Disaster Recovery + Optional Mirror Repos)
   if (isGitHubConfigured()) {
+    const year = cleanDate.slice(0, 4);
+    const tag = `floorsheets-${year}`;
+    const primaryRepo = getGitHubRepo();
     try {
-      const year = cleanDate.slice(0, 4);
-      const tag = `floorsheets-${year}`;
-      const release = await getOrCreateGitHubRelease(tag, year);
+      const release = await getOrCreateGitHubRelease(tag, year, primaryRepo, getGitHubToken());
       if (release) {
-        const asset = await uploadAssetToGitHubRelease(release, fileName, bufferToUpload);
+        const asset = await uploadAssetToGitHubRelease(release, fileName, bufferToUpload, primaryRepo, getGitHubToken());
         if (asset) {
-          console.log(`[cloudFloorsheetVault] 🚀 Uploaded floorsheet for ${cleanDate} to GitHub Release ${tag} (${sizeKb} KB)`);
+          console.log(`[cloudFloorsheetVault] 🚀 Uploaded floorsheet for ${cleanDate} to GitHub Release ${primaryRepo}@${tag} (${sizeKb} KB)`);
           uploadResults.push({
             provider: 'GITHUB',
+            repo: primaryRepo,
             releaseTag: tag,
             assetName: fileName,
             sizeKb,
@@ -352,7 +370,33 @@ export async function uploadDailyFloorsheetToCloud(dateStr, contentOrPath = null
         }
       }
     } catch (err) {
-      console.error(`[cloudFloorsheetVault] GitHub upload error for ${cleanDate}:`, err.message);
+      console.error(`[cloudFloorsheetVault] GitHub upload error for ${cleanDate} (${primaryRepo}):`, err.message);
+    }
+
+    const mirrorRepos = getGitHubMirrorRepos();
+    const mirrorToken = getGitHubMirrorToken();
+    if (mirrorRepos.length > 0 && mirrorToken) {
+      for (const mirrorRepo of mirrorRepos) {
+        try {
+          const mirrorRelease = await getOrCreateGitHubRelease(tag, year, mirrorRepo, mirrorToken);
+          if (mirrorRelease) {
+            const mirrorAsset = await uploadAssetToGitHubRelease(mirrorRelease, fileName, bufferToUpload, mirrorRepo, mirrorToken);
+            if (mirrorAsset) {
+              console.log(`[cloudFloorsheetVault] 🚀 Mirrored floorsheet for ${cleanDate} to GitHub Release ${mirrorRepo}@${tag} (${sizeKb} KB)`);
+              uploadResults.push({
+                provider: 'GITHUB_MIRROR',
+                repo: mirrorRepo,
+                releaseTag: tag,
+                assetName: fileName,
+                sizeKb,
+                downloadUrl: mirrorAsset.browser_download_url
+              });
+            }
+          }
+        } catch (err) {
+          console.warn(`[cloudFloorsheetVault] GitHub mirror upload skipped/failed for ${cleanDate} (${mirrorRepo}):`, err.message);
+        }
+      }
     }
   }
 

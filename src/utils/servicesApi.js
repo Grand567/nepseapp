@@ -7,6 +7,7 @@ import { getProxyBase } from './proxyBase.js';
 import { formatNptDateIso, isMarketOpen, getAppNow, latestTradingSession, getNptMinutesOfDay, isNepseTradingDay } from './nepseCalendar.js';
 import { getExpectedSessionDate, extractPayloadDate, isSessionPayloadFresh } from './sessionFreshness.js';
 import { getCachedIndices, getCachedMarketSummary } from './liveData.js';
+import { getDeviceLicenseId } from './licenseEngine.js';
 
 const getProxy = () => getProxyBase();
 
@@ -20,9 +21,12 @@ const _setCache = (key, data, ttlMs = 60000) => { _cache.set(key, { data, expire
 const _proxyFetch = async (path, options = {}, ttlMs = 60000, forceRefresh = false) => {
   const expectedSession = getExpectedSessionDate();
   const isVolatileMarketRoute = /broker|floorsheet|today-prices|market-summary|indices|intraday-graph|price-history|stock-detail|smart-money/i.test(path);
+  const isProSignalRoute = /\/api\/signals\/|\/api\/radar\/dual-tier|\/api\/swing\/dual-tier/i.test(path);
+  const deviceIdHeader = isProSignalRoute ? { 'x-device-id': getDeviceLicenseId() } : {};
   const rawKeyPath = options.cacheKey || path.replace(/([?&])refresh=true(&|$)/, (_, p1, p2) => (p2 ? p1 : '')).replace(/[?&]$/, '');
   const sessionSuffix = isVolatileMarketRoute && !rawKeyPath.includes('date=') ? `@${expectedSession}` : '';
-  const cacheKey = rawKeyPath + sessionSuffix + (options.body ? JSON.stringify(options.body) : '');
+  const tierSuffix = isProSignalRoute ? `#${deviceIdHeader['x-device-id']}` : '';
+  const cacheKey = rawKeyPath + sessionSuffix + tierSuffix + (options.body ? JSON.stringify(options.body) : '');
   const isIntradayOrLive = path.includes('intraday-graph') || path.includes('market-indices') || path.includes('/indices') || isMarketOpen();
   
   if (forceRefresh) {
@@ -97,6 +101,7 @@ const _proxyFetch = async (path, options = {}, ttlMs = 60000, forceRefresh = fal
           method: options.body ? 'POST' : 'GET',
           headers: {
             'Content-Type': 'application/json',
+            ...deviceIdHeader,
             ...(forceRefresh ? { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' } : {}),
             ...(options.headers || {})
           },
@@ -128,6 +133,7 @@ const _proxyFetch = async (path, options = {}, ttlMs = 60000, forceRefresh = fal
         method,
         headers: {
           'Content-Type': 'application/json',
+          ...deviceIdHeader,
           ...(forceRefresh ? { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' } : {}),
           ...options.headers
         },
@@ -644,19 +650,11 @@ export const fetchCompanyQuarterlyReports = (symbol) => _proxyFetch('/api/compan
 export const fetchCompanyIndustryComparison = (symbol) => _proxyFetch('/api/company/' + encodeURIComponent(symbol) + '/industry-comparison', {}, 3600000);
 
 export const fetchEmpiricalDotsSnapshot = async (forceRefresh = false) => {
+  // Always fetch through the Pro-gated backend API so Free clients never receive unredacted Pro payloads.
   const apiRes = await _proxyFetch('/api/signals/empirical-dots', {}, 120000, forceRefresh);
   if (apiRes && apiRes.success !== false && (Array.isArray(apiRes.topSignals) || Array.isArray(apiRes.distributionWarnings))) {
     return apiRes;
   }
-  try {
-    const resp = await fetch('/data/empirical_dots_latest.json', { signal: AbortSignal.timeout(8000) });
-    if (resp.ok) {
-      const staticJson = await resp.json();
-      if (staticJson && staticJson.success) {
-        return { ...staticJson, source: 'static_eod_snapshot' };
-      }
-    }
-  } catch (_) {}
   return null;
 };
 
@@ -665,18 +663,6 @@ export const fetchEmpiricalDotsForSymbol = async (symbol, forceRefresh = false) 
   if (!cleanSym) return null;
   const apiRes = await _proxyFetch('/api/signals/empirical-dots/' + encodeURIComponent(cleanSym), {}, 120000, forceRefresh);
   if (apiRes && apiRes.prediction) return apiRes;
-  const snap = await fetchEmpiricalDotsSnapshot(false);
-  if (snap && snap.stocks && snap.stocks[cleanSym]) {
-    return {
-      success: true,
-      found: true,
-      symbol: cleanSym,
-      asOfDate: snap.asOfDate,
-      marketRegime: snap.marketRegime,
-      prediction: snap.stocks[cleanSym],
-      source: snap.source || 'static_eod_snapshot',
-    };
-  }
   return null;
 };
 
@@ -685,15 +671,6 @@ export const fetchEmpiricalDotsTracker = async (forceRefresh = false) => {
   if (apiRes && apiRes.success !== false && (Array.isArray(apiRes.openSignals) || Array.isArray(apiRes.closedSignals))) {
     return apiRes;
   }
-  try {
-    const resp = await fetch('/data/empirical_dots_tracker.json', { signal: AbortSignal.timeout(8000) });
-    if (resp.ok) {
-      const staticJson = await resp.json();
-      if (staticJson && staticJson.success) {
-        return { ...staticJson, source: 'static_eod_tracker' };
-      }
-    }
-  } catch (_) {}
   return null;
 };
 

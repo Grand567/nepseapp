@@ -22,7 +22,7 @@ import crypto from 'crypto';
 import dns from 'dns';
 import dnsPromises from 'dns/promises';
 import { fileURLToPath } from 'url';
-import { getDetailedMarketStatus, formatNptDateIso } from '../src/utils/nepseCalendar.js';
+import { getDetailedMarketStatus, formatNptDateIso, isMarketOpen } from '../src/utils/nepseCalendar.js';
 import { auditAntiDematDumpGuard, db } from './db/ledgerStore.js';
 import {
   getTelegramConfigFromDb,
@@ -47,6 +47,7 @@ import {
 export { evaluateLoopholeProtectedSmcSetup };
 import {
   fetchLiveNepseIndexHistory,
+  buildNepseIndexSeries,
   evaluateDailySelectionGuide,
   formatDailySelectionGuideHtml
 } from './stockSelectionGuideEngine.mjs';
@@ -65,6 +66,13 @@ import {
   buildStockDeepAnalysis,
   formatStockDeepAnalysisTelegramHtml,
 } from './utils/stockAnalyzeEngine.mjs';
+import {
+  fetchLiveCompanyFundamentals,
+  fetchSectorPeersLiveFundamentals,
+  mergeFundamentalsWithLive,
+  fetchStockSpecificNews,
+  fetchLiveStockDividends,
+} from './utils/liveFundamentalsFetcher.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2070,8 +2078,8 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
   try {
     const { db, getSmartMoneyAggregatedFlow, getSymbolHistoryFromDb } = await import('./db/ledgerStore.js');
 
-    // Fix #7: Fetch 60 sessions so the 20-EMA is properly SMA-seeded and warmed up
-    const hist = getSymbolHistoryFromDb(sym, 60);
+    // Fetch 250 sessions so 20/50/200 EMAs and 52W High/Low are exact
+    const hist = getSymbolHistoryFromDb(sym, 250);
     if (!hist || hist.length === 0) {
       const notFoundMsg = [
         `ℹ️ <b>DEEP STOCK AUDIT: <code>$${sym}</code></b>`,
@@ -2084,10 +2092,11 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
     }
 
     const compName = stockUniverseMap[sym]?.name || sym;
-    const sector = stockUniverseMap[sym]?.sector || 'NEPSE Equities';
+    let sector = stockUniverseMap[sym]?.sector || 'NEPSE Equities';
     const ltp = Number(hist[0].closePrice || hist[0].ltp || 0);
 
-    // Multi-Session Broker Flow (5D & 20D) + Multi-Timeframe VWAP
+    // Multi-Session Broker Flow (1D, 5D & 20D) + Multi-Timeframe VWAP
+    const flow1 = getSmartMoneyAggregatedFlow(sym, 1);
     const flow5 = getSmartMoneyAggregatedFlow(sym, 5);
     const flow20 = getSmartMoneyAggregatedFlow(sym, 20);
     const flow5Metrics = extract5DayBrokerFlowMetrics(flow5, ltp);
@@ -2119,13 +2128,157 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
       ? (dotSnapshot.ssdMomentumTop10.find((r) => r.symbol === sym) || null)
       : null;
 
-    // Fix #12: Load Fundamentals & Promoter Lock-In Registry
+    // Fix #12 + Live Quarterly Sync: Load static baseline then overlay live quarterly fundamentals (Overview tab parity)
+    let fundAll = {};
     let fundamentals = null;
     try {
       const fundPath = path.resolve(__dirname, '../src/data/nepse_fundamentals_latest.json');
       if (fs.existsSync(fundPath)) {
-        const fundAll = JSON.parse(fs.readFileSync(fundPath, 'utf8'));
+        fundAll = JSON.parse(fs.readFileSync(fundPath, 'utf8')) || {};
         fundamentals = fundAll?.[sym] || null;
+      }
+    } catch (_) {}
+
+    let liveFund = null;
+    if (!options?.skipNetwork) {
+      try {
+        liveFund = await fetchLiveCompanyFundamentals(sym, { timeoutMs: 4000 });
+        if (liveFund) {
+          fundamentals = mergeFundamentalsWithLive(fundamentals, liveFund);
+          if (fundamentals) fundAll[sym] = fundamentals;
+        }
+      } catch (_) {}
+    }
+
+    const histTradeDate = String(hist[0].date || hist[0].tradeDate || '').slice(0, 10);
+    let liveQuote = null;
+    if (
+      liveFund &&
+      Number(liveFund.marketPrice) > 0 &&
+      (isMarketOpen() || (liveFund.lastTradedOn && histTradeDate && liveFund.lastTradedOn > histTradeDate)) &&
+      Math.abs(Number(liveFund.marketPrice) - ltp) > 0.01
+    ) {
+      liveQuote = { price: Number(liveFund.marketPrice), date: liveFund.lastTradedOn || formatNptDateIso() };
+    }
+
+    if (fundamentals?.sector && (!sector || sector === 'NEPSE Equities' || sector === 'Unknown')) {
+      sector = fundamentals.sector;
+    }
+
+    // Upgrade #3: Sector Peer Comparison (Rank in sector, 5D sector avg return, sector median P/E)
+    let sectorPeers = null;
+    try {
+      const normSec = (s) => String(s || '').toLowerCase().replace(/\blimited\b|\bltd\.?\b/g, '').replace(/\bbanks?\b/g, 'bank').trim();
+      const targetNormSec = normSec(sector);
+      if (targetNormSec && targetNormSec !== 'nepse equities' && targetNormSec !== 'unknown') {
+        const peerSyms = new Set([sym]);
+        for (const [k, v] of Object.entries(stockUniverseMap || {})) {
+          if (normSec(v?.sector) === targetNormSec) peerSyms.add(k);
+        }
+        for (const [k, v] of Object.entries(fundAll || {})) {
+          if (normSec(v?.sector) === targetNormSec) peerSyms.add(k);
+        }
+        const peerList = Array.from(peerSyms);
+        if (peerList.length > 1) {
+          const dotStocks = dotSnapshot?.stocks || {};
+          const rankedPeers = peerList
+            .map((ps) => ({
+              sym: ps,
+              score: Number(dotStocks[ps]?.dotScore ?? 0),
+              ssd: Number(dotStocks[ps]?.ssd?.ssdPct ?? 0),
+            }))
+            .sort((a, b) => (b.score - a.score) || (b.ssd - a.ssd));
+          const rankIdx = rankedPeers.findIndex((p) => p.sym === sym);
+
+          const pes = [];
+          const ret5ds = [];
+          let stockRet5dPct = null;
+          const placeholders = peerList.map(() => '?').join(',');
+          const recentDatesRows = db.prepare(`SELECT DISTINCT trade_date FROM daily_stock_summary WHERE COALESCE(is_quarantined, 0) = 0 ORDER BY trade_date DESC LIMIT 6`).all();
+          const dLatest = recentDatesRows[0]?.trade_date;
+          const d5Ago = recentDatesRows[recentDatesRows.length - 1]?.trade_date;
+          const latestMap = new Map();
+          const prev5Map = new Map();
+          if (dLatest && d5Ago) {
+            const pxRows = db.prepare(`
+              SELECT symbol, trade_date, close_price, total_turnover
+              FROM daily_stock_summary
+              WHERE symbol IN (${placeholders}) AND trade_date IN (?, ?) AND COALESCE(is_quarantined, 0) = 0
+            `).all(...peerList, dLatest, d5Ago);
+            const peerTurnMap = new Map();
+            for (const pr of pxRows) {
+              if (pr.trade_date === dLatest) {
+                latestMap.set(pr.symbol, Number(pr.close_price || 0));
+                peerTurnMap.set(pr.symbol, Number(pr.total_turnover || 0));
+              }
+              if (pr.trade_date === d5Ago) prev5Map.set(pr.symbol, Number(pr.close_price || 0));
+            }
+            const topPeerSyms = peerList
+              .filter((ps) => ps !== sym && (latestMap.get(ps) || 0) > 0)
+              .sort((a, b) => (peerTurnMap.get(b) || 0) - (peerTurnMap.get(a) || 0))
+              .slice(0, 10);
+            const livePeerMap = !options?.skipNetwork && topPeerSyms.length > 0
+              ? await fetchSectorPeersLiveFundamentals(topPeerSyms, { maxFetch: 10, timeoutMs: 2500 }).catch(() => ({}))
+              : {};
+            for (const ps of peerList) {
+              const cNow = latestMap.get(ps) || 0;
+              const cOld = prev5Map.get(ps) || 0;
+              if (cNow > 0 && cOld > 0) {
+                const r5 = ((cNow - cOld) / cOld) * 100;
+                ret5ds.push(r5);
+                if (ps === sym) stockRet5dPct = +r5.toFixed(1);
+              }
+              const livePeer = ps === sym ? liveFund : livePeerMap[ps];
+              const epsVal = Number(livePeer?.eps ?? 0);
+              if (cNow > 0 && epsVal > 0) {
+                const peVal = cNow / epsVal;
+                if (peVal > 0 && peVal < 250) pes.push(peVal);
+              }
+            }
+          }
+          pes.sort((a, b) => a - b);
+          const sectorMedianPe = pes.length >= 3 ? +(pes[Math.floor(pes.length / 2)]).toFixed(1) : null;
+          const sectorAvgRet5dPct = ret5ds.length > 0 ? +(ret5ds.reduce((a, b) => a + b, 0) / ret5ds.length).toFixed(1) : null;
+          sectorPeers = {
+            sectorName: sector,
+            peerCount: peerList.length,
+            rankInSector: rankIdx >= 0 ? rankIdx + 1 : null,
+            stockRet5dPct,
+            sectorAvgRet5dPct,
+            sectorMedianPe,
+          };
+        }
+      }
+    } catch (_) {}
+
+    // Compute Watchlist Priority Rank among qualifying Standby picks when FastGate is defensive
+    let standbyRank = null;
+    try {
+      const topPool = Array.isArray(dotSnapshot?.topSignals) ? dotSnapshot.topSignals : [];
+      const ssdPool = Array.isArray(dotSnapshot?.ssdMomentumTop10) ? dotSnapshot.ssdMomentumTop10 : [];
+      const tierOrd = { 'A+': 3, A: 2, B: 1 };
+      const standbyMap = new Map();
+      for (const s of topPool) {
+        const sSym = String(s?.symbol || '').toUpperCase().trim();
+        if (!sSym) continue;
+        const t = String(s?.convictionTier || '');
+        const ssd = Number(s?.ssd?.ssdPct ?? 0);
+        if ((s?.stance === 'STRONG_BUY' && (t === 'A+' || t === 'A') && ssd >= 70) || (s?.stance === 'BUY_SETUP' && ssd >= 85)) {
+          standbyMap.set(sSym, { sym: sSym, tierRank: tierOrd[t] || 0, score: Number(s?.dotScore || 0), ssd });
+        }
+      }
+      for (const r of ssdPool) {
+        const sSym = String(r?.symbol || '').toUpperCase().trim();
+        if (sSym && !standbyMap.has(sSym) && Number(r?.ssdPct || 0) >= 85) {
+          standbyMap.set(sSym, { sym: sSym, tierRank: 0, score: Number(r?.dotScore || 0), ssd: Number(r?.ssdPct || 0) });
+        }
+      }
+      const ranked = Array.from(standbyMap.values()).sort(
+        (a, b) => (b.tierRank - a.tierRank) || (b.score - a.score) || (b.ssd - a.ssd)
+      );
+      const posIdx = ranked.findIndex((x) => x.sym === sym);
+      if (posIdx >= 0) {
+        standbyRank = { rank: posIdx + 1, total: ranked.length };
       }
     } catch (_) {}
 
@@ -2150,11 +2303,79 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
       } catch (_) {}
     }
 
+    let corporateActions = [];
+    try {
+      const divPath = path.join(DATA_DIR, 'nepse_all_dividends.json');
+      if (fs.existsSync(divPath)) {
+        const divAll = JSON.parse(fs.readFileSync(divPath, 'utf8'));
+        const rec = divAll?.[sym];
+        if (Array.isArray(rec)) corporateActions = rec;
+        else if (Array.isArray(rec?.dividends)) corporateActions = rec.dividends;
+      }
+      if (!options?.skipNetwork) {
+        const liveDivs = await fetchLiveStockDividends(sym, { timeoutMs: 2200 });
+        if (Array.isArray(liveDivs) && liveDivs.length > 0) {
+          corporateActions = [...liveDivs, ...corporateActions];
+        }
+      }
+    } catch (_) {}
+
+    let nepseRet20Pct = null;
+    try {
+      const refTargetDate = latestSessionDate || histTradeDate || formatNptDateIso();
+      let liveIdxHist = [];
+      if (!options?.skipNetwork) {
+        try {
+          liveIdxHist = await fetchLiveNepseIndexHistory({ timeoutMs: 2500 });
+        } catch (_) {}
+      }
+      const idxSeries = buildNepseIndexSeries({
+        db,
+        targetDate: refTargetDate,
+        liveHistory: liveIdxHist,
+        stockUniverseMap,
+      });
+      if (Array.isArray(idxSeries) && idxSeries.length >= 21) {
+        const lastIdxDate = String(idxSeries[idxSeries.length - 1]?.date || '').slice(0, 10);
+        const lagDays = (lastIdxDate && histTradeDate)
+          ? Math.abs(Math.round((Date.parse(`${histTradeDate}T00:00:00Z`) - Date.parse(`${lastIdxDate}T00:00:00Z`)) / 86400000))
+          : 0;
+        if (lagDays <= 5) {
+          const cNow = Number(idxSeries[idxSeries.length - 1]?.close || 0);
+          const c20 = Number(idxSeries[idxSeries.length - 21]?.close || 0);
+          if (cNow > 0 && c20 > 0) nepseRet20Pct = +(((cNow - c20) / c20) * 100).toFixed(1);
+        }
+      }
+    } catch (_) {}
+
+    // Upgrade #2: Live TMS Market Depth (only during live trading hours, fast 2.5s timeout)
+    let liveMarketDepth = options?.liveMarketDepth ?? null;
+    if (!liveMarketDepth && !options?.skipNetwork && isMarketOpen()) {
+      try {
+        const { default: nepseClient } = await import('./nepseClientManager.mjs');
+        if (nepseClient && typeof nepseClient.getMarketDepth === 'function') {
+          liveMarketDepth = await Promise.race([
+            nepseClient.getMarketDepth(sym),
+            new Promise((resolve) => setTimeout(() => resolve(null), 2500)),
+          ]);
+        }
+      } catch (_) {}
+    }
+
+    // Upgrade #1: Stock-specific recent corporate news / notices from unified 10-portal News Engine
+    let recentNews = Array.isArray(options?.recentNews) ? options.recentNews : [];
+    if (recentNews.length === 0 && !options?.skipNetwork) {
+      try {
+        recentNews = await fetchStockSpecificNews(sym, compName, { timeoutMs: 3000 });
+      } catch (_) {}
+    }
+
     const analysis = buildStockDeepAnalysis({
       sym,
       compName,
       sector,
       hist,
+      flow1,
       flow5,
       flow20,
       flow5Metrics,
@@ -2162,6 +2383,15 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
       vwapData,
       fundamentals,
       lockinExpiry,
+      corporateActions,
+      nepseRet20Pct,
+      userBuyPrice: options?.userBuyPrice ?? null,
+      userPositionSource: options?.userPositionSource || 'manual',
+      standbyRank,
+      sectorPeers,
+      liveMarketDepth,
+      liveQuote,
+      recentNews,
       dotAudit,
       fastGate: options?.fastGate ?? dotSnapshot?.fastGate ?? null,
       ssdEntry,
@@ -5171,8 +5401,22 @@ export async function handleTelegramCommand(text, {
     }
 
     // Specific stock symbol e.g. /b58 GHL -> Unified Deep Stock Audit
-    const cleanSym = rawArg.toUpperCase().replace(/[^A-Z0-9]/g, '');
-    const res = await runStockDeepAnalysisAndDispatch(cleanSym, { chatId });
+    const argParts = rawArg.split(/\s+/).filter(Boolean);
+    const cleanSym = (argParts[0] || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const parsedBuyPx = argParts[1] ? Number(String(argParts[1]).replace(/[^0-9.]/g, '')) : null;
+    let userBuyPrice = Number.isFinite(parsedBuyPx) && parsedBuyPx > 0 ? parsedBuyPx : null;
+    let userPositionSource = 'manual';
+    if (!userBuyPrice && typeof onGetTrackedHoldings === 'function') {
+      try {
+        const tracked = (onGetTrackedHoldings() || []).find((h) => String(h?.symbol || '').toUpperCase().trim() === cleanSym);
+        const tb = Number(tracked?.buyPrice || 0);
+        if (Number.isFinite(tb) && tb > 0) {
+          userBuyPrice = tb;
+          userPositionSource = 'tracked';
+        }
+      } catch (_) {}
+    }
+    const res = await runStockDeepAnalysisAndDispatch(cleanSym, { chatId, userBuyPrice, userPositionSource });
     return res.telegramResult;
   }
 
@@ -5197,8 +5441,22 @@ export async function handleTelegramCommand(text, {
       ].join('\n');
       return await sendTelegramMessage(usageMsg, { chatId });
     }
-    const cleanSym = rawArg.toUpperCase().replace(/[^A-Z0-9]/g, '');
-    const res = await runStockDeepAnalysisAndDispatch(cleanSym, { chatId });
+    const argParts = rawArg.split(/\s+/).filter(Boolean);
+    const cleanSym = (argParts[0] || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const parsedBuyPx = argParts[1] ? Number(String(argParts[1]).replace(/[^0-9.]/g, '')) : null;
+    let userBuyPrice = Number.isFinite(parsedBuyPx) && parsedBuyPx > 0 ? parsedBuyPx : null;
+    let userPositionSource = 'manual';
+    if (!userBuyPrice && typeof onGetTrackedHoldings === 'function') {
+      try {
+        const tracked = (onGetTrackedHoldings() || []).find((h) => String(h?.symbol || '').toUpperCase().trim() === cleanSym);
+        const tb = Number(tracked?.buyPrice || 0);
+        if (Number.isFinite(tb) && tb > 0) {
+          userBuyPrice = tb;
+          userPositionSource = 'tracked';
+        }
+      } catch (_) {}
+    }
+    const res = await runStockDeepAnalysisAndDispatch(cleanSym, { chatId, userBuyPrice, userPositionSource });
     return res.telegramResult;
   }
 

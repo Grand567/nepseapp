@@ -16,6 +16,8 @@
  * ═══════════════════════════════════════════════════════════════════════════
  */
 
+import { resolveLatestDividendSummary } from './liveFundamentalsFetcher.mjs';
+
 export function escapeAnalyzeHtml(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -49,6 +51,33 @@ export function computeSmaSeededEma(closes = [], period = 20) {
     ema = valid[i] * k + ema * (1 - k);
   }
   return ema;
+}
+
+/**
+ * Computes Wilder's 14-period RSI from chronological (ascending) close prices.
+ */
+export function computeRsi(ascCloses = [], period = 14) {
+  const valid = ascCloses.map(Number).filter((v) => Number.isFinite(v) && v > 0);
+  if (valid.length < period + 1) return null;
+  let avgGain = 0;
+  let avgLoss = 0;
+  for (let i = 1; i <= period; i++) {
+    const diff = valid[i] - valid[i - 1];
+    if (diff >= 0) avgGain += diff;
+    else avgLoss -= diff;
+  }
+  avgGain /= period;
+  avgLoss /= period;
+  for (let i = period + 1; i < valid.length; i++) {
+    const diff = valid[i] - valid[i - 1];
+    const gain = diff >= 0 ? diff : 0;
+    const loss = diff < 0 ? -diff : 0;
+    avgGain = ((avgGain * (period - 1)) + gain) / period;
+    avgLoss = ((avgLoss * (period - 1)) + loss) / period;
+  }
+  if (avgLoss === 0) return avgGain === 0 ? 50.0 : 100.0;
+  const rs = avgGain / avgLoss;
+  return +(100 - (100 / (1 + rs))).toFixed(1);
 }
 
 /**
@@ -134,6 +163,139 @@ export function evaluatePromoterLockinCliff(lockinExpiry, refDate) {
 }
 
 /**
+ * Evaluates whether a NEPSE BS fiscal quarter string (e.g. "Q4 2081/82") is stale relative to refDate.
+ */
+export function evaluateFundamentalFreshness(fiscalQuarter, refDate = null) {
+  const raw = String(fiscalQuarter || '').trim();
+  if (!raw) return { fiscalQuarter: null, ageDays: null, isStale: false, label: null };
+  const m = raw.match(/Q([1-4])\s*(20\d{2})\s*\/\s*(\d{2,4})/i);
+  if (!m) return { fiscalQuarter: raw, ageDays: null, isStale: false, label: raw };
+  const q = Number(m[1]);
+  const bsStart = Number(m[2]);
+  const adStart = bsStart - 57; // BS 2081/82 starts mid-July 2024 AD
+  const qEndMap = {
+    1: `${adStart}-10-17`,
+    2: `${adStart + 1}-01-14`,
+    3: `${adStart + 1}-04-13`,
+    4: `${adStart + 1}-07-16`,
+  };
+  const qEndMs = Date.parse(`${qEndMap[q]}T00:00:00Z`);
+  const refMs = refDate && /^\d{4}-\d{2}-\d{2}$/.test(String(refDate).slice(0, 10))
+    ? Date.parse(`${String(refDate).slice(0, 10)}T00:00:00Z`)
+    : Date.now();
+  if (!Number.isFinite(qEndMs) || !Number.isFinite(refMs)) {
+    return { fiscalQuarter: raw, ageDays: null, isStale: false, label: raw };
+  }
+  const ageDays = Math.max(0, Math.round((refMs - qEndMs) / 86400000));
+  const ageMonths = Math.max(1, Math.round(ageDays / 30));
+  const isStale = ageDays > 150;
+  return {
+    fiscalQuarter: raw,
+    ageDays,
+    ageMonths,
+    isStale,
+    label: isStale ? `${raw} — ~${ageMonths}mo old ⚠️` : raw,
+  };
+}
+
+/**
+ * Summarizes live 5-level TMS market depth into OBIR, spread, and supply-wall detection.
+ */
+export function summarizeMarketDepthObir(marketDepth = null, ltp = 0) {
+  if (!marketDepth || typeof marketDepth !== 'object') return null;
+  const md = marketDepth.marketDepth || marketDepth;
+  const buyList = Array.isArray(md.buyMarketDepthList)
+    ? md.buyMarketDepthList
+    : (Array.isArray(md.bids) ? md.bids : []);
+  const sellList = Array.isArray(md.sellMarketDepthList)
+    ? md.sellMarketDepthList
+    : (Array.isArray(md.asks) ? md.asks : []);
+
+  const norm = (arr) => arr
+    .map((r) => ({
+      price: Number(r?.orderBookOrderPrice ?? r?.price ?? 0),
+      qty: Number(r?.quantity ?? r?.qty ?? 0),
+    }))
+    .filter((r) => r.price > 0 && r.qty > 0);
+
+  const bids = norm(buyList);
+  const asks = norm(sellList);
+  const totalBidQty = bids.reduce((s, r) => s + r.qty, 0);
+  const totalAskQty = asks.reduce((s, r) => s + r.qty, 0);
+  const totalQty = totalBidQty + totalAskQty;
+  if (totalQty <= 0) return null;
+
+  const obir = +((totalBidQty - totalAskQty) / totalQty).toFixed(2);
+  const obirLabel = obir >= 0.25
+    ? 'Strong Demand'
+    : (obir <= -0.25 ? 'Heavy Supply' : 'Balanced');
+
+  const bestBid = bids.length > 0 ? Math.max(...bids.map((b) => b.price)) : null;
+  const bestAsk = asks.length > 0 ? Math.min(...asks.map((a) => a.price)) : null;
+  const spread = (bestBid !== null && bestAsk !== null && bestAsk >= bestBid)
+    ? +(bestAsk - bestBid).toFixed(2)
+    : null;
+
+  const avgAskQty = asks.length > 0 ? totalAskQty / asks.length : 0;
+  const topAsk = asks.length > 0 ? asks.reduce((best, cur) => (cur.qty > best.qty ? cur : best), asks[0]) : null;
+  const supplyWall = (topAsk && topAsk.qty >= 10_000 && topAsk.qty >= avgAskQty * 2.2)
+    ? { price: topAsk.price, qty: topAsk.qty }
+    : null;
+
+  return { totalBidQty, totalAskQty, obir, obirLabel, bestBid, bestAsk, spread, supplyWall };
+}
+
+/**
+ * Classifies recent stock-specific corporate news/notices and extracts high-impact event flags.
+ */
+export function summarizeCorporateNews(newsItems = [], { refDate = null, maxAgeDays = 30 } = {}) {
+  if (!Array.isArray(newsItems) || newsItems.length === 0) return null;
+  const KEYWORD_RULES = [
+    { tag: 'TRADING HALT', re: /\b(halt|suspend|suspended|circuit|freeze)\b/i },
+    { tag: 'MERGER / ACQ', re: /\b(merger|acquisition|amalgamation)\b/i },
+    { tag: 'RIGHT SHARE', re: /\b(right\s*share|rights\s*issue)\b/i },
+    { tag: 'BOOK CLOSE', re: /\b(book\s*close|book\s*closure)\b/i },
+    { tag: 'DIVIDEND / BONUS', re: /\b(dividend|bonus\s*share|cash\s*dividend|agm|sgm)\b/i },
+    { tag: 'REGULATORY', re: /\b(sebon|nrb|nepse\s*notice|directive|clarification)\b/i },
+    { tag: 'LOCK-IN', re: /\b(lock[\s-]*in|promoter\s*unlock)\b/i },
+  ];
+  const refMs = refDate && /^\d{4}-\d{2}-\d{2}$/.test(String(refDate).slice(0, 10))
+    ? Date.parse(`${String(refDate).slice(0, 10)}T23:59:59Z`)
+    : Date.now();
+  const maxAgeMs = maxAgeDays > 0 ? maxAgeDays * 86400 * 1000 : null;
+  const eventFlagsSet = new Set();
+  const items = [];
+  for (const raw of newsItems) {
+    const title = String(raw?.title || raw?.headline || '').trim();
+    if (!title) continue;
+    const rawDt = String(raw?.date || raw?.pubDate || '').slice(0, 10);
+    if (maxAgeMs && /^\d{4}-\d{2}-\d{2}$/.test(rawDt)) {
+      const dtMs = Date.parse(`${rawDt}T00:00:00Z`);
+      if (Number.isFinite(dtMs) && Number.isFinite(refMs) && (refMs - dtMs) > maxAgeMs) {
+        continue;
+      }
+    }
+    let eventTag = null;
+    for (const rule of KEYWORD_RULES) {
+      if (rule.re.test(title)) {
+        eventTag = rule.tag;
+        eventFlagsSet.add(rule.tag);
+        break;
+      }
+    }
+    items.push({
+      title: title.length > 110 ? `${title.slice(0, 107)}...` : title,
+      date: rawDt || null,
+      source: String(raw?.source || 'Market News').trim(),
+      eventTag,
+    });
+    if (items.length >= 3) break;
+  }
+  if (items.length === 0) return null;
+  return { items, eventFlags: Array.from(eventFlagsSet) };
+}
+
+/**
  * Pure validated deep-stock analysis builder.
  * `hist` is expected DESCENDING (hist[0] = latest session, hist[1] = previous session).
  */
@@ -142,6 +304,7 @@ export function buildStockDeepAnalysis({
   compName = sym,
   sector = 'NEPSE Equities',
   hist = [],
+  flow1 = [],
   flow5 = [],
   flow20 = [],
   flow5Metrics = {},
@@ -149,6 +312,15 @@ export function buildStockDeepAnalysis({
   vwapData = {},
   fundamentals = null,
   lockinExpiry = null,
+  corporateActions = [],
+  nepseRet20Pct = null,
+  userBuyPrice = null,
+  userPositionSource = 'manual',
+  standbyRank = null,
+  sectorPeers = null,
+  liveMarketDepth = null,
+  liveQuote = null,
+  recentNews = [],
   dotAudit = null,
   fastGate = null,
   ssdEntry = null,
@@ -183,10 +355,34 @@ export function buildStockDeepAnalysis({
     }
   }
 
-  // Fix #7: Single SMA-seeded 20-EMA over up to 60 chronological bars
+  // Fix #7: SMA-seeded 20/50/200 EMAs, 52W High/Low, and 20D Relative Strength vs NEPSE
   const ascCloses = [...hist].reverse().map((h) => Number(h.closePrice ?? h.ltp ?? 0)).filter((v) => v > 0);
   const ema20 = computeSmaSeededEma(ascCloses, 20) || ltp;
+  const ema50 = ascCloses.length >= 50 ? computeSmaSeededEma(ascCloses, 50) : null;
+  const ema200 = ascCloses.length >= 200 ? computeSmaSeededEma(ascCloses, 200) : null;
+  const rsi14 = computeRsi(ascCloses, 14);
   const distFromEmaPct = ema20 > 0 ? +(((ltp - ema20) / ema20) * 100).toFixed(1) : 0;
+
+  const slice250 = hist.slice(0, 250);
+  const high52w = slice250.length > 0 ? Math.max(...slice250.map((h) => Number(h.highPrice || h.closePrice || ltp))) : ltp;
+  const low52w = slice250.length > 0 ? Math.min(...slice250.map((h) => Number(h.lowPrice || h.closePrice || ltp))) : ltp;
+  const distFrom52wHighPct = high52w > 0 ? +(((ltp - high52w) / high52w) * 100).toFixed(1) : 0;
+
+  const close20Ago = hist.length >= 21 ? Number(hist[20]?.closePrice || 0) : (hist.length >= 2 ? Number(hist[hist.length - 1]?.closePrice || 0) : 0);
+  const stockRet20Pct = close20Ago > 0 && ltp > 0 ? +(((ltp - close20Ago) / close20Ago) * 100).toFixed(1) : null;
+  const rsVsNepse20Pct = (stockRet20Pct !== null && Number.isFinite(Number(nepseRet20Pct)))
+    ? +(stockRet20Pct - Number(nepseRet20Pct)).toFixed(1)
+    : null;
+
+  let trendStructure = 'Coil / Base';
+  if (ema50 !== null && ema200 !== null) {
+    if (ltp > ema20 && ema20 > ema50 && ema50 > ema200) trendStructure = 'Bull Stack';
+    else if (ltp > ema20 && ltp > ema50) trendStructure = 'Recovery';
+    else if (ltp < ema50 && ltp < ema200) trendStructure = 'Downtrend';
+  } else if (ema50 !== null) {
+    if (ltp > ema20 && ema20 > ema50) trendStructure = 'Uptrend';
+    else if (ltp < ema20 && ltp < ema50) trendStructure = 'Downtrend';
+  }
 
   // 20-Day Range, Volume & Fix #8 (20-Day Average Turnover Liquidity Gate)
   const slice20 = hist.slice(0, 20);
@@ -239,6 +435,37 @@ export function buildStockDeepAnalysis({
   const leadBuyer = top3Buyers[0] || null;
   const leadSeller = top3Sellers[0] || null;
   const leadSellerNet = leadSeller ? Math.max(0, Number(leadSeller.sellVolume || 0) - Number(leadSeller.buyVolume || 0)) : 0;
+
+  // Upgrade #2: 1D vs 5D Broker Flow Velocity & Early Exit Detection
+  let flowVelocity = null;
+  if (Array.isArray(flow1) && flow1.length > 0) {
+    const f1Buyers = flow1.filter((f) => Number(f.buyVolume || 0) > Number(f.sellVolume || 0))
+      .sort((a, b) => (Number(b.buyVolume || 0) - Number(b.sellVolume || 0)) - (Number(a.buyVolume || 0) - Number(a.sellVolume || 0)));
+    const f1Sellers = flow1.filter((f) => Number(f.sellVolume || 0) > Number(f.buyVolume || 0))
+      .sort((a, b) => (Number(b.sellVolume || 0) - Number(b.buyVolume || 0)) - (Number(a.sellVolume || 0) - Number(a.buyVolume || 0)));
+    const d1Top3Buy = f1Buyers.slice(0, 3).reduce((s, x) => s + (Number(x.buyVolume || 0) - Number(x.sellVolume || 0)), 0);
+    const d1Top3Sell = f1Sellers.slice(0, 3).reduce((s, x) => s + (Number(x.sellVolume || 0) - Number(x.buyVolume || 0)), 0);
+    const ratio1D = d1Top3Sell > 0 ? +(d1Top3Buy / d1Top3Sell).toFixed(2) : (d1Top3Buy > 0 ? 3.0 : 0);
+    const ratio5D = top3NetSellVol > 0 ? +(top3NetBuyVol / top3NetSellVol).toFixed(2) : (top3NetBuyVol > 0 ? 3.0 : 0);
+
+    const leadBuyer1D = leadBuyer ? flow1.find((f) => String(f.brokerId) === String(leadBuyer.brokerId)) : null;
+    const leadBuyer1DNet = leadBuyer1D ? (Number(leadBuyer1D.buyVolume || 0) - Number(leadBuyer1D.sellVolume || 0)) : 0;
+    const leadFlippedSeller = Boolean(leadBuyer && leadBuyer1DNet < 0 && Math.abs(leadBuyer1DNet) >= Math.max(500, d1Top3Sell * 0.15));
+
+    let status = 'STEADY';
+    let label = `Steady (1D ${ratio1D}x vs 5D ${ratio5D}x)`;
+    if (leadFlippedSeller) {
+      status = 'EARLY_EXIT_WARNING';
+      label = `⚠️ Early Exit Warning: Lead 5D buyer #${leadBuyer.brokerId} sold ${Math.abs(leadBuyer1DNet).toLocaleString()} net today`;
+    } else if (ratio1D >= Math.max(1.5, ratio5D * 1.25)) {
+      status = 'ACCELERATING';
+      label = `Accelerating (1D ${ratio1D}x vs 5D ${ratio5D}x)`;
+    } else if (ratio1D < 0.85 && ratio5D >= 1.1) {
+      status = 'FADING';
+      label = `Fading Today (1D ${ratio1D}x vs 5D ${ratio5D}x)`;
+    }
+    flowVelocity = { status, label, ratio1D, ratio5D, leadFlippedSeller };
+  }
   const leadRetention5D = flow5Metrics?.leadRetentionPct ?? null;
   const leadChurn5D = flow5Metrics?.leadChurnPct ?? null;
   const leadRetention20D = flow20Metrics?.leadRetentionPct ?? null;
@@ -256,8 +483,54 @@ export function buildStockDeepAnalysis({
     : null;
   const peRatio = eps !== null && eps > 0 && ltp > 0 ? +(ltp / eps).toFixed(1) : null;
   const pbRatio = bvps !== null && bvps > 0 && ltp > 0 ? +(ltp / bvps).toFixed(2) : null;
-  const fiscalQuarter = fundamentals?.fiscalQuarter || null;
+  const fiscalQuarter = fundamentals?.fiscalQuarter || fundamentals?.fiscalYear || null;
+  const latestDividend = fundamentals?.latestDividend || resolveLatestDividendSummary(fundamentals);
+  const npl = fundamentals && Number.isFinite(Number(fundamentals.npl ?? fundamentals.npl_pct))
+    ? Number(fundamentals.npl ?? fundamentals.npl_pct)
+    : null;
+  const car = fundamentals && Number.isFinite(Number(fundamentals.car ?? fundamentals.car_pct))
+    ? Number(fundamentals.car ?? fundamentals.car_pct)
+    : null;
   const lockin = evaluatePromoterLockinCliff(lockinExpiry || fundamentals?.promoterUnlockDate, tradeDate);
+  const fundamentalFreshness = evaluateFundamentalFreshness(fiscalQuarter, tradeDate);
+  const depthSummary = summarizeMarketDepthObir(liveMarketDepth, ltp);
+  const newsSummary = summarizeCorporateNews(recentNews, { refDate: tradeDate, maxAgeDays: 30 });
+
+  // Upgrade #5: Fundamental Risk Badges (non-blocking)
+  const fundamentalRiskFlags = [];
+  if (eps !== null && eps < 0) fundamentalRiskFlags.push(`⚠️ Negative EPS (Rs. ${eps.toFixed(1)})`);
+  if (peRatio !== null && peRatio > 80) fundamentalRiskFlags.push(`⚠️ Extreme P/E (${peRatio}x)`);
+  if (npl !== null && npl > 5.0) fundamentalRiskFlags.push(`⚠️ High NPL (${npl.toFixed(2)}%)`);
+  if (car !== null && car > 0 && car < 11.0) fundamentalRiskFlags.push(`⚠️ Low CAR (${car.toFixed(1)}%)`);
+
+  // Upgrade #3: Corporate Action / Book-Close Guard (within -14d to +10d of tradeDate)
+  let bookCloseAlert = null;
+  if (Array.isArray(corporateActions) && corporateActions.length > 0 && /^\d{4}-\d{2}-\d{2}$/.test(tradeDate)) {
+    const refMs = Date.parse(`${tradeDate}T00:00:00Z`);
+    for (const ca of corporateActions) {
+      const bcRaw = String(ca?.bookCloseDate || ca?.book_close_date || ca?.date || '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(bcRaw)) continue;
+      const bcMs = Date.parse(`${bcRaw}T00:00:00Z`);
+      if (!Number.isFinite(bcMs)) continue;
+      const daysUntil = Math.round((bcMs - refMs) / 86400000);
+      if (daysUntil >= -14 && daysUntil <= 10) {
+        const bonus = Number(ca?.bonusShare || ca?.bonus || 0);
+        const cash = Number(ca?.cashDividend || ca?.cash || 0);
+        const right = Number(ca?.rightShare || ca?.right || 0);
+        const parts = [];
+        if (bonus > 0) parts.push(`${bonus}% Bonus`);
+        if (cash > 0) parts.push(`${cash}% Cash`);
+        if (right > 0) parts.push(`${right}% Right`);
+        bookCloseAlert = {
+          bookCloseDate: bcRaw,
+          daysUntil,
+          summary: parts.length > 0 ? parts.join(' + ') : (ca?.fiscalYear || 'Corporate Action'),
+          isUpcoming: daysUntil >= 0,
+        };
+        break;
+      }
+    }
+  }
 
   // Validated Stack Signals (#5, #8, #9 + FastGate_MA20)
   const ssdPct = Number.isFinite(Number(ssdEntry?.ssdPct ?? dotAudit?.ssd?.ssdPct))
@@ -392,6 +665,68 @@ export function buildStockDeepAnalysis({
     verdictReason += ` ⚠️ <b>Promoter Lock-In Cliff:</b> unlocks ${lockin.expiryDate} (${lockin.daysUntil >= 0 ? `in ${lockin.daysUntil}d` : `${Math.abs(lockin.daysUntil)}d ago`}).`;
   }
 
+  // Definite Overall Action Tier (STRONG BUY / BUY / HOLD / STANDBY / WATCH / EXIT / AVOID)
+  let overallCall = 'HOLD / WATCH';
+  let overallTier = 'Tier 4';
+  let overallEmoji = '⚪';
+  let newBuyerCall = 'WAIT (No Validated Edge)';
+  let holderCall = `HOLD with Stop Rs. ${fmt(stopPrice, 1)}`;
+
+  if (verdictCode === 'STRONG_BUY_5') {
+    overallCall = 'STRONG BUY';
+    overallTier = 'Tier 1';
+    overallEmoji = '🟢';
+    newBuyerCall = `BUY ≤ Rs. ${fmt(chaseCapPrice, 1)}`;
+    holderCall = `HOLD / TRAIL (SL Rs. ${fmt(stopPrice, 1)})`;
+  } else if (verdictCode === 'HIGH_DEMAND_BUY_8' || verdictCode === 'CLEAN_SSD_20D_9') {
+    overallCall = 'BUY';
+    overallTier = 'Tier 2';
+    overallEmoji = '🟢';
+    newBuyerCall = `BUY ≤ Rs. ${fmt(chaseCapPrice, 1)}`;
+    holderCall = verdictCode === 'CLEAN_SSD_20D_9' ? 'HOLD (20-Session Track)' : `HOLD / TRAIL (SL Rs. ${fmt(stopPrice, 1)})`;
+  } else if (verdictCode === 'STANDBY_CASH_GATE' || verdictCode === 'STANDBY_CHOP_GATE') {
+    overallCall = 'HOLD / STANDBY';
+    overallTier = 'Tier 3';
+    overallEmoji = '🟡';
+    newBuyerCall = fg.exposure === 0 ? 'WAIT (Cash Gate 0%)' : 'WAIT (Needs RISK-ON 100%)';
+    holderCall = `HOLD (Hard SL Rs. ${fmt(stopPrice, 1)})`;
+  } else if (verdictCode === 'AVOID_DUMP_TRAP') {
+    overallCall = (dotStance === 'EXIT_DISTRIBUTION' || dotAudit?.isTrapSpike || isSevereDumping) ? 'EXIT' : 'AVOID';
+    overallTier = 'Tier 5';
+    overallEmoji = '🔴';
+    newBuyerCall = 'DO NOT BUY';
+    holderCall = 'EXIT / BOOK OUT';
+  } else if (verdictCode === 'AVOID_ILLIQUID') {
+    overallCall = 'AVOID';
+    overallTier = 'Tier 5';
+    overallEmoji = '🔴';
+    newBuyerCall = 'DO NOT BUY (Illiquid)';
+    holderCall = 'TRIM ON BOUNCE / EXIT';
+  }
+
+  // Upgrade #1: Position-Aware Mode when user supplies buy price (/analyze SYMBOL BUY_PRICE)
+  let userPosition = null;
+  const buyPx = Number(userBuyPrice);
+  if (Number.isFinite(buyPx) && buyPx > 0 && ltp > 0) {
+    const grossPnlPct = +(((ltp - buyPx) / buyPx) * 100).toFixed(2);
+    const feePct = 0.90; // ~0.4% buy + 0.4% sell + SEBON + DP
+    const afterFeePct = grossPnlPct - feePct;
+    const netPnlPct = +(afterFeePct > 0 ? afterFeePct * (1 - 0.075) : afterFeePct).toFixed(2);
+    let positionCall = `🟡 HOLD (Hard SL Rs. ${fmt(stopPrice, 1)})`;
+    if (verdictCode === 'AVOID_DUMP_TRAP') {
+      positionCall = '🔴 EXIT NOW — Institutional Distribution / Trap Active';
+    } else if (ltp <= stopPrice) {
+      positionCall = `🔴 STOP-LOSS HIT (≤ Rs. ${fmt(stopPrice, 1)}) — CUT POSITION`;
+    } else if (ltp >= targetPrice) {
+      positionCall = `🟢 TARGET HIT (≥ Rs. ${fmt(targetPrice, 1)}) — BOOK PROFIT / TRAIL`;
+    } else if (ltp >= trailArmPrice) {
+      positionCall = `🟢 TRAIL ARMED — Protect Gains (-${fmt(trailDropPct, 1)}% trail)`;
+    } else if (netPnlPct >= 5) {
+      positionCall = `🟢 IN PROFIT — HOLD (Trail arms @ Rs. ${fmt(trailArmPrice, 1)})`;
+    }
+    userPosition = { buyPrice: +buyPx.toFixed(2), source: userPositionSource === 'tracked' ? 'tracked' : 'manual', grossPnlPct, netPnlPct, positionCall };
+  }
+
   // Fix #5: Capital-capped 1% risk position sizing
   const refStopForSizing = planMode === 'SSD_20D' ? +(ltp * 0.91).toFixed(1) : stopPrice;
   const sizing1L = computeCappedPositionSize({ portfolioNpr: 100_000, riskFraction: 0.01, entryPrice: ltp, stopPrice: refStopForSizing });
@@ -420,11 +755,24 @@ export function buildStockDeepAnalysis({
     isStaleData,
     staleDaysLag,
     latestSessionDate,
-    price: { ltp, open, high, low, prevClose, pChange, volume, turnover, avgVol20, avgTurnover20, rvol, ema20: round(ema20, 2), distFromEmaPct, minClose20, maxClose20, closeBasePct, baseCategory, pocPrice, pocBinSize, pocDistPct, clvPct, wickPct, structuralFloor },
+    price: { ltp, open, high, low, prevClose, pChange, volume, turnover, avgVol20, avgTurnover20, rvol, ema20: round(ema20, 2), ema50: ema50 !== null ? round(ema50, 2) : null, ema200: ema200 !== null ? round(ema200, 2) : null, rsi14, distFromEmaPct, high52w, low52w, distFrom52wHighPct, stockRet20Pct, rsVsNepse20Pct, trendStructure, minClose20, maxClose20, closeBasePct, baseCategory, pocPrice, pocBinSize, pocDistPct, clvPct, wickPct, structuralFloor },
     fastGate: fg,
+    liveQuote: (liveQuote && Number(liveQuote.price) > 0) ? liveQuote : null,
+    userPosition,
+    standbyRank: (standbyRank && Number(standbyRank.rank) > 0 && Number(standbyRank.total) > 0) ? standbyRank : null,
+    sectorPeers: sectorPeers || null,
+    depthSummary,
+    newsSummary,
+    fundamentalRiskFlags,
+    bookCloseAlert,
     validated: {
       verdictCode,
       verdictBadge,
+      overallCall,
+      overallTier,
+      overallEmoji,
+      newBuyerCall,
+      holderCall,
       verdictReason,
       calibratedStatsStr,
       dotStance,
@@ -453,7 +801,7 @@ export function buildStockDeepAnalysis({
       actionGuide,
     },
     sizing: { portfolio1L: sizing1L, portfolio5L: sizing5L },
-    fundamentals: { eps, peRatio, bvps, pbRatio, roe, fiscalQuarter, lockin },
+    fundamentals: { eps, peRatio, bvps, pbRatio, roe, npl, car, fiscalQuarter, latestDividend, source: fundamentals?.source || null, freshness: fundamentalFreshness, lockin },
     broker: {
       avgBrokerPrice,
       distFromBrokerPct,
@@ -468,6 +816,7 @@ export function buildStockDeepAnalysis({
       leadRetention20D,
       leadChurn20D,
       maxChurn,
+      flowVelocity,
       top3Buyers: top3Buyers.map((b) => formatDesk(b, false)),
       top3Sellers: top3Sellers.map((s) => formatDesk(s, true)),
     },
@@ -499,6 +848,7 @@ export function formatStockDeepAnalysisTelegramHtml(a) {
     `📊 <b>DEEP STOCK AUDIT: <code>$${escapeAnalyzeHtml(a.symbol)}</code></b> (${escapeAnalyzeHtml(a.compName)})`,
     `<b>Session Close:</b> <code>${escapeAnalyzeHtml(a.tradeDate)}</code> | <b>Sector:</b> ${escapeAnalyzeHtml(a.sector)}`,
     `<b>Close Price:</b> <b>Rs. ${fmt(p.ltp, 2)}</b> (${pChgSign}${fmt(p.pChange, 2)}% vs prev close Rs. ${fmt(p.prevClose, 1)})`,
+    ...(a.liveQuote ? [`⚡ <b>Live Intraday LTP:</b> <b>Rs. ${fmt(a.liveQuote.price, 2)}</b>${a.liveQuote.date ? ` (${escapeAnalyzeHtml(a.liveQuote.date)})` : ''}`] : []),
     `🚦 <b>FastGate_MA20:</b> ${fgShort}${fgDetail}`,
   ];
 
@@ -508,6 +858,36 @@ export function formatStockDeepAnalysisTelegramHtml(a) {
 
   lines.push(
     `━━━━━━━━━━━━━━━━━━━━━━━━━━`,
+    `📌 <b>OVERALL VERDICT:</b> ${v.overallEmoji || '⚪'} <b>${escapeAnalyzeHtml(v.overallCall || 'WATCH')}</b> <i>(${escapeAnalyzeHtml(v.overallTier || 'Tier 4')})</i>`,
+    `• <b>New Buyers:</b> ${escapeAnalyzeHtml(v.newBuyerCall || 'WAIT')} | <b>Existing Holders:</b> ${escapeAnalyzeHtml(v.holderCall || 'HOLD')}`,
+  );
+  if (a.standbyRank && (v.verdictCode === 'STANDBY_CASH_GATE' || v.verdictCode === 'STANDBY_CHOP_GATE')) {
+    lines.push(`• <b>Watchlist Priority:</b> <b>#${a.standbyRank.rank} of ${a.standbyRank.total}</b> Qualifying Standby Picks`);
+  }
+  if (a.userPosition) {
+    const up = a.userPosition;
+    const netSign = up.netPnlPct >= 0 ? '+' : '';
+    const srcTag = up.source === 'tracked' ? 'Tracked @ ' : 'Buy ';
+    lines.push(
+      `💼 <b>YOUR POSITION (${srcTag}Rs. ${fmt(up.buyPrice, 1)}):</b> Net P&amp;L <b>${netSign}${fmt(up.netPnlPct, 2)}%</b> <i>(after fees + 7.5% CGT)</i>`,
+      `• <b>Call:</b> ${escapeAnalyzeHtml(up.positionCall)}`,
+    );
+  }
+  if (Array.isArray(a.fundamentalRiskFlags) && a.fundamentalRiskFlags.length > 0) {
+    lines.push(`• <b>Quality Flags:</b> ${a.fundamentalRiskFlags.map(escapeAnalyzeHtml).join(' | ')}`);
+  }
+  if (a.bookCloseAlert) {
+    const bc = a.bookCloseAlert;
+    const timing = bc.isUpcoming
+      ? (bc.daysUntil === 0 ? 'TODAY' : `in ${bc.daysUntil}d`)
+      : `${Math.abs(bc.daysUntil)}d ago`;
+    lines.push(`• 📅 <b>Book-Close Alert:</b> <code>${escapeAnalyzeHtml(bc.bookCloseDate)}</code> (${timing}) — ${escapeAnalyzeHtml(bc.summary)}`);
+  }
+  if (a.newsSummary && Array.isArray(a.newsSummary.eventFlags) && a.newsSummary.eventFlags.length > 0) {
+    lines.push(`• 📰 <b>Event Flags:</b> ${a.newsSummary.eventFlags.map((fl) => `<code>${escapeAnalyzeHtml(fl)}</code>`).join(' | ')}`);
+  }
+  lines.push(
+    ``,
     `⚖️ <b>1. VALIDATED VERDICT &amp; CALIBRATED EDGE:</b>`,
     v.verdictBadge,
     `• <b>Stack Status:</b> Dots <b>${escapeAnalyzeHtml(v.dotStance)}</b> (Tier ${escapeAnalyzeHtml(v.dotTier)}, ${v.dotScore}/100) | <b>S_SD:</b> ${v.ssdPct !== null ? `${fmt(v.ssdPct, 1)}%` : 'N/A'}${v.ssdTop10Rank ? ` (#${v.ssdTop10Rank} Clean Top-10)` : ''}`,
@@ -541,17 +921,46 @@ export function formatStockDeepAnalysisTelegramHtml(a) {
 
   const hasFund = f.eps !== null || f.bvps !== null || f.roe !== null;
   if (hasFund) {
+    const qLabel = f.freshness?.label || f.fiscalQuarter || null;
     lines.push(
       `• <b>EPS:</b> ${f.eps !== null ? `Rs. ${fmt(f.eps, 2)}` : 'N/A'} | <b>P/E:</b> ${f.peRatio !== null ? `${fmt(f.peRatio, 1)}x` : (f.eps !== null && f.eps <= 0 ? 'Negative' : 'N/A')} | <b>ROE:</b> ${f.roe !== null ? `${fmt(f.roe, 1)}%` : 'N/A'}`,
-      `• <b>Book Value:</b> ${f.bvps !== null ? `Rs. ${fmt(f.bvps, 1)}` : 'N/A'} | <b>P/B:</b> ${f.pbRatio !== null ? `${fmt(f.pbRatio, 2)}x` : 'N/A'}${f.fiscalQuarter ? ` <i>(${escapeAnalyzeHtml(f.fiscalQuarter)})</i>` : ''}`,
+      `• <b>Book Value:</b> ${f.bvps !== null ? `Rs. ${fmt(f.bvps, 1)}` : 'N/A'} | <b>P/B:</b> ${f.pbRatio !== null ? `${fmt(f.pbRatio, 2)}x` : 'N/A'}${qLabel ? ` <i>(${escapeAnalyzeHtml(qLabel)})</i>` : ''}`,
     );
+    if (f.latestDividend) {
+      const divParts = [];
+      if (f.latestDividend.bonus > 0) divParts.push(`Bonus ${fmt(f.latestDividend.bonus, 1)}%`);
+      if (f.latestDividend.cash > 0) divParts.push(`Cash ${fmt(f.latestDividend.cash, 1)}%`);
+      if (divParts.length > 0) {
+        lines.push(`• 🎁 <b>Last Dividend:</b> ${divParts.join(' + ')}${f.latestDividend.fy ? ` <i>(${escapeAnalyzeHtml(f.latestDividend.fy)})</i>` : ''}`);
+      }
+    }
   } else {
     lines.push(`• <i>Fundamental ratios unavailable for this scrip in latest snapshot.</i>`);
+  }
+  if (a.sectorPeers && a.sectorPeers.peerCount > 1) {
+    const sp = a.sectorPeers;
+    const rankStr = sp.rankInSector ? `Rank <b>#${sp.rankInSector} of ${sp.peerCount}</b>` : `${sp.peerCount} peers`;
+    const retStr = (sp.stockRet5dPct !== null && sp.sectorAvgRet5dPct !== null)
+      ? ` | 5D: <b>${sp.stockRet5dPct >= 0 ? '+' : ''}${fmt(sp.stockRet5dPct, 1)}%</b> vs Sector <b>${sp.sectorAvgRet5dPct >= 0 ? '+' : ''}${fmt(sp.sectorAvgRet5dPct, 1)}%</b>`
+      : '';
+    const peStr = (f.peRatio !== null && sp.sectorMedianPe !== null)
+      ? ` | P/E: ${fmt(f.peRatio, 1)}x vs Med ${fmt(sp.sectorMedianPe, 1)}x`
+      : '';
+    lines.push(`• 🏦 <b>Sector Peer (${escapeAnalyzeHtml(sp.sectorName || a.sector)}):</b> ${rankStr}${retStr}${peStr}`);
+  }
+  if (a.newsSummary && Array.isArray(a.newsSummary.items) && a.newsSummary.items.length > 0) {
+    const topN = a.newsSummary.items[0];
+    const dtTag = topN.date ? ` (${escapeAnalyzeHtml(topN.date)})` : '';
+    const tagPrefix = topN.eventTag ? `[${escapeAnalyzeHtml(topN.eventTag)}] ` : '';
+    lines.push(`• 📰 <b>Latest News${dtTag}:</b> ${tagPrefix}${escapeAnalyzeHtml(topN.title)}`);
   }
   if (f.lockin.active) {
     lines.push(`• 🚨 <b>Promoter Lock-In Cliff:</b> Unlocks <code>${escapeAnalyzeHtml(f.lockin.expiryDate)}</code> (${f.lockin.daysUntil >= 0 ? `in ${f.lockin.daysUntil}d` : `${Math.abs(f.lockin.daysUntil)}d ago`})`);
   } else if (f.lockin.expiryDate) {
-    lines.push(`• 🛡️ <b>Promoter Lock-In:</b> Safe (unlock ${escapeAnalyzeHtml(f.lockin.expiryDate)})`);
+    const pastNote = f.lockin.daysUntil !== null && f.lockin.daysUntil < 0
+      ? `🔓 <b>Promoter Lock-In:</b> Unlocked (since ${escapeAnalyzeHtml(f.lockin.expiryDate)})`
+      : `🛡️ <b>Promoter Lock-In:</b> Locked (unlock ${escapeAnalyzeHtml(f.lockin.expiryDate)}, ${f.lockin.daysUntil}d)`;
+    lines.push(`• ${pastNote}`);
   }
 
   lines.push(
@@ -561,6 +970,8 @@ export function formatStockDeepAnalysisTelegramHtml(a) {
     `• <b>Average Broker Buy Price (Cost Basis):</b> <b>Rs. ${fmt(b.avgBrokerPrice, 1)}</b> (${b.distFromBrokerPct >= 0 ? '+' : ''}${fmt(b.distFromBrokerPct, 1)}% from close)`,
     `• <b>Multi-Timeframe VWAP:</b> 5D: <b>${b.vwap5D ? `Rs. ${b.vwap5D}` : 'N/A'}</b> | 15D: <b>${b.vwap15D ? `Rs. ${b.vwap15D}` : 'N/A'}</b> | 1M: <b>${b.vwap1M ? `Rs. ${b.vwap1M}` : 'N/A'}</b>`,
     `• <b>BCR3 Buy vs Sell (5D):</b> <b>${b.bcr3Buy !== null ? `${b.bcr3Buy}%` : 'N/A'}</b> vs <b>${b.bcr3Sell !== null ? `${b.bcr3Sell}%` : 'N/A'}</b> (Net Spread: <b>${b.bcr3Spread !== null ? `${b.bcr3Spread >= 0 ? '+' : ''}${b.bcr3Spread}%` : 'N/A'}</b>)`,
+    ...(a.depthSummary ? [`• 📖 <b>Live Depth (OBIR ${a.depthSummary.obir >= 0 ? '+' : ''}${a.depthSummary.obir} — ${escapeAnalyzeHtml(a.depthSummary.obirLabel)}):</b> Bid ${a.depthSummary.totalBidQty.toLocaleString()} vs Ask ${a.depthSummary.totalAskQty.toLocaleString()}${a.depthSummary.spread !== null ? ` | Spread Rs. ${fmt(a.depthSummary.spread, 1)}` : ''}${a.depthSummary.supplyWall ? ` | ⚠️ Sell Wall ${a.depthSummary.supplyWall.qty.toLocaleString()} @ Rs. ${fmt(a.depthSummary.supplyWall.price, 1)}` : ''}`] : []),
+    ...(b.flowVelocity ? [`• <b>Flow Velocity (1D vs 5D):</b> ${escapeAnalyzeHtml(b.flowVelocity.label)}`] : []),
     `• <b>Wash-Churn Audit:</b> 5D Ret <b>${b.leadRetention5D ?? 'N/A'}%</b> (Churn ${b.leadChurn5D ?? 'N/A'}%) | 20D Ret <b>${b.leadRetention20D ?? 'N/A'}%</b> (Churn ${b.leadChurn20D ?? 'N/A'}%)`,
   );
 
@@ -577,13 +988,26 @@ export function formatStockDeepAnalysisTelegramHtml(a) {
     });
   }
 
+  const emaStackStr = [
+    `20E: ${fmt(p.ema20, 1)}`,
+    p.ema50 !== null ? `50E: ${fmt(p.ema50, 1)}` : null,
+    p.ema200 !== null ? `200E: ${fmt(p.ema200, 1)}` : null,
+  ].filter(Boolean).join(' | ');
+  const rsiTag = p.rsi14 !== null
+    ? ` | <b>RSI(14):</b> ${fmt(p.rsi14, 1)}${p.rsi14 >= 72 ? ' ⚠️OB' : (p.rsi14 <= 30 ? ' OS' : '')}`
+    : '';
+  const rsStr = p.rsVsNepse20Pct !== null
+    ? ` | <b>20D RS vs NEPSE:</b> ${p.rsVsNepse20Pct >= 0 ? '+' : ''}${fmt(p.rsVsNepse20Pct, 1)}%`
+    : '';
+
   lines.push(
     ``,
     `📐 <b>5. PRICE CONTEXT <i>(Informational Only — Not Used in Verdict)</i>:</b>`,
-    `• <b>20-EMA (60d Warmed):</b> Rs. ${fmt(p.ema20, 1)} (${p.distFromEmaPct >= 0 ? '+' : ''}${fmt(p.distFromEmaPct, 1)}%) | <b>20D Base:</b> Rs. ${fmt(p.minClose20, 1)}–${fmt(p.maxClose20, 1)} (${p.baseCategory} ${p.closeBasePct}%)`,
-    `• <b>Adaptive POC (Rs. ${p.pocBinSize} bins):</b> Rs. ${fmt(p.pocPrice, 1)} (${p.pocDistPct >= 0 ? '+' : ''}${fmt(p.pocDistPct, 1)}%) | <b>Candle:</b> CLV ${p.clvPct}%, Wick ${p.wickPct}%`,
+    `• <b>Trend (${escapeAnalyzeHtml(p.trendStructure || 'Base')}):</b> ${emaStackStr} (${p.distFromEmaPct >= 0 ? '+' : ''}${fmt(p.distFromEmaPct, 1)}% vs 20E)${rsiTag}`,
+    `• <b>52W Range:</b> Rs. ${fmt(p.low52w, 1)}–${fmt(p.high52w, 1)} (${fmt(p.distFrom52wHighPct, 1)}% from 52W High)${rsStr}`,
+    `• <b>20D Base:</b> Rs. ${fmt(p.minClose20, 1)}–${fmt(p.maxClose20, 1)} (${p.baseCategory} ${p.closeBasePct}%) | <b>POC:</b> Rs. ${fmt(p.pocPrice, 1)} (${p.pocDistPct >= 0 ? '+' : ''}${fmt(p.pocDistPct, 1)}%)`,
     `━━━━━━━━━━━━━━━━━━━━━━━━━━`,
-    `💡 <i>Track exit alerts: <code>/track ${escapeAnalyzeHtml(a.symbol)}</code> • Full list: <code>/dots</code></i>`
+    `💡 <i>Position check: <code>/analyze ${escapeAnalyzeHtml(a.symbol)} [BUY_PRICE]</code> • Track: <code>/track ${escapeAnalyzeHtml(a.symbol)}</code></i>`
   );
 
   return lines.join('\n');

@@ -16,6 +16,7 @@ import {
   fetchServerLicenseStatus,
   revokeServerLicenseStatusOnServer
 } from '../utils/licenseEngine';
+import { invalidateCache } from '../utils/servicesApi';
 
 const SubscriptionContext = createContext(null);
 
@@ -70,6 +71,9 @@ export function SubscriptionProvider({ children }) {
   const cancelPlan = useCallback(async () => {
     mutationVersionRef.current += 1;
     await revokeServerLicenseStatusOnServer(deviceId).catch(() => {});
+    invalidateCache('/api/signals/');
+    invalidateCache('/api/radar/dual-tier');
+    invalidateCache('/api/swing/dual-tier');
     const free = getFreeSubscription();
     saveStoredSubscription(free);
     setSubState(free);
@@ -80,6 +84,9 @@ export function SubscriptionProvider({ children }) {
     const result = await redeemVoucherKey(code, deviceId);
     if (result.success && result.subscription) {
       mutationVersionRef.current += 1;
+      invalidateCache('/api/signals/');
+      invalidateCache('/api/radar/dual-tier');
+      invalidateCache('/api/swing/dual-tier');
       const verified = normalizeSubscription(result.subscription);
       saveStoredSubscription(verified);
       setSubState(verified);

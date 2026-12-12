@@ -12,6 +12,35 @@ export function getExpectedSessionDate(date = getAppNow()) {
     : latestTradingSession(d, true);
 }
 
+/**
+ * Verifies that a cached price-history array is both up-to-date (before any synthetic
+ * today candle is appended) and free of multi-week gaps from previously stitched caches.
+ * @param {Array} cachedHistory
+ * @param {string} expectedMinDate
+ * @returns {boolean}
+ */
+export function isCachedPriceHistoryFresh(cachedHistory, expectedMinDate = getExpectedSessionDate()) {
+  if (!Array.isArray(cachedHistory) || cachedHistory.length === 0) return false;
+  const lastCandle = cachedHistory[cachedHistory.length - 1];
+  const lastCachedDate = String(lastCandle?.date || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(lastCachedDate)) return false;
+  if (expectedMinDate && lastCachedDate < expectedMinDate) return false;
+
+  // Reject caches with a >12-day calendar gap anywhere in the last 60 candles (~3 months)
+  const tailStart = Math.max(0, cachedHistory.length - 60);
+  for (let i = tailStart + 1; i < cachedHistory.length; i++) {
+    const prevStr = String(cachedHistory[i - 1]?.date || '').slice(0, 10);
+    const currStr = String(cachedHistory[i]?.date || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(prevStr) || !/^\d{4}-\d{2}-\d{2}$/.test(currStr)) continue;
+    const prevMs = Date.parse(`${prevStr}T00:00:00Z`);
+    const currMs = Date.parse(`${currStr}T00:00:00Z`);
+    if (Number.isFinite(prevMs) && Number.isFinite(currMs) && (currMs - prevMs) > 12 * 86400000) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function extractPayloadDate(payload) {
   if (!payload || typeof payload !== 'object') return '';
   const raw =

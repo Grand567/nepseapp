@@ -168,6 +168,44 @@ try {
     Write-AutoLog "Session $targetDate is already fully synced locally." "Green"
   }
 
+  # 3b. Ensure daily floorsheet is uploaded to BOTH GitHub Releases vaults (Drabyashree-Nepse-Hub + nepseapp)
+  # Uses authenticated `gh` CLI as a zero-config fallback when GITHUB_TOKEN is not set in local .env
+  $localGzPath = Join-Path $RepoRoot "proxy\data\daily_floorsheets\floorsheet-$targetDate.json.gz"
+  if ((Test-Path $localGzPath) -and (Get-Command gh -ErrorAction SilentlyContinue)) {
+    $releaseYear = $targetDate.Substring(0, 4)
+    $releaseTag = "floorsheets-$releaseYear"
+    $assetName = "floorsheet-$targetDate.json.gz"
+    $ghVaultRepos = @("Grand567/Drabyashree-Nepse-Hub", "Grand567/nepseapp")
+
+    foreach ($ghRepo in $ghVaultRepos) {
+      try {
+        $relJson = gh api "repos/$ghRepo/releases/tags/$releaseTag" 2>$null
+        $assetPresent = $false
+        if ($LASTEXITCODE -eq 0 -and $relJson) {
+          $relObj = $relJson | ConvertFrom-Json
+          $assetPresent = @($relObj.assets | Where-Object { $_.name -eq $assetName }).Count -gt 0
+        } else {
+          Write-AutoLog "Creating GitHub release $releaseTag on $ghRepo..." "Yellow"
+          gh release create $releaseTag -R $ghRepo --title "NEPSE Floorsheet Archive ($releaseYear)" --notes "Automated tick-by-tick floorsheet data vault for NEPSE trading sessions in $releaseYear." 2>&1 | Out-Null
+        }
+
+        if (-not $assetPresent -or $Force) {
+          Write-AutoLog "Uploading $assetName to GitHub Release $ghRepo@$releaseTag..." "Cyan"
+          gh release upload $releaseTag $localGzPath --clobber -R $ghRepo 2>&1 | Tee-Object -FilePath $logPath -Append
+          if ($LASTEXITCODE -eq 0) {
+            Write-AutoLog "Uploaded $assetName to $ghRepo@$releaseTag." "Green"
+          } else {
+            Write-AutoLog "WARN: Failed to upload $assetName to $ghRepo@$releaseTag (exit $LASTEXITCODE)." "Yellow"
+          }
+        } else {
+          Write-AutoLog "GitHub Release $ghRepo@$releaseTag already contains $assetName." "Gray"
+        }
+      } catch {
+        Write-AutoLog "WARN: GitHub Release sync error for ${ghRepo}: $($_.Exception.Message)" "Yellow"
+      }
+    }
+  }
+
   # 4. Stage & push ONLY EOD data files if safe and changed
   if ($canAutoGit) {
     $dataPaths = @(

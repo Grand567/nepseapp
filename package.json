@@ -2,7 +2,7 @@
   "name": "nepse-app",
   "private": true,
   "type": "module",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "Drabyashree NEPSE App",
   "author": "Rexsh K Suwal (+977 9841576936)",
   "main": "electron/main.cjs",
