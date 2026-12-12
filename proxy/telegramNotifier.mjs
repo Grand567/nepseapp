@@ -2084,7 +2084,7 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
     }
 
     const compName = stockUniverseMap[sym]?.name || sym;
-    const sector = stockUniverseMap[sym]?.sector || 'NEPSE Equities';
+    let sector = stockUniverseMap[sym]?.sector || 'NEPSE Equities';
     const ltp = Number(hist[0].closePrice || hist[0].ltp || 0);
 
     // Multi-Session Broker Flow (1D, 5D & 20D) + Multi-Timeframe VWAP
@@ -2127,6 +2127,40 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
       if (fs.existsSync(fundPath)) {
         const fundAll = JSON.parse(fs.readFileSync(fundPath, 'utf8'));
         fundamentals = fundAll?.[sym] || null;
+      }
+    } catch (_) {}
+    if (fundamentals?.sector && (!sector || sector === 'NEPSE Equities' || sector === 'Unknown')) {
+      sector = fundamentals.sector;
+    }
+
+    // Compute Watchlist Priority Rank among qualifying Standby picks when FastGate is defensive
+    let standbyRank = null;
+    try {
+      const topPool = Array.isArray(dotSnapshot?.topSignals) ? dotSnapshot.topSignals : [];
+      const ssdPool = Array.isArray(dotSnapshot?.ssdMomentumTop10) ? dotSnapshot.ssdMomentumTop10 : [];
+      const tierOrd = { 'A+': 3, A: 2, B: 1 };
+      const standbyMap = new Map();
+      for (const s of topPool) {
+        const sSym = String(s?.symbol || '').toUpperCase().trim();
+        if (!sSym) continue;
+        const t = String(s?.convictionTier || '');
+        const ssd = Number(s?.ssd?.ssdPct ?? 0);
+        if ((s?.stance === 'STRONG_BUY' && (t === 'A+' || t === 'A') && ssd >= 70) || (s?.stance === 'BUY_SETUP' && ssd >= 85)) {
+          standbyMap.set(sSym, { sym: sSym, tierRank: tierOrd[t] || 0, score: Number(s?.dotScore || 0), ssd });
+        }
+      }
+      for (const r of ssdPool) {
+        const sSym = String(r?.symbol || '').toUpperCase().trim();
+        if (sSym && !standbyMap.has(sSym) && Number(r?.ssdPct || 0) >= 85) {
+          standbyMap.set(sSym, { sym: sSym, tierRank: 0, score: Number(r?.dotScore || 0), ssd: Number(r?.ssdPct || 0) });
+        }
+      }
+      const ranked = Array.from(standbyMap.values()).sort(
+        (a, b) => (b.tierRank - a.tierRank) || (b.score - a.score) || (b.ssd - a.ssd)
+      );
+      const posIdx = ranked.findIndex((x) => x.sym === sym);
+      if (posIdx >= 0) {
+        standbyRank = { rank: posIdx + 1, total: ranked.length };
       }
     } catch (_) {}
 
@@ -2192,6 +2226,8 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
       corporateActions,
       nepseRet20Pct,
       userBuyPrice: options?.userBuyPrice ?? null,
+      userPositionSource: options?.userPositionSource || 'manual',
+      standbyRank,
       dotAudit,
       fastGate: options?.fastGate ?? dotSnapshot?.fastGate ?? null,
       ssdEntry,
@@ -5204,8 +5240,19 @@ export async function handleTelegramCommand(text, {
     const argParts = rawArg.split(/\s+/).filter(Boolean);
     const cleanSym = (argParts[0] || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     const parsedBuyPx = argParts[1] ? Number(String(argParts[1]).replace(/[^0-9.]/g, '')) : null;
-    const userBuyPrice = Number.isFinite(parsedBuyPx) && parsedBuyPx > 0 ? parsedBuyPx : null;
-    const res = await runStockDeepAnalysisAndDispatch(cleanSym, { chatId, userBuyPrice });
+    let userBuyPrice = Number.isFinite(parsedBuyPx) && parsedBuyPx > 0 ? parsedBuyPx : null;
+    let userPositionSource = 'manual';
+    if (!userBuyPrice && typeof onGetTrackedHoldings === 'function') {
+      try {
+        const tracked = (onGetTrackedHoldings() || []).find((h) => String(h?.symbol || '').toUpperCase().trim() === cleanSym);
+        const tb = Number(tracked?.buyPrice || 0);
+        if (Number.isFinite(tb) && tb > 0) {
+          userBuyPrice = tb;
+          userPositionSource = 'tracked';
+        }
+      } catch (_) {}
+    }
+    const res = await runStockDeepAnalysisAndDispatch(cleanSym, { chatId, userBuyPrice, userPositionSource });
     return res.telegramResult;
   }
 
@@ -5233,8 +5280,19 @@ export async function handleTelegramCommand(text, {
     const argParts = rawArg.split(/\s+/).filter(Boolean);
     const cleanSym = (argParts[0] || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     const parsedBuyPx = argParts[1] ? Number(String(argParts[1]).replace(/[^0-9.]/g, '')) : null;
-    const userBuyPrice = Number.isFinite(parsedBuyPx) && parsedBuyPx > 0 ? parsedBuyPx : null;
-    const res = await runStockDeepAnalysisAndDispatch(cleanSym, { chatId, userBuyPrice });
+    let userBuyPrice = Number.isFinite(parsedBuyPx) && parsedBuyPx > 0 ? parsedBuyPx : null;
+    let userPositionSource = 'manual';
+    if (!userBuyPrice && typeof onGetTrackedHoldings === 'function') {
+      try {
+        const tracked = (onGetTrackedHoldings() || []).find((h) => String(h?.symbol || '').toUpperCase().trim() === cleanSym);
+        const tb = Number(tracked?.buyPrice || 0);
+        if (Number.isFinite(tb) && tb > 0) {
+          userBuyPrice = tb;
+          userPositionSource = 'tracked';
+        }
+      } catch (_) {}
+    }
+    const res = await runStockDeepAnalysisAndDispatch(cleanSym, { chatId, userBuyPrice, userPositionSource });
     return res.telegramResult;
   }
 

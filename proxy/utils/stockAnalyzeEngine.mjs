@@ -153,6 +153,8 @@ export function buildStockDeepAnalysis({
   corporateActions = [],
   nepseRet20Pct = null,
   userBuyPrice = null,
+  userPositionSource = 'manual',
+  standbyRank = null,
   dotAudit = null,
   fastGate = null,
   ssdEntry = null,
@@ -551,7 +553,7 @@ export function buildStockDeepAnalysis({
     } else if (netPnlPct >= 5) {
       positionCall = `🟢 IN PROFIT — HOLD (Trail arms @ Rs. ${fmt(trailArmPrice, 1)})`;
     }
-    userPosition = { buyPrice: +buyPx.toFixed(2), grossPnlPct, netPnlPct, positionCall };
+    userPosition = { buyPrice: +buyPx.toFixed(2), source: userPositionSource === 'tracked' ? 'tracked' : 'manual', grossPnlPct, netPnlPct, positionCall };
   }
 
   // Fix #5: Capital-capped 1% risk position sizing
@@ -585,6 +587,7 @@ export function buildStockDeepAnalysis({
     price: { ltp, open, high, low, prevClose, pChange, volume, turnover, avgVol20, avgTurnover20, rvol, ema20: round(ema20, 2), ema50: ema50 !== null ? round(ema50, 2) : null, ema200: ema200 !== null ? round(ema200, 2) : null, distFromEmaPct, high52w, low52w, distFrom52wHighPct, stockRet20Pct, rsVsNepse20Pct, trendStructure, minClose20, maxClose20, closeBasePct, baseCategory, pocPrice, pocBinSize, pocDistPct, clvPct, wickPct, structuralFloor },
     fastGate: fg,
     userPosition,
+    standbyRank: (standbyRank && Number(standbyRank.rank) > 0 && Number(standbyRank.total) > 0) ? standbyRank : null,
     fundamentalRiskFlags,
     bookCloseAlert,
     validated: {
@@ -682,11 +685,15 @@ export function formatStockDeepAnalysisTelegramHtml(a) {
     `📌 <b>OVERALL VERDICT:</b> ${v.overallEmoji || '⚪'} <b>${escapeAnalyzeHtml(v.overallCall || 'WATCH')}</b> <i>(${escapeAnalyzeHtml(v.overallTier || 'Tier 4')})</i>`,
     `• <b>New Buyers:</b> ${escapeAnalyzeHtml(v.newBuyerCall || 'WAIT')} | <b>Existing Holders:</b> ${escapeAnalyzeHtml(v.holderCall || 'HOLD')}`,
   );
+  if (a.standbyRank && (v.verdictCode === 'STANDBY_CASH_GATE' || v.verdictCode === 'STANDBY_CHOP_GATE')) {
+    lines.push(`• <b>Watchlist Priority:</b> <b>#${a.standbyRank.rank} of ${a.standbyRank.total}</b> Qualifying Standby Picks`);
+  }
   if (a.userPosition) {
     const up = a.userPosition;
     const netSign = up.netPnlPct >= 0 ? '+' : '';
+    const srcTag = up.source === 'tracked' ? 'Tracked @ ' : 'Buy ';
     lines.push(
-      `💼 <b>YOUR POSITION (Buy Rs. ${fmt(up.buyPrice, 1)}):</b> Net P&amp;L <b>${netSign}${fmt(up.netPnlPct, 2)}%</b> <i>(after fees + 7.5% CGT)</i>`,
+      `💼 <b>YOUR POSITION (${srcTag}Rs. ${fmt(up.buyPrice, 1)}):</b> Net P&amp;L <b>${netSign}${fmt(up.netPnlPct, 2)}%</b> <i>(after fees + 7.5% CGT)</i>`,
       `• <b>Call:</b> ${escapeAnalyzeHtml(up.positionCall)}`,
     );
   }
