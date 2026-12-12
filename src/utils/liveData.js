@@ -2061,7 +2061,7 @@ export async function fetchPriceHistory(symbol, days = 365) {
   // 2. Fetch fresh real historical records from backend (with automatic fallback to Render proxy)
   try {
     const proxySym = isNepseOrIndex ? 'NEPSE' : symKey;
-    const res = await fetchFromBackend(`/api/price-history/${encodeURIComponent(proxySym)}?length=${days}`, 7500);
+    const res = await fetchFromBackend(`/api/price-history/${encodeURIComponent(proxySym)}?length=${days}`, 15000);
     if (res && res.success && Array.isArray(res.data) && res.data.length > 0) {
       const mapped = res.data.map(d => ({
         date: d.date,

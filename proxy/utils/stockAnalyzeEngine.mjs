@@ -392,6 +392,45 @@ export function buildStockDeepAnalysis({
     verdictReason += ` ⚠️ <b>Promoter Lock-In Cliff:</b> unlocks ${lockin.expiryDate} (${lockin.daysUntil >= 0 ? `in ${lockin.daysUntil}d` : `${Math.abs(lockin.daysUntil)}d ago`}).`;
   }
 
+  // Definite Overall Action Tier (STRONG BUY / BUY / HOLD / STANDBY / WATCH / EXIT / AVOID)
+  let overallCall = 'HOLD / WATCH';
+  let overallTier = 'Tier 4';
+  let overallEmoji = '⚪';
+  let newBuyerCall = 'WAIT (No Validated Edge)';
+  let holderCall = `HOLD with Stop Rs. ${fmt(stopPrice, 1)}`;
+
+  if (verdictCode === 'STRONG_BUY_5') {
+    overallCall = 'STRONG BUY';
+    overallTier = 'Tier 1';
+    overallEmoji = '🟢';
+    newBuyerCall = `BUY ≤ Rs. ${fmt(chaseCapPrice, 1)}`;
+    holderCall = `HOLD / TRAIL (SL Rs. ${fmt(stopPrice, 1)})`;
+  } else if (verdictCode === 'HIGH_DEMAND_BUY_8' || verdictCode === 'CLEAN_SSD_20D_9') {
+    overallCall = 'BUY';
+    overallTier = 'Tier 2';
+    overallEmoji = '🟢';
+    newBuyerCall = `BUY ≤ Rs. ${fmt(chaseCapPrice, 1)}`;
+    holderCall = verdictCode === 'CLEAN_SSD_20D_9' ? 'HOLD (20-Session Track)' : `HOLD / TRAIL (SL Rs. ${fmt(stopPrice, 1)})`;
+  } else if (verdictCode === 'STANDBY_CASH_GATE' || verdictCode === 'STANDBY_CHOP_GATE') {
+    overallCall = 'HOLD / STANDBY';
+    overallTier = 'Tier 3';
+    overallEmoji = '🟡';
+    newBuyerCall = fg.exposure === 0 ? 'WAIT (Cash Gate 0%)' : 'WAIT (Needs RISK-ON 100%)';
+    holderCall = `HOLD (Hard SL Rs. ${fmt(stopPrice, 1)})`;
+  } else if (verdictCode === 'AVOID_DUMP_TRAP') {
+    overallCall = (dotStance === 'EXIT_DISTRIBUTION' || dotAudit?.isTrapSpike || isSevereDumping) ? 'EXIT' : 'AVOID';
+    overallTier = 'Tier 5';
+    overallEmoji = '🔴';
+    newBuyerCall = 'DO NOT BUY';
+    holderCall = 'EXIT / BOOK OUT';
+  } else if (verdictCode === 'AVOID_ILLIQUID') {
+    overallCall = 'AVOID';
+    overallTier = 'Tier 5';
+    overallEmoji = '🔴';
+    newBuyerCall = 'DO NOT BUY (Illiquid)';
+    holderCall = 'TRIM ON BOUNCE / EXIT';
+  }
+
   // Fix #5: Capital-capped 1% risk position sizing
   const refStopForSizing = planMode === 'SSD_20D' ? +(ltp * 0.91).toFixed(1) : stopPrice;
   const sizing1L = computeCappedPositionSize({ portfolioNpr: 100_000, riskFraction: 0.01, entryPrice: ltp, stopPrice: refStopForSizing });
@@ -425,6 +464,11 @@ export function buildStockDeepAnalysis({
     validated: {
       verdictCode,
       verdictBadge,
+      overallCall,
+      overallTier,
+      overallEmoji,
+      newBuyerCall,
+      holderCall,
       verdictReason,
       calibratedStatsStr,
       dotStance,
@@ -508,6 +552,9 @@ export function formatStockDeepAnalysisTelegramHtml(a) {
 
   lines.push(
     `━━━━━━━━━━━━━━━━━━━━━━━━━━`,
+    `📌 <b>OVERALL VERDICT:</b> ${v.overallEmoji || '⚪'} <b>${escapeAnalyzeHtml(v.overallCall || 'WATCH')}</b> <i>(${escapeAnalyzeHtml(v.overallTier || 'Tier 4')})</i>`,
+    `• <b>New Buyers:</b> ${escapeAnalyzeHtml(v.newBuyerCall || 'WAIT')} | <b>Existing Holders:</b> ${escapeAnalyzeHtml(v.holderCall || 'HOLD')}`,
+    ``,
     `⚖️ <b>1. VALIDATED VERDICT &amp; CALIBRATED EDGE:</b>`,
     v.verdictBadge,
     `• <b>Stack Status:</b> Dots <b>${escapeAnalyzeHtml(v.dotStance)}</b> (Tier ${escapeAnalyzeHtml(v.dotTier)}, ${v.dotScore}/100) | <b>S_SD:</b> ${v.ssdPct !== null ? `${fmt(v.ssdPct, 1)}%` : 'N/A'}${v.ssdTop10Rank ? ` (#${v.ssdTop10Rank} Clean Top-10)` : ''}`,

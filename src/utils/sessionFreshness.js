@@ -26,8 +26,8 @@ export function isCachedPriceHistoryFresh(cachedHistory, expectedMinDate = getEx
   if (!/^\d{4}-\d{2}-\d{2}$/.test(lastCachedDate)) return false;
   if (expectedMinDate && lastCachedDate < expectedMinDate) return false;
 
-  // Reject caches with a >12-day calendar gap in the recent tail (e.g. 2026-10-30 -> 2026-12-11)
-  const tailStart = Math.max(0, cachedHistory.length - 10);
+  // Reject caches with a >12-day calendar gap anywhere in the last 60 candles (~3 months)
+  const tailStart = Math.max(0, cachedHistory.length - 60);
   for (let i = tailStart + 1; i < cachedHistory.length; i++) {
     const prevStr = String(cachedHistory[i - 1]?.date || '').slice(0, 10);
     const currStr = String(cachedHistory[i]?.date || '').slice(0, 10);

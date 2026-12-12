@@ -259,9 +259,9 @@ for (const [sym, analysis] of Object.entries(bundledBrokerMap)) {
   brokerDataCache.set(symU, analysis);
 }
 
-// Storage key prefixes
-const HIST_LS_PREFIX_PRIMARY  = 'nepse_hist_prices_';
-const HIST_LS_PREFIX_FALLBACK = 'nepse_hist_';
+// Storage key prefixes (v3 invalidates pre-fix Nov-Dec gapped WebView caches automatically)
+const HIST_LS_PREFIX_PRIMARY  = 'nepse_hist_prices_v3_';
+const HIST_LS_PREFIX_FALLBACK = 'nepse_hist_prices_v3_';
 const HIST_LRU_KEY            = 'nepse_hist_lru_ring';
 const HIST_LRU_MAX            = 20;
 
