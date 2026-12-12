@@ -16,7 +16,7 @@ import { NEPSE_UNIVERSE } from '../data/nepseUniverse.js';
 import { VERIFIED_DIVIDEND_DATABASE } from '../data/nepseDividends.js';
 import { calculateEMA, calculateMACD, calculateRSI } from './indicators.js';
 import { getDetailedMarketStatus, getLastValidTradingDay, formatNptDateIso, clearDynamicMarketHalt, isNepseTradingDay, setLiveMarketOverride, clearLiveMarketOverride, generateTradingDaysSequence, latestTradingSession, getNptMinutesOfDay, isMarketOpen } from './nepseCalendar.js';
-import { getExpectedSessionDate, extractPayloadDate, isSessionPayloadFresh, pickNewestIndicesPayload } from './sessionFreshness.js';
+import { getExpectedSessionDate, extractPayloadDate, isSessionPayloadFresh, pickNewestIndicesPayload, isCachedPriceHistoryFresh } from './sessionFreshness.js';
 import { adjustPricesForCorporateActions, aggregateToWeeklyCandles, classifyLiquidity } from './priceAdjustment.js'; // C1 C2 C3
 import { idbGet, idbSet } from './indexedDb.js';
 import { getProxyBase, setLocalProxyState } from './proxyBase.js';
@@ -2014,13 +2014,13 @@ export async function fetchPriceHistory(symbol, days = 365) {
   };
 
   // 1. Check local persistent cache of real historical candles (IDB-aware async read)
-  // Only short-circuit if cached history reaches expected session date (prevents frozen baseline e.g. 2026-11-05!)
+  // Check freshness & continuity on cachedHistory BEFORE appendTodayIfMissing so a stale
+  // baseline (e.g. ending 2026-10-30) cannot be masked by appending today's single candle.
   const cachedHistory = await getCachedRealPriceHistoryAsync(symKey);
   if (cachedHistory && cachedHistory.length >= Math.min(days, 20)) {
-    const full = appendTodayIfMissing(cachedHistory);
-    const lastCandleDate = String(full[full.length - 1]?.date || '').slice(0, 10);
     const expectedMinDate = getExpectedSessionDate();
-    if (!expectedMinDate || (lastCandleDate && lastCandleDate >= expectedMinDate)) {
+    if (isCachedPriceHistoryFresh(cachedHistory, expectedMinDate)) {
+      const full = appendTodayIfMissing(cachedHistory);
       full.isRealData = true;
       full.dataSource = 'nepse_cached_real_fast';
       return full;
