@@ -11,7 +11,15 @@ test('Sync & Authentication Architecture Suite', async (t) => {
     assert.strictEqual(isAllowedOrigin('http://127.0.0.1:5000'), true);
     assert.strictEqual(isAllowedOrigin('https://drabyashree-nepse-hub.onrender.com'), true);
     assert.strictEqual(isAllowedOrigin('ionic://localhost'), true);
-    // Malicious external origins rejected
+    // Authentic Vercel production & preview deployments
+    assert.strictEqual(isAllowedOrigin('https://drabyashree-nepse.vercel.app'), true);
+    assert.strictEqual(isAllowedOrigin('https://drabyashree-nepse-b281ei3ye-grand567s-projects.vercel.app'), true);
+    assert.strictEqual(isAllowedOrigin('https://drabyashree-nepse-hub6936-git-main-grand567s-projects.vercel.app'), true);
+    assert.strictEqual(isAllowedOrigin('https://nepse-hub-abc123-grand567s-projects.vercel.app'), true);
+    // Malicious / untrusted external origins rejected
+    assert.strictEqual(isAllowedOrigin('https://nepse-app.vercel.app'), false);
+    assert.strictEqual(isAllowedOrigin('https://nepse-app-b281ei3ye-grand567s-projects.vercel.app'), false);
+    assert.strictEqual(isAllowedOrigin('https://drabyashree-nepse-b281ei3ye-evil.vercel.app'), false);
     assert.strictEqual(isAllowedOrigin('https://evil-site.com'), false);
     assert.strictEqual(isAllowedOrigin('http://hacker.com'), false);
   });
