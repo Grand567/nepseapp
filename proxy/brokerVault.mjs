@@ -12,6 +12,7 @@ import { fetchWithRetryBackoff } from './utils/retryHelper.mjs';
 import { deduplicateFloorsheetContracts } from './utils/floorsheetDeduplicator.mjs';
 import { recordScraperMetric } from './utils/monitoringService.mjs';
 import { isNepseTradingDay, formatNptDateIso } from '../src/utils/nepseCalendar.js';
+import { isPureNepseEquity } from '../src/utils/nepseEquityFilter.js';
 import { parseValidBrokerId } from './utils/liveSyncGuard.mjs';
 import { 
   fetchFloorsheetFromCloud, 
@@ -2300,43 +2301,44 @@ export function aggregateMarketFloorsheet(trades, dateStr = '', options = {}) {
     };
 
     const enrichedScrips = scripsArr.map(enrichCumulativeHolding);
+    const equityScrips = enrichedScrips.filter(s => isPureNepseEquity(s.symbol));
 
-    const topAccumulation = [...enrichedScrips]
+    const topAccumulation = equityScrips
       .filter(s => s.net > 0)
       .sort((x, y) => y.net - x.net)
       .slice(0, 10);
 
-    const topDistribution = [...enrichedScrips]
+    const topDistribution = equityScrips
       .filter(s => s.net < 0)
       .sort((x, y) => x.net - y.net)
       .slice(0, 10);
 
-    const topByNetQty = [...enrichedScrips]
+    const topByNetQty = equityScrips
       .filter(s => s.netQty > 0)
       .sort((x, y) => y.netQty - x.netQty)
       .slice(0, 10);
 
-    const topByGrossBuyAmt = [...enrichedScrips]
+    const topByGrossBuyAmt = equityScrips
       .filter(s => s.buyAmount > 0)
       .sort((x, y) => y.buyAmount - x.buyAmount)
       .slice(0, 10);
 
-    const topByGrossBuyQty = [...enrichedScrips]
+    const topByGrossBuyQty = equityScrips
       .filter(s => s.buyQty > 0)
       .sort((x, y) => y.buyQty - x.buyQty)
       .slice(0, 10);
 
-    const topDistByNetQty = [...enrichedScrips]
+    const topDistByNetQty = equityScrips
       .filter(s => s.netQty < 0)
       .sort((x, y) => x.netQty - y.netQty)
       .slice(0, 10);
 
-    const topDistByGrossSellAmt = [...enrichedScrips]
+    const topDistByGrossSellAmt = equityScrips
       .filter(s => s.sellAmount > 0)
       .sort((x, y) => y.sellAmount - x.sellAmount)
       .slice(0, 10);
 
-    const topDistByGrossSellQty = [...enrichedScrips]
+    const topDistByGrossSellQty = equityScrips
       .filter(s => s.sellQty > 0)
       .sort((x, y) => y.sellQty - x.sellQty)
       .slice(0, 10);

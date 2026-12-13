@@ -38,7 +38,7 @@ import {
   gateEmpiricalDotSymbolResponse,
   gateEmpiricalDotsTracker,
 } from './utils/proSignalGate.mjs';
-import radarRouter, { warmDualTierCache } from './routes/radarRoutes.js';
+import radarRouter, { warmDualTierCache, warmFlowchartV3Cache } from './routes/radarRoutes.js';
 import aiGuruRouter from './routes/aiGuruRoutes.mjs';
 import floorsheetHubRouter, { broadcastSseContracts } from './routes/floorsheetHubRoutes.mjs';
 import stockTelemetryRouter from './routes/stockTelemetryRoutes.mjs';
@@ -144,7 +144,7 @@ import {
   revokeServerLicenseStatus
 } from './utils/licenseServerEngine.mjs';
 import { assembleScripDossier, buildAgentAnalysisPrompt } from './agentTools.mjs';
-import { fetchLiveCompanyFundamentals } from './utils/liveFundamentalsFetcher.mjs';
+import { fetchLiveCompanyFundamentals, fetchDeepCompanyQuarterlyReport, mapSqliteFundamentalsRow, buildQuarterlyReportPayload, upsertQuarterlyHistoryRow, getQuarterlyHistoryRows } from './utils/liveFundamentalsFetcher.mjs';
 import { getDetailedMarketStatus, isNepseWeekend, isNepsePublicHoliday, isNepseTradingDay, formatNptDateIso, setLiveMarketOverride, generateTradingDaysSequence, getLastValidTradingDay, isMarketOpen, latestTradingSession, tradingDayWindow, getAppNow, setAppFakeNow, getNptMinutesOfDay } from '../src/utils/nepseCalendar.js';
 import { getKathmanduTradingStatus } from './utils/kathmanduTime.mjs';
 import { 
@@ -4449,8 +4449,8 @@ app.get('/api/mero/stock-details/:symbol', async (req, res) => {
     });
     res.json({ success: true, data: details });
   } catch (err) {
+    const sym = (req.params.symbol || '').toUpperCase().trim();
     try {
-      const sym = (req.params.symbol || '').toUpperCase().trim();
       const fund = db.prepare('SELECT * FROM scrip_fundamentals WHERE symbol = ?').get(sym);
       const st = db.prepare('SELECT * FROM daily_stock_summary WHERE symbol = ? ORDER BY trade_date DESC LIMIT 1').get(sym);
       if (fund || st) {
@@ -4470,7 +4470,7 @@ app.get('/api/mero/stock-details/:symbol', async (req, res) => {
         return res.json({ success: true, data: details });
       }
     } catch (_) {}
-    res.status(500).json({ success: false, error: err.message });
+    return res.json({ success: false, unavailable: true, data: stockMap?.[sym] || null, error: err.message });
   }
 });
 
@@ -5238,17 +5238,20 @@ app.get(['/api/ledger/5day-history', '/api/ledger/4day-history'], (req, res) => 
   }
 });
 
-app.get('/api/ledger/live-today', (req, res) => {
+app.get('/api/ledger/live-today', async (req, res) => {
   try {
     let session = readLiveTodaySession();
-    const todayIso = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kathmandu' });
+    const todayIso = getNptDateIso();
+    const detailedStatus = getDetailedMarketStatus();
     if (!session || session.session_date !== todayIso || !session.stock_count) {
-      session = initLiveTodaySession(todayIso);
+      if (!session || session.session_date !== todayIso) {
+        session = initLiveTodaySession(todayIso);
+      }
       try {
         const rows = db.prepare(`
           SELECT symbol, close_price as ltp, high_price as high, low_price as low, open_price as open, total_volume as volume, total_turnover as turnover
           FROM daily_stock_summary
-          WHERE trade_date = ?
+          WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0
         `).all(todayIso);
         if (Array.isArray(rows) && rows.length > 0) {
           for (const r of rows) {
@@ -5257,6 +5260,62 @@ app.get('/api/ledger/live-today', (req, res) => {
           session = readLiveTodaySession();
         }
       } catch (_) {}
+
+      if (!session?.stock_count) {
+        try {
+          const tickStream = readTodayTickStream();
+          const tickEntries = tickStream?.session_date === todayIso ? Object.entries(tickStream?.ticks || {}) : [];
+          if (tickEntries.length > 0) {
+            for (const [sym, t] of tickEntries) {
+              updateLiveScripTick(t?.symbol || sym, {
+                ltp: Number(t?.ltp ?? t?.close ?? 0),
+                open: Number(t?.open ?? t?.ltp ?? 0),
+                high: Number(t?.high ?? t?.ltp ?? 0),
+                low: Number(t?.low ?? t?.ltp ?? 0),
+                volume: Number(t?.volume ?? 0),
+                turnover: Number(t?.turnover ?? 0),
+                pChange: Number(t?.pChange ?? 0)
+              });
+            }
+            session = readLiveTodaySession();
+          }
+        } catch (_) {}
+      }
+
+      if (!session?.stock_count) {
+        try {
+          let liveRows = getCache('today-prices');
+          if ((!Array.isArray(liveRows) || liveRows.length === 0) && detailedStatus?.isOpen) {
+            const market = await nepseManager.getLiveOrClosingMarket();
+            if (market && Array.isArray(market.data) && market.data.length > 0) {
+              const staleSnapshot = isStaleMarketSnapshot(market.data, todayIso);
+              liveRows = market.data.map(item => reconcileLiveQuoteRow(item, {
+                todayIso,
+                isMarketOpen: true,
+                resetUntradedPriorSession: !staleSnapshot
+              }));
+            }
+          }
+          if (Array.isArray(liveRows) && liveRows.length > 0) {
+            for (const r of liveRows) {
+              if (!r?.symbol) continue;
+              updateLiveScripTick(r.symbol, {
+                ltp: Number(r.ltp ?? 0),
+                open: Number(r.open ?? r.ltp ?? 0),
+                high: Number(r.high ?? r.ltp ?? 0),
+                low: Number(r.low ?? r.ltp ?? 0),
+                volume: Number(r.volume ?? 0),
+                turnover: Number(r.turnover ?? 0),
+                pChange: Number(r.pChange ?? 0)
+              });
+            }
+            session = readLiveTodaySession();
+          }
+        } catch (_) {}
+      }
+    }
+    if (session) {
+      session.market_status = detailedStatus?.session || (detailedStatus?.isOpen ? 'CONTINUOUS' : 'CLOSED');
     }
     return res.json(session);
   } catch (err) {
@@ -5370,7 +5429,7 @@ app.get('/api/today/static-analytics', (req, res) => {
     if (symbol) {
       const scripData = analytics.scrips?.[symbol];
       if (!scripData) {
-        return res.status(404).json({ success: false, error: `Scrip ${symbol} not found in static analytics sub-file` });
+        return res.json({ success: false, unavailable: true, data: null, error: `Scrip ${symbol} not found in static analytics sub-file` });
       }
       return res.json({
         success: true,
@@ -5396,7 +5455,14 @@ app.get('/api/today/ticks', (req, res) => {
     if (symbol) {
       const scripTick = tickStream.ticks?.[symbol];
       if (!scripTick) {
-        return res.status(404).json({ success: false, error: `No live ticks found for ${symbol} today` });
+        return res.json({
+          success: false,
+          unavailable: true,
+          session_date: tickStream.session_date,
+          last_tick_timestamp_npt: tickStream.last_tick_timestamp_npt,
+          data: null,
+          error: `No live ticks found for ${symbol} today`
+        });
       }
       return res.json({
         success: true,
@@ -8825,14 +8891,15 @@ export function aggregateBrokerMatrixFromLedger({ targetDate = '', days = 1, fro
         }
       }
 
-      b.topAccumulation = [...b.scrips].filter(s => s.netFlow > 0).sort((x, y) => y.netFlow - x.netFlow).slice(0, 10);
-      b.topDistribution = [...b.scrips].filter(s => s.netFlow < 0).sort((x, y) => x.netFlow - y.netFlow).slice(0, 10);
-      b.topByNetQty = [...b.scrips].filter(s => s.netQty > 0).sort((x, y) => y.netQty - x.netQty).slice(0, 10);
-      b.topDistByNetQty = [...b.scrips].filter(s => s.netQty < 0).sort((x, y) => x.netQty - y.netQty).slice(0, 10);
-      b.topByGrossBuyAmt = [...b.scrips].filter(s => s.buyAmount > 0).sort((x, y) => y.buyAmount - x.buyAmount).slice(0, 10);
-      b.topByGrossBuyQty = [...b.scrips].filter(s => s.buyQty > 0).sort((x, y) => y.buyQty - x.buyQty).slice(0, 10);
-      b.topDistByGrossSellAmt = [...b.scrips].filter(s => s.sellAmount > 0).sort((x, y) => y.sellAmount - x.sellAmount).slice(0, 10);
-      b.topDistByGrossSellQty = [...b.scrips].filter(s => s.sellQty > 0).sort((x, y) => y.sellQty - x.sellQty).slice(0, 10);
+      const equityScrips = b.scrips.filter(s => isPureNepseEquity(s.symbol));
+      b.topAccumulation = equityScrips.filter(s => s.netFlow > 0).sort((x, y) => y.netFlow - x.netFlow).slice(0, 10);
+      b.topDistribution = equityScrips.filter(s => s.netFlow < 0).sort((x, y) => x.netFlow - y.netFlow).slice(0, 10);
+      b.topByNetQty = equityScrips.filter(s => s.netQty > 0).sort((x, y) => y.netQty - x.netQty).slice(0, 10);
+      b.topDistByNetQty = equityScrips.filter(s => s.netQty < 0).sort((x, y) => x.netQty - y.netQty).slice(0, 10);
+      b.topByGrossBuyAmt = equityScrips.filter(s => s.buyAmount > 0).sort((x, y) => y.buyAmount - x.buyAmount).slice(0, 10);
+      b.topByGrossBuyQty = equityScrips.filter(s => s.buyQty > 0).sort((x, y) => y.buyQty - x.buyQty).slice(0, 10);
+      b.topDistByGrossSellAmt = equityScrips.filter(s => s.sellAmount > 0).sort((x, y) => y.sellAmount - x.sellAmount).slice(0, 10);
+      b.topDistByGrossSellQty = equityScrips.filter(s => s.sellQty > 0).sort((x, y) => y.sellQty - x.sellQty).slice(0, 10);
       b.totalTrades = Math.round((b.totalBuy + b.totalSell) / 120000) || 1;
       return b;
     }).sort((a, b) => b.netFlow - a.netFlow);
@@ -9390,7 +9457,7 @@ async function computeBrokerHeatmapPayload({ businessDate, fromDate, toDate, sec
   const heatmapStart = Date.now();
   const vaultResults = await Promise.all(
     scripsToFetch.map(async (sym) => {
-      const fast = getFastVaultSnapshot(sym, days);
+      const fast = (!businessDate && !fromDate && !toDate && !refresh) ? getFastVaultSnapshot(sym, days) : null;
       if (fast && (fast.brokers?.length > 0 || fast.topBuyers?.length > 0)) return fast;
       const remaining = Math.max(400, 3200 - (Date.now() - heatmapStart));
       return Promise.race([
@@ -16995,42 +17062,46 @@ app.post('/api/agent/analyze', async (req, res) => {
     // 2. Build anti-hallucination prompt embedded with computed indicators
     const prompt = buildAgentAnalysisPrompt(dossier, customQuery);
 
-    // 3. Invoke prioritized model cascade (Gemini 3.1 Pro → 3 Pro → 2.5 Pro → 2.0 Flash → 1.5 Pro)
+    // 3. Invoke prioritized model cascade within a bounded 2s budget so UI never stalls
     let aiResult = null;
-    let geminiErr = null;
+    const cascadeDeadline = Date.now() + 2000;
+    const withBudget = async (fn) => {
+      const remaining = cascadeDeadline - Date.now();
+      if (remaining <= 250) return null;
+      return Promise.race([
+        Promise.resolve().then(fn).catch(() => null),
+        new Promise((resolve) => setTimeout(() => resolve(null), remaining))
+      ]);
+    };
 
-    try {
-      aiResult = await callGemini(prompt, 'stock', clientApiKey || AI_KEYS.gemini, preferredModel);
-    } catch (err) {
-      geminiErr = err;
-      console.warn(`[POST /api/agent/analyze] Gemini cascade error: ${err.message}. Trying backup AI providers...`);
+    const effectiveGeminiKey = clientApiKey || AI_KEYS.gemini;
+    if (effectiveGeminiKey) {
+      try {
+        aiResult = await withBudget(() => callGemini(prompt, 'stock', effectiveGeminiKey, preferredModel));
+      } catch (err) {
+        console.warn(`[POST /api/agent/analyze] Gemini cascade error: ${err.message}. Trying backup AI providers...`);
+      }
     }
 
     // Backup 1: OpenRouter (Claude / Sonnet if key available)
-    if (!aiResult && AI_KEYS.openrouter) {
-      try {
-        aiResult = await callOpenRouter(prompt, 'stock', AI_KEYS.openrouter);
-      } catch (_) {}
+    if (!aiResult && AI_KEYS.openrouter && Date.now() < cascadeDeadline) {
+      aiResult = await withBudget(() => callOpenRouter(prompt, 'stock', AI_KEYS.openrouter));
     }
 
     // Backup 2: GLM-4
-    if (!aiResult && AI_KEYS.glm) {
-      try {
-        aiResult = await callGLM(prompt, 'glm-4-flash', AI_KEYS.glm);
-      } catch (_) {}
+    if (!aiResult && AI_KEYS.glm && Date.now() < cascadeDeadline) {
+      aiResult = await withBudget(() => callGLM(prompt, 'glm-4-flash', AI_KEYS.glm));
     }
 
     // Backup 3: Pollinations (only accept real LLM output, never generic markdown fallback)
-    if (!aiResult) {
-      try {
-        const pRes = await callPollinations(prompt, 'stock');
-        if (pRes && pRes.provider !== 'guru-quant-engine') {
-          const checkParsed = parseAIResponse(pRes.text, 'stock');
-          if (checkParsed.isJSON && checkParsed.parsed?.verdict) {
-            aiResult = pRes;
-          }
+    if (!aiResult && Date.now() < cascadeDeadline) {
+      const pRes = await withBudget(() => callPollinations(prompt, 'stock'));
+      if (pRes && pRes.provider !== 'guru-quant-engine') {
+        const checkParsed = parseAIResponse(pRes.text, 'stock');
+        if (checkParsed.isJSON && checkParsed.parsed?.verdict) {
+          aiResult = pRes;
         }
-      } catch (_) {}
+      }
     }
 
     const parsedAi = aiResult ? parseAIResponse(aiResult.text, 'stock') : { parsed: null, isJSON: false };
@@ -17052,21 +17123,21 @@ app.post('/api/agent/analyze', async (req, res) => {
           technicalPosture: `RSI(14) is ${dossier.technicals.rsi14}, MACD histogram is ${dossier.technicals.macd?.histogram}. Bollinger band squeeze: ${dossier.technicals.bollinger?.isSqueeze ? 'Active' : 'Inactive'}.`,
           smartMoneyFlow: `BCR3 buyer concentration is ${dossier.brokerFlow.bcr3BuyPct}% with ${dossier.brokerFlow.smartMoneyBias}.`,
           executionPlan: {
-            recommendedStrategy: dossier.executionPlan.stance === 'BREAKOUT' ? 'Breakout Momentum' : 'Pullback Dip Entry',
-            pullbackDipZone: dossier.executionPlan.pullbackZone.label,
-            breakoutTrigger: dossier.executionPlan.breakoutZone.label,
-            stopLoss: dossier.executionPlan.stopLoss.label,
-            target1: `${dossier.executionPlan.targets[0]?.label}: Rs. ${dossier.executionPlan.targets[0]?.price}`,
-            target2: `${dossier.executionPlan.targets[1]?.label}: Rs. ${dossier.executionPlan.targets[1]?.price}`,
+            recommendedStrategy: dossier.executionPlan?.stance === 'BREAKOUT' ? 'Breakout Momentum' : 'Pullback Dip Entry',
+            pullbackDipZone: dossier.executionPlan?.pullbackZone?.label || 'N/A',
+            breakoutTrigger: dossier.executionPlan?.breakoutZone?.label || 'N/A',
+            stopLoss: dossier.executionPlan?.stopLoss?.label || 'N/A',
+            target1: dossier.executionPlan?.targets?.[0] ? `${dossier.executionPlan.targets[0].label}: Rs. ${dossier.executionPlan.targets[0].price}` : 'N/A',
+            target2: dossier.executionPlan?.targets?.[1] ? `${dossier.executionPlan.targets[1].label}: Rs. ${dossier.executionPlan.targets[1].price}` : 'N/A',
             riskRewardRatio: '1 : 2.0+'
           },
           scenarios: {
-            bullishCase: `Sustained clearance above Rs. ${dossier.executionPlan.breakoutZone.pivot} with RVOL > 1.4x triggers target expansion to Rs. ${dossier.executionPlan.targets[0]?.price}.`,
-            baseCase: `Consolidation within support Rs. ${dossier.executionPlan.pullbackZone.low} – Rs. ${dossier.executionPlan.pullbackZone.high} offering optimal risk-reward accumulation.`,
-            bearishInvalidation: `Decisive daily close below stop-loss Rs. ${dossier.executionPlan.stopLoss.price} invalidates the swing setup.`
+            bullishCase: `Sustained clearance above Rs. ${dossier.executionPlan?.breakoutZone?.pivot ?? dossier.quote.ltp} with RVOL > 1.4x triggers target expansion to Rs. ${dossier.executionPlan?.targets?.[0]?.price ?? dossier.quote.circuitCeiling}.`,
+            baseCase: `Consolidation within support Rs. ${dossier.executionPlan?.pullbackZone?.low ?? dossier.quote.circuitFloor} – Rs. ${dossier.executionPlan?.pullbackZone?.high ?? dossier.quote.ltp} offering optimal risk-reward accumulation.`,
+            bearishInvalidation: `Decisive daily close below stop-loss Rs. ${dossier.executionPlan?.stopLoss?.price ?? dossier.quote.circuitFloor} invalidates the swing setup.`
           },
           t2SettlementRisk: `Session range is Rs. ${dossier.quote.circuitFloor} to Rs. ${dossier.quote.circuitCeiling}. Exercise caution against buying at ceiling due to T+2 delivery lockup.`,
-          nepaliSummary: `${rawSymbol} को लागि 20-EMA समर्थन Rs. ${dossier.technicals.ema20} मा छ। स्टप लस Rs. ${dossier.executionPlan.stopLoss.price} सुरक्षित राख्नुहोस्।`
+          nepaliSummary: `${rawSymbol} को लागि 20-EMA समर्थन Rs. ${dossier.technicals.ema20 ?? 'N/A'} मा छ। स्टप लस Rs. ${dossier.executionPlan?.stopLoss?.price ?? 'N/A'} सुरक्षित राख्नुहोस्।`
         },
         durationMs: Date.now() - startTime,
         timestamp: new Date().toISOString()
@@ -17396,64 +17467,33 @@ app.get('/api/company/:symbol/quarterly-reports', async (req, res) => {
   try {
     let baseDetail = null;
     try {
-      baseDetail = await fetchLiveCompanyFundamentals(sym);
+      baseDetail = await fetchDeepCompanyQuarterlyReport(sym);
     } catch (_) {}
+    if (!baseDetail || (baseDetail.eps == null && baseDetail.bookValue == null)) {
+      try {
+        baseDetail = await fetchLiveCompanyFundamentals(sym);
+      } catch (_) {}
+    }
 
     if (!baseDetail || (baseDetail.eps == null && baseDetail.bookValue == null)) {
       try {
         if (db) {
           const sf = db.prepare(`SELECT * FROM scrip_fundamentals WHERE UPPER(symbol) = ? LIMIT 1`).get(sym);
-          if (sf && (sf.eps_ttm != null || sf.bvps != null)) {
-            baseDetail = {
-              eps: sf.eps_ttm,
-              bookValue: sf.bvps,
-              paidUpCapital: sf.paid_up_capital_npr || null,
-              npl: sf.npl_pct,
-              roe: sf.eps_ttm && sf.bvps && sf.bvps > 0 ? +((sf.eps_ttm / sf.bvps) * 100).toFixed(2) : null,
-              fiscalYear: sf.fiscal_year || 'Latest Reported Period',
-              source: 'SQLite scrip_fundamentals'
-            };
-          }
+          const mapped = mapSqliteFundamentalsRow(sf);
+          if (mapped) baseDetail = mapped;
         }
       } catch (_) {}
     }
 
-    if (!baseDetail || (baseDetail.eps == null && baseDetail.bookValue == null)) {
-      const emptyResult = {
-        symbol: sym,
-        quarters: [],
-        latest: null,
-        isAuthenticOnly: true
-      };
-      return res.json({ success: true, data: emptyResult, message: `Quarterly filings pending for ${sym}` });
+    if (db && baseDetail) {
+      upsertQuarterlyHistoryRow(db, sym, baseDetail);
     }
-
-    const eps = baseDetail.eps != null ? Number(baseDetail.eps) : null;
-    const bv = baseDetail.bookValue != null ? Number(baseDetail.bookValue) : null;
-    const paidUp = baseDetail.paidUpCapital != null ? Number(baseDetail.paidUpCapital) : null;
-    const npl = baseDetail.npl != null ? Number(baseDetail.npl) : null;
-    const roe = baseDetail.roe != null ? Number(baseDetail.roe) : null;
-
-    const quarters = [
-      {
-        quarter: baseDetail.fiscalYear || baseDetail.quarter || 'Latest Reported Period',
-        eps,
-        netProfit: baseDetail.netProfit != null ? Number(baseDetail.netProfit) : (paidUp && eps ? +(paidUp * (eps / 100)).toFixed(1) : null),
-        netProfitCr: baseDetail.netProfitCr != null ? Number(baseDetail.netProfitCr) : (baseDetail.netProfit != null && Math.abs(Number(baseDetail.netProfit)) >= 1e7 ? +(Number(baseDetail.netProfit) / 1e7).toFixed(2) : (paidUp && eps ? +((paidUp * (eps / 100)) / 1e7).toFixed(2) : null)),
-        paidUp,
-        netWorth: bv,
-        npl,
-        roe,
-        source: baseDetail.source || 'Authentic NEPSE / Regulatory Disclosure'
-      }
-    ];
-
-    const result = {
-      symbol: sym,
-      quarters,
-      latest: quarters[0],
-      isAuthenticOnly: true
-    };
+    const storedHistory = db ? getQuarterlyHistoryRows(db, sym) : [];
+    const combinedEntries = baseDetail ? [baseDetail, ...storedHistory] : storedHistory;
+    const result = buildQuarterlyReportPayload(sym, combinedEntries);
+    if (!result.latest) {
+      return res.json({ success: true, data: result, message: `Quarterly filings pending for ${sym}` });
+    }
 
     setCache(cacheKey, result, 12 * 60 * 60 * 1000);
     return res.json({ success: true, data: result });
@@ -17563,6 +17603,10 @@ const server = app.listen(PORT, '0.0.0.0', () => {
         try {
           warmupStage = 'Restoring floorsheet vault & rebuilding hot cache';
           seedFromDiskVault();
+          if (!process.env.RENDER && !process.env.RENDER_EXTERNAL_URL) {
+            warmDualTierCache().catch(() => {});
+            warmFlowchartV3Cache().catch(() => {});
+          }
           await rebuildHotCache();
           if (global.gc) {
             try { global.gc(); } catch (_) {}
@@ -17637,6 +17681,7 @@ const server = app.listen(PORT, '0.0.0.0', () => {
           }, 100);
           setTimeout(() => {
             warmDualTierCache().catch(() => {});
+            warmFlowchartV3Cache().catch(() => {});
           }, 500);
         }
         // Inject dependencies so workers can run full-universe Entry/Exit Analyzer scan and live News/IPO alerts

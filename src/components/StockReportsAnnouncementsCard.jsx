@@ -10,6 +10,7 @@ export default function StockReportsAnnouncementsCard({ symbol = '', companyName
   const [newsFilter, setNewsFilter] = useState('all'); // 'all' | 'DIVIDEND' | 'RIGHT_SHARE' | 'BOOK_CLOSURE' | 'FINANCIAL'
   const [realNews, setRealNews] = useState([]);
   const [realReports, setRealReports] = useState([]);
+  const [qoqDelta, setQoqDelta] = useState(null);
   const [loadingNews, setLoadingNews] = useState(true);
   const [loadingReports, setLoadingReports] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -36,8 +37,14 @@ export default function StockReportsAnnouncementsCard({ symbol = '', companyName
       const data = rep?.data || rep;
       if (data && Array.isArray(data.quarters)) {
         setRealReports(data.quarters);
+        setQoqDelta(
+          data.qoqEpsDelta != null
+            ? { delta: data.qoqEpsDelta, pct: data.qoqEpsDeltaPct }
+            : null
+        );
       } else {
         setRealReports([]);
+        setQoqDelta(null);
       }
     } catch (_) {
       if (seq === reportsSeqRef.current) setRealReports([]);
@@ -171,13 +178,36 @@ export default function StockReportsAnnouncementsCard({ symbol = '', companyName
       if (!groups[fy]) groups[fy] = [];
       groups[fy].push({
         title: `${sym} ${quarterLabel} Financial Report${q.eps != null ? ` (EPS: Rs ${q.eps})` : ''}`,
-        date: q.reportDate || q.filingDate || 'Recently Filed',
+        date: q.reportDate || q.filingDate || 'Filing Date Pending',
         type: quarterLabel.includes('Q1') ? 'Q1' : (quarterLabel.includes('Q2') ? 'Q2' : (quarterLabel.includes('Q3') ? 'Q3' : (quarterLabel.includes('Q4') ? 'Q4' : 'Quarterly'))),
         eps: q.eps,
         netProfit: q.netProfit,
+        netProfitCr: q.netProfitCr,
         paidUp: q.paidUp,
         netWorth: q.netWorth,
+        pe: q.pe,
+        pbv: q.pbv,
+        roe: q.roe,
         npl: q.npl,
+        car: q.car,
+        distributableEps: q.distributableEps,
+        cdRatio: q.cdRatio,
+        costOfFunds: q.costOfFunds,
+        interestSpread: q.interestSpread,
+        impairmentCharge: q.impairmentCharge,
+        retainedEarnings: q.retainedEarnings,
+        reserves: q.reserves,
+        operatingIncome: q.operatingIncome,
+        electricitySales: q.electricitySales,
+        financialExpenses: q.financialExpenses,
+        nonOperatingGainPct: q.nonOperatingGainPct,
+        debtToEquity: q.debtToEquity,
+        interestCoverage: q.interestCoverage,
+        currentRatio: q.currentRatio,
+        hasPendingRightShare: q.hasPendingRightShare,
+        hasPromoterSellNotice: q.hasPromoterSellNotice,
+        healthGate: q.healthGate || null,
+        freshness: q.freshness || null,
         source: q.source || 'NEPSE Filing'
       });
     }
@@ -477,6 +507,27 @@ export default function StockReportsAnnouncementsCard({ symbol = '', companyName
             </div>
           )}
 
+          {qoqDelta && (
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '9px 14px',
+              borderRadius: 10,
+              background: qoqDelta.delta >= 0 ? 'rgba(16, 185, 129, 0.10)' : 'rgba(244, 63, 94, 0.10)',
+              border: `1px solid ${qoqDelta.delta >= 0 ? 'rgba(16, 185, 129, 0.3)' : 'rgba(244, 63, 94, 0.3)'}`,
+              fontSize: 12,
+              fontWeight: 700,
+              color: qoqDelta.delta >= 0 ? '#34d399' : '#fb7185'
+            }}>
+              <span>Quarter-on-Quarter EPS Change ({realReports.length} periods tracked)</span>
+              <span>
+                {qoqDelta.delta >= 0 ? '+' : ''}Rs. {qoqDelta.delta}
+                {qoqDelta.pct != null ? ` (${qoqDelta.pct >= 0 ? '+' : ''}${qoqDelta.pct}%)` : ''}
+              </span>
+            </div>
+          )}
+
           {reportYears.length === 0 && !loadingReports ? (
             <div style={{
               background: '#111827',
@@ -506,61 +557,132 @@ export default function StockReportsAnnouncementsCard({ symbol = '', companyName
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {yr.reports.map((r, rIdx) => (
-                  <div
-                    key={rIdx}
-                    style={{
-                      background: '#111827',
-                      border: '1px solid rgba(255, 255, 255, 0.08)',
-                      borderRadius: 12,
-                      padding: '12px 16px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 12,
-                      cursor: 'pointer',
-                      transition: 'border-color 0.15s ease'
-                    }}
-                    onClick={() => {
-                      openExternalUrl(`https://nepalstock.com.np/company/detail/${sym}`);
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
-                      <div style={{
-                        width: 34, height: 34, borderRadius: 8,
-                        background: 'rgba(56, 189, 248, 0.12)',
-                        border: '1px solid rgba(56, 189, 248, 0.25)',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        flexShrink: 0
-                      }}>
-                        <FileText style={{ width: 16, height: 16, color: '#38bdf8' }} />
+                {yr.reports.map((r, rIdx) => {
+                  const metrics = [
+                    r.eps != null ? { label: 'EPS (Annualized)', value: `Rs. ${r.eps}`, accent: '#34d399' } : null,
+                    r.distributableEps != null ? { label: 'Distributable EPS', value: `Rs. ${r.distributableEps}`, accent: '#6ee7b7' } : null,
+                    r.netProfitCr != null
+                      ? { label: 'Net Profit (Est.)', value: `Rs. ${r.netProfitCr} Cr`, accent: '#38bdf8' }
+                      : (r.netProfit != null ? { label: 'Net Profit (Est.)', value: `Rs. ${(r.netProfit / 1e5).toFixed(2)} L`, accent: '#38bdf8' } : null),
+                    r.paidUp != null ? { label: 'Paid-Up Capital', value: `Rs. ${(r.paidUp / 1e7).toFixed(2)} Cr`, accent: '#cbd5e1' } : null,
+                    r.netWorth != null ? { label: 'Book Value (BVPS)', value: `Rs. ${r.netWorth}`, accent: '#38bdf8' } : null,
+                    r.roe != null ? { label: 'ROE', value: `${r.roe}%`, accent: r.roe >= 12 ? '#34d399' : '#fbbf24' } : null,
+                    r.pe != null ? { label: 'P/E Ratio', value: `${r.pe}x`, accent: '#cbd5e1' } : null,
+                    r.pbv != null ? { label: 'P/B Ratio', value: `${r.pbv}x`, accent: '#cbd5e1' } : null,
+                    r.npl != null ? { label: 'NPL %', value: `${r.npl}%`, accent: r.npl > 4 ? '#f87171' : '#fbbf24' } : null,
+                    r.car != null ? { label: 'CAR %', value: `${r.car}%`, accent: r.car >= 11 ? '#34d399' : '#f87171' } : null,
+                    r.cdRatio != null ? { label: 'CD Ratio', value: `${r.cdRatio}%`, accent: r.cdRatio <= 89.5 ? '#38bdf8' : '#f87171' } : null,
+                    r.costOfFunds != null ? { label: 'Cost of Funds', value: `${r.costOfFunds}%`, accent: '#cbd5e1' } : null,
+                    r.interestSpread != null ? { label: 'Interest Spread', value: `${r.interestSpread}%`, accent: '#cbd5e1' } : null,
+                    r.impairmentCharge != null ? { label: 'Impairment Charge', value: `Rs. ${(r.impairmentCharge / 1e7).toFixed(2)} Cr`, accent: '#fbbf24' } : null,
+                    r.retainedEarnings != null ? { label: 'Retained Earnings', value: `Rs. ${(r.retainedEarnings / 1e7).toFixed(2)} Cr`, accent: r.retainedEarnings >= 0 ? '#34d399' : '#f87171' } : null,
+                    r.reserves != null ? { label: 'Reserves & Surplus', value: `Rs. ${(r.reserves / 1e7).toFixed(2)} Cr`, accent: '#cbd5e1' } : null,
+                    r.electricitySales != null ? { label: 'Electricity Sales', value: `Rs. ${(r.electricitySales / 1e7).toFixed(2)} Cr`, accent: '#38bdf8' } : (r.operatingIncome != null ? { label: 'Operating Income', value: `Rs. ${(r.operatingIncome / 1e7).toFixed(2)} Cr`, accent: '#38bdf8' } : null),
+                    r.debtToEquity != null ? { label: 'Debt / Equity', value: `${r.debtToEquity}x`, accent: r.debtToEquity <= 2.5 ? '#34d399' : '#fbbf24' } : null,
+                    r.interestCoverage != null ? { label: 'Interest Coverage', value: `${r.interestCoverage}x`, accent: r.interestCoverage >= 1.5 ? '#34d399' : '#f87171' } : null,
+                    r.currentRatio != null ? { label: 'Current Ratio', value: `${r.currentRatio}x`, accent: r.currentRatio >= 1 ? '#34d399' : '#fbbf24' } : null,
+                    r.nonOperatingGainPct != null ? { label: 'Non-Op Gain %', value: `${r.nonOperatingGainPct}%`, accent: r.nonOperatingGainPct > 25 ? '#fbbf24' : '#94a3b8' } : null,
+                  ].filter(Boolean);
+
+                  return (
+                    <div
+                      key={rIdx}
+                      style={{
+                        background: '#111827',
+                        border: '1px solid rgba(255, 255, 255, 0.08)',
+                        borderRadius: 12,
+                        padding: '14px 16px',
+                        cursor: 'pointer',
+                        transition: 'border-color 0.15s ease'
+                      }}
+                      onClick={() => {
+                        openExternalUrl(`https://nepalstock.com.np/company/detail/${sym}`);
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                          <div style={{
+                            width: 34, height: 34, borderRadius: 8,
+                            background: 'rgba(56, 189, 248, 0.12)',
+                            border: '1px solid rgba(56, 189, 248, 0.25)',
+                            display: 'flex', alignItems: 'center', justifyContent: 'center',
+                            flexShrink: 0
+                          }}>
+                            <FileText style={{ width: 16, height: 16, color: '#38bdf8' }} />
+                          </div>
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontSize: 13, fontWeight: 700, color: '#ffffff', lineHeight: 1.4, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                              <span>{r.title}</span>
+                              {r.freshness?.isStale && (
+                                <span style={{ fontSize: 10.5, padding: '2px 7px', borderRadius: 999, background: 'rgba(245, 158, 11, 0.15)', border: '1px solid rgba(245, 158, 11, 0.35)', color: '#fbbf24', fontWeight: 800 }}>
+                                  {r.freshness.label}
+                                </span>
+                              )}
+                              {r.freshness && !r.freshness.isStale && r.freshness.ageDays != null && (
+                                <span style={{ fontSize: 10.5, padding: '2px 7px', borderRadius: 999, background: 'rgba(16, 185, 129, 0.14)', border: '1px solid rgba(16, 185, 129, 0.3)', color: '#34d399', fontWeight: 800 }}>
+                                  Recent ({r.freshness.ageDays}d)
+                                </span>
+                              )}
+                              {r.healthGate && (
+                                <span style={{
+                                  fontSize: 10.5, padding: '2px 7px', borderRadius: 999, fontWeight: 800,
+                                  background: r.healthGate.status === 'PASS' ? 'rgba(16, 185, 129, 0.14)' : r.healthGate.status === 'CAUTION' ? 'rgba(245, 158, 11, 0.15)' : 'rgba(244, 63, 94, 0.16)',
+                                  border: `1px solid ${r.healthGate.status === 'PASS' ? 'rgba(16, 185, 129, 0.35)' : r.healthGate.status === 'CAUTION' ? 'rgba(245, 158, 11, 0.35)' : 'rgba(244, 63, 94, 0.4)'}`,
+                                  color: r.healthGate.status === 'PASS' ? '#34d399' : r.healthGate.status === 'CAUTION' ? '#fbbf24' : '#fb7185'
+                                }}>
+                                  Health: {r.healthGate.status}
+                                </span>
+                              )}
+                            </div>
+                            <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 3, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                              <span>📅 {r.date}</span>
+                              {r.source && <span style={{ color: '#64748b' }}>• {r.source}</span>}
+                            </div>
+                          </div>
+                        </div>
+
+                        <ExternalLink style={{ width: 16, height: 16, color: '#94a3b8', flexShrink: 0 }} />
                       </div>
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: 13, fontWeight: 700, color: '#ffffff', lineHeight: 1.4 }}>
-                          {r.title}
+
+                      {metrics.length > 0 && (
+                        <div style={{
+                          display: 'grid',
+                          gridTemplateColumns: 'repeat(auto-fill, minmax(125px, 1fr))',
+                          gap: 8,
+                          marginTop: 12,
+                          paddingTop: 10,
+                          borderTop: '1px solid rgba(255, 255, 255, 0.06)'
+                        }}>
+                          {metrics.map((m) => (
+                            <div key={m.label} style={{ background: 'rgba(15, 23, 42, 0.75)', borderRadius: 8, padding: '7px 10px', border: '1px solid rgba(255,255,255,0.05)' }}>
+                              <div style={{ fontSize: 10, color: '#94a3b8', fontWeight: 600 }}>{m.label}</div>
+                              <div style={{ fontSize: 12.5, color: m.accent, fontWeight: 800, marginTop: 2 }}>{m.value}</div>
+                            </div>
+                          ))}
                         </div>
-                        <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 3, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                          <span>📅 {r.date}</span>
-                          {r.eps != null && (
-                            <span style={{ padding: '1px 6px', borderRadius: 4, background: 'rgba(16, 185, 129, 0.15)', color: '#34d399', fontWeight: 800 }}>
-                              EPS: Rs. {r.eps}
+                      )}
+
+                      {r.healthGate?.flags?.length > 0 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+                          {r.healthGate.flags.map((flag, fIdx) => (
+                            <span key={fIdx} style={{
+                              fontSize: 10.5, padding: '2px 8px', borderRadius: 6, fontWeight: 700,
+                              background: (r.healthGate.vetoes || []).includes(flag) ? 'rgba(244, 63, 94, 0.14)' : 'rgba(245, 158, 11, 0.14)',
+                              border: `1px solid ${(r.healthGate.vetoes || []).includes(flag) ? 'rgba(244, 63, 94, 0.35)' : 'rgba(245, 158, 11, 0.35)'}`,
+                              color: (r.healthGate.vetoes || []).includes(flag) ? '#fda4af' : '#fcd34d'
+                            }}>
+                              {flag}
                             </span>
-                          )}
-                          {r.netWorth != null && (
-                            <span style={{ padding: '1px 6px', borderRadius: 4, background: 'rgba(56, 189, 248, 0.15)', color: '#38bdf8', fontWeight: 800 }}>
-                              BVPS: Rs. {r.netWorth}
-                            </span>
-                          )}
-                          {r.source && (
-                            <span style={{ color: '#64748b' }}>• {r.source}</span>
-                          )}
+                          ))}
                         </div>
+                      )}
+
+                      <div style={{ fontSize: 10.5, color: '#64748b', marginTop: 8 }}>
+                        Cash Flow (OCF) is omitted in portal HTML tables — click card to view official NEPSE filing PDF for full cash flow & footnotes.
                       </div>
                     </div>
-
-                    <ExternalLink style={{ width: 16, height: 16, color: '#94a3b8', flexShrink: 0 }} />
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )))}

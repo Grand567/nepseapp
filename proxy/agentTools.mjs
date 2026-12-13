@@ -193,17 +193,38 @@ export function evaluateRegulatoryVetoGates(symbol, stock = {}) {
   };
 }
 
+const _dossierCache = new Map();
+const _dossierInFlight = new Map();
+const DOSSIER_CACHE_TTL_MS = 60 * 1000;
+
+const withTimeout = (promise, ms, fallback = null) =>
+  Promise.race([
+    Promise.resolve(promise).catch(() => fallback),
+    new Promise((resolve) => setTimeout(() => resolve(fallback), ms))
+  ]);
+
 export async function assembleScripDossier(symbol, helpers) {
   const normSym = String(symbol || '').toUpperCase().trim();
   if (!normSym) throw new Error('Invalid stock symbol');
 
-  const { getStockDetailInternal, getPriceHistoryInternal, getDividendHistoryInternal } = helpers;
+  const cachedEntry = _dossierCache.get(normSym);
+  if (cachedEntry && cachedEntry.expiresAt > Date.now()) {
+    return cachedEntry.value;
+  }
+  if (_dossierInFlight.has(normSym)) {
+    return _dossierInFlight.get(normSym);
+  }
+
+  const buildPromise = (async () => {
+    const { getStockDetailInternal, getPriceHistoryInternal, getDividendHistoryInternal } = helpers;
 
   const [stockDetailResult, historyResult, brokerResult, dividendResult] = await Promise.allSettled([
-    getStockDetailInternal(normSym, false),
-    getPriceHistoryInternal(normSym, 120),
-    getOrFetchBrokerAnalysis(normSym, 30),
-    typeof getDividendHistoryInternal === 'function' ? getDividendHistoryInternal(normSym) : Promise.resolve([])
+    withTimeout(getStockDetailInternal(normSym, false), 2500, null),
+    withTimeout(getPriceHistoryInternal(normSym, 120), 2500, []),
+    withTimeout(getOrFetchBrokerAnalysis(normSym, 30), 2500, null),
+    typeof getDividendHistoryInternal === 'function'
+      ? withTimeout(getDividendHistoryInternal(normSym), 2000, [])
+      : Promise.resolve([])
   ]);
 
   const stock = stockDetailResult.status === 'fulfilled' && stockDetailResult.value ? stockDetailResult.value : null;
@@ -423,66 +444,77 @@ export async function assembleScripDossier(symbol, helpers) {
 
   const num = (v) => { const n = Number(v); return isFinite(n) && n !== 0 ? n : null; };
 
-  return {
-    symbol: normSym,
-    companyName: stock?.companyName || stock?.name || normSym,
-    sector: stock?.sector || 'Others',
-    regulatoryGate,
-    quote: {
-      ltp,
-      open: openPx,
-      prevClose,
-      pChange,
-      volume: currentVol,
-      avgVolume20D: avg20Vol,
-      turnover: num(stock?.turnover || stock?.totalTurnover) ?? (currentVol ? Math.round(currentVol * ltp) : null),
-      high52w: num(stock?.high52w),
-      low52w: num(stock?.low52w),
-      circuitCeiling,
-      circuitFloor
-    },
-    technicals: {
-      rsi14: rsi,
-      macd,
-      ema20,
-      ema50,
-      bollinger,
-      atr14: atr,
-      rvol20: rvol,
-      trendStructure: ema20 == null ? 'INSUFFICIENT_HISTORY' : (ltp >= ema20 ? 'Above 20-EMA (Bullish Stance)' : 'Below 20-EMA (Corrective Stance)')
-    },
-    brokerFlow: {
-      available: bcr3 != null,
-      bcr3BuyPct: bcr3,
-      bcr5BuyPct: bcr5,
-      bcr3SellPct: bcr3Sell,
-      topBuyers: topBuyers.map(b => ({
-        broker: b.broker || b.brokerNo || b.id,
-        volume: Number(b.buyQty || b.volume || 0),
-        amount: Number(b.buyAmt || b.amount || 0)
-      })),
-      topSellers: topSellers.map(s => ({
-        broker: s.broker || s.brokerNo || s.id,
-        volume: Number(s.sellQty || s.volume || 0),
-        amount: Number(s.sellAmt || s.amount || 0)
-      })),
-      smartMoneyBias: bcr3 == null ? 'Broker data unavailable' : (bcr3 >= 40 ? 'Institutional Cornering' : ((bcr3Sell ?? 0) >= 40 ? 'Operator Offloading' : 'Neutral Flow'))
-    },
-    fundamentals: {
-      pe: num(stock?.pe),
-      eps: num(stock?.eps),
-      bookValue: num(stock?.bookValue || stock?.bvps),
-      pbv: num(stock?.pbv || stock?.pb),
-      dividendYield: num(stock?.dividendYield),
-      marketCap: num(stock?.marketCap)
-    },
-    executionPlan,
-    meta: {
-      candlesAnalyzed: candles.length,
-      asOf: new Date().toISOString(),
-      dataSource: 'NEPSE Official NOTS & Exchange Floor Sheet'
-    }
-  };
+    const result = {
+      symbol: normSym,
+      companyName: stock?.companyName || stock?.name || normSym,
+      sector: stock?.sector || 'Others',
+      regulatoryGate,
+      quote: {
+        ltp,
+        open: openPx,
+        prevClose,
+        pChange,
+        volume: currentVol,
+        avgVolume20D: avg20Vol,
+        turnover: num(stock?.turnover || stock?.totalTurnover) ?? (currentVol ? Math.round(currentVol * ltp) : null),
+        high52w: num(stock?.high52w),
+        low52w: num(stock?.low52w),
+        circuitCeiling,
+        circuitFloor
+      },
+      technicals: {
+        rsi14: rsi,
+        macd,
+        ema20,
+        ema50,
+        bollinger,
+        atr14: atr,
+        rvol20: rvol,
+        trendStructure: ema20 == null ? 'INSUFFICIENT_HISTORY' : (ltp >= ema20 ? 'Above 20-EMA (Bullish Stance)' : 'Below 20-EMA (Corrective Stance)')
+      },
+      brokerFlow: {
+        available: bcr3 != null,
+        bcr3BuyPct: bcr3,
+        bcr5BuyPct: bcr5,
+        bcr3SellPct: bcr3Sell,
+        topBuyers: topBuyers.map(b => ({
+          broker: b.broker || b.brokerNo || b.id,
+          volume: Number(b.buyQty || b.volume || 0),
+          amount: Number(b.buyAmt || b.amount || 0)
+        })),
+        topSellers: topSellers.map(s => ({
+          broker: s.broker || s.brokerNo || s.id,
+          volume: Number(s.sellQty || s.volume || 0),
+          amount: Number(s.sellAmt || s.amount || 0)
+        })),
+        smartMoneyBias: bcr3 == null ? 'Broker data unavailable' : (bcr3 >= 40 ? 'Institutional Cornering' : ((bcr3Sell ?? 0) >= 40 ? 'Operator Offloading' : 'Neutral Flow'))
+      },
+      fundamentals: {
+        pe: num(stock?.pe),
+        eps: num(stock?.eps),
+        bookValue: num(stock?.bookValue || stock?.bvps),
+        pbv: num(stock?.pbv || stock?.pb),
+        dividendYield: num(stock?.dividendYield),
+        marketCap: num(stock?.marketCap)
+      },
+      executionPlan,
+      meta: {
+        candlesAnalyzed: candles.length,
+        asOf: new Date().toISOString(),
+        dataSource: 'NEPSE Official NOTS & Exchange Floor Sheet'
+      }
+    };
+    if (_dossierCache.size > 100) _dossierCache.clear();
+    _dossierCache.set(normSym, { value: result, expiresAt: Date.now() + DOSSIER_CACHE_TTL_MS });
+    return result;
+  })();
+
+  _dossierInFlight.set(normSym, buildPromise);
+  try {
+    return await buildPromise;
+  } finally {
+    _dossierInFlight.delete(normSym);
+  }
 }
 
 export function buildAgentAnalysisPrompt(dossier, customUserQuery = '') {

@@ -289,10 +289,14 @@ export async function assertRuntimeHealth(
     });
   }
 
-  // 4. Check for Stuck Loading Spinners (> 10s) in visible containers
+  // 4. Check for Stuck Loading Spinners (> 10s) in visible containers (scoped to active top modal if open)
   const isSpinnerStuck = await page.evaluate(() => {
+    const topModal =
+      document.querySelector('div[style*="z-index: 100000"], div[style*="zIndex: 100000"]') ||
+      document.querySelector('div[style*="z-index: 99999"], div[style*="zIndex: 99999"]');
     function isAncestorVisible(el: Element): boolean {
       if (!el || !el.isConnected) return false;
+      if (topModal && !topModal.contains(el)) return false;
       let curr: Element | null = el;
       while (curr && curr !== document.body) {
         const style = window.getComputedStyle(curr);
@@ -302,7 +306,7 @@ export async function assertRuntimeHealth(
       return curr === document.body;
     }
 
-    const spinners = Array.from(document.querySelectorAll('.animate-spin, .spinner, .skeleton-loading, [aria-busy="true"]'));
+    const spinners = Array.from((topModal || document).querySelectorAll('.animate-spin, .spinner, .skeleton-loading, [aria-busy="true"]'));
     return spinners.some(s => isAncestorVisible(s));
   });
 
@@ -310,8 +314,12 @@ export async function assertRuntimeHealth(
     // Wait for async fetch to finish (up to 8s total) before asserting truly stuck (> 10s)
     await page.waitForTimeout(6000);
     const stillStuck = await page.evaluate(() => {
+      const topModal =
+        document.querySelector('div[style*="z-index: 100000"], div[style*="zIndex: 100000"]') ||
+        document.querySelector('div[style*="z-index: 99999"], div[style*="zIndex: 99999"]');
       function isAncestorVisible(el: Element): boolean {
         if (!el || !el.isConnected) return false;
+        if (topModal && !topModal.contains(el)) return false;
         let curr: Element | null = el;
         while (curr && curr !== document.body) {
           const style = window.getComputedStyle(curr);
@@ -321,7 +329,7 @@ export async function assertRuntimeHealth(
         return curr === document.body;
       }
 
-      const spinners = Array.from(document.querySelectorAll('.animate-spin, .spinner, .skeleton-loading, [aria-busy="true"]'));
+      const spinners = Array.from((topModal || document).querySelectorAll('.animate-spin, .spinner, .skeleton-loading, [aria-busy="true"]'));
       return spinners.some(s => isAncestorVisible(s));
     });
     if (stillStuck) {

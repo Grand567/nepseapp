@@ -765,7 +765,7 @@ export function BrokerFlowDominanceService({
                 scrips: found.scrips || prev.scrips
               };
             });
-          } else if (!effDate && !hmResolved && latestBrokerMatrix && Array.isArray((latestBrokerMatrix as any)?.matrix) && isSessionPayloadFresh(latestBrokerMatrix)) {
+          } else if (days === 1 && !effDate && !targetFrom && !targetTo && !hmResolved && latestBrokerMatrix && Array.isArray((latestBrokerMatrix as any)?.matrix)) {
             hmResolved = true;
             setHeatmapData(latestBrokerMatrix as any);
           }
@@ -792,7 +792,11 @@ export function BrokerFlowDominanceService({
         }
       });
 
-      await Promise.allSettled([hmPromise, stocksPromise]);
+      // Wait for primary heatmap directly and cap auxiliary stock enrichment wait at 3.5s so UI spinner never stalls
+      await Promise.allSettled([
+        hmPromise,
+        Promise.race([stocksPromise, new Promise((r) => setTimeout(r, 3500))])
+      ]);
 
       // Fetch floorsheet sample for bilateral deals asynchronously in background (sane size: 250 rows instead of 100k)
       fetchRealFloorsheet(null, effDate, 1, 250, { days, fromDate: targetFrom, toDate: targetTo })
@@ -1169,6 +1173,17 @@ export function BrokerFlowDominanceService({
 
   // 2. Compute Institutional Dominance from Real Multi-Day Heatmap or Live Floorsheet
   const dominanceList: DominanceItem[] = useMemo(() => {
+    const activeDateFilter = sessionDateFilter || selectedDate || date || '';
+    const getMatchingDateRba = (sym: string, st?: any) => {
+      const cand = st?.brokerAnalysis || st?.realBrokerAnalysis || getCachedRealBrokerAnalysis(sym, 1, activeDateFilter ? { date: activeDateFilter } : {});
+      if (!cand) return null;
+      if (activeDateFilter) {
+        const candDate = String(cand.businessDate || cand.toDate || cand.date || '').slice(0, 10);
+        if (candDate && candDate !== activeDateFilter) return null;
+      }
+      return cand;
+    };
+
     // Helper to evaluate Step 4 Smart Money Verdict
     const evaluateStep4 = (
       sym: string,
@@ -1178,9 +1193,9 @@ export function BrokerFlowDominanceService({
       topBrokerAmt: number,
       pChange: number
     ) => {
-      // 1. Prioritize authentic cached broker analysis if available (e.g. multi-day verified broker vault)
+      // 1. Only use per-stock cached RBA when the heatmap matrix has no buyer breakdown for this session
       const matchedStock = stocks.find(st => st.symbol === sym);
-      const cachedRba = matchedStock?.brokerAnalysis || matchedStock?.realBrokerAnalysis || getCachedRealBrokerAnalysis(sym);
+      const cachedRba = !val.buyers.size ? getMatchingDateRba(sym, matchedStock) : null;
       if (cachedRba && (cachedRba.topBuyers?.length > 0 || cachedRba.buyers?.length > 0 || (cachedRba.bcr3BuyPct != null && cachedRba.bcr3BuyPct > 0))) {
         const rawB = cachedRba.topBuyers || cachedRba.buyers || [];
         const rawS = cachedRba.topSellers || cachedRba.sellers || [];
@@ -1338,14 +1353,14 @@ export function BrokerFlowDominanceService({
         const scripsList: { symbol: string; buy: number; sell: number }[] = Array.isArray(bItem.scrips)
           ? bItem.scrips.map((s: any) => ({
               symbol: String(s?.symbol || ''),
-              buy: Number(s?.buy || 0),
-              sell: Number(s?.sell || 0),
+              buy: Number(s?.buy ?? s?.buyAmount ?? s?.buyAmt ?? 0),
+              sell: Number(s?.sell ?? s?.sellAmount ?? s?.sellAmt ?? 0),
             }))
           : (bItem.scrips && typeof bItem.scrips === 'object')
             ? Object.entries(bItem.scrips).map(([sym, sVal]: [string, any]) => ({
                 symbol: sym,
-                buy: Number(sVal?.buy || 0),
-                sell: Number(sVal?.sell || 0),
+                buy: Number(sVal?.buy ?? sVal?.buyAmount ?? sVal?.buyAmt ?? 0),
+                sell: Number(sVal?.sell ?? sVal?.sellAmount ?? sVal?.sellAmt ?? 0),
               }))
             : [];
 
@@ -1369,28 +1384,30 @@ export function BrokerFlowDominanceService({
       const res: DominanceItem[] = [];
       const seenSymbols = new Set<string>();
 
-      // 1. Iterate over all stocks that have verified brokerAnalysis attached
-      stocks.forEach((st) => {
-        const sym = st.symbol;
-        if (!sym || seenSymbols.has(sym)) return;
-        const rba = st.brokerAnalysis || st.realBrokerAnalysis || getCachedRealBrokerAnalysis(sym);
-        if (rba && (rba.topBuyers?.length > 0 || rba.buyers?.length > 0 || (rba.bcr3BuyPct != null && rba.bcr3BuyPct > 0) || (rba.totalBuyAmount || 0) > 0)) {
-          seenSymbols.add(sym);
-          const ltp = Number(st.ltp || st.closePrice || 0);
-          const pChange = Number(st.pChange || 0);
-          const turnover = Number(st.turnover || rba.totalBuyAmount || 0);
-          const val = stockBrokerMap.get(sym) || { totalBuy: turnover, totalSell: turnover, buyers: new Map(), sellers: new Map() };
-          const step4 = evaluateStep4(sym, val, [], [], 0, pChange);
-          res.push({
-            symbol: sym,
-            name: st.companyName || st.name || sym,
-            ltp,
-            pChange,
-            turnover,
-            ...step4,
-          });
-        }
-      });
+      // 1. Compute deterministically from heatmapData matrix (stockBrokerMap) first; only backfill missing scrips from stocks when matrix is empty
+      if (stockBrokerMap.size === 0 && !activeDateFilter) {
+        stocks.forEach((st) => {
+          const sym = st.symbol;
+          if (!sym || seenSymbols.has(sym)) return;
+          const rba = getMatchingDateRba(sym, st);
+          if (rba && (rba.topBuyers?.length > 0 || rba.buyers?.length > 0 || (rba.bcr3BuyPct != null && rba.bcr3BuyPct > 0) || (rba.totalBuyAmount || 0) > 0)) {
+            seenSymbols.add(sym);
+            const ltp = Number(st.ltp || st.closePrice || 0);
+            const pChange = Number(st.pChange || 0);
+            const turnover = Number(st.turnover || rba.totalBuyAmount || 0);
+            const val = stockBrokerMap.get(sym) || { totalBuy: turnover, totalSell: turnover, buyers: new Map(), sellers: new Map() };
+            const step4 = evaluateStep4(sym, val, [], [], 0, pChange);
+            res.push({
+              symbol: sym,
+              name: st.companyName || st.name || sym,
+              ltp,
+              pChange,
+              turnover,
+              ...step4,
+            });
+          }
+        });
+      }
 
       // 2. Add remaining scrips computed from heatmapData matrix
       stockBrokerMap.forEach((val, sym) => {
@@ -1462,28 +1479,30 @@ export function BrokerFlowDominanceService({
       const res: DominanceItem[] = [];
       const seenSymbols = new Set<string>();
 
-      // 1. Iterate over all stocks that have verified brokerAnalysis attached
-      stocks.forEach((st) => {
-        const sym = st.symbol;
-        if (!sym || seenSymbols.has(sym)) return;
-        const rba = st.brokerAnalysis || st.realBrokerAnalysis || getCachedRealBrokerAnalysis(sym);
-        if (rba && (rba.topBuyers?.length > 0 || rba.buyers?.length > 0 || (rba.bcr3BuyPct != null && rba.bcr3BuyPct > 0) || (rba.totalBuyAmount || 0) > 0)) {
-          seenSymbols.add(sym);
-          const ltp = Number(st.ltp || st.closePrice || 0);
-          const pChange = Number(st.pChange || 0);
-          const turnover = Number(st.turnover || rba.totalBuyAmount || 0);
-          const val = stockBrokerMap.get(sym) || { totalBuy: turnover, totalSell: turnover, buyers: new Map(), sellers: new Map() };
-          const step4 = evaluateStep4(sym, val, [], [], 0, pChange);
-          res.push({
-            symbol: sym,
-            name: st.companyName || st.name || sym,
-            ltp,
-            pChange,
-            turnover,
-            ...step4,
-          });
-        }
-      });
+      // 1. Compute deterministically from heatmapData matrix (stockBrokerMap) first; only backfill missing scrips from stocks when matrix is empty
+      if (stockBrokerMap.size === 0 && !activeDateFilter) {
+        stocks.forEach((st) => {
+          const sym = st.symbol;
+          if (!sym || seenSymbols.has(sym)) return;
+          const rba = getMatchingDateRba(sym, st);
+          if (rba && (rba.topBuyers?.length > 0 || rba.buyers?.length > 0 || (rba.bcr3BuyPct != null && rba.bcr3BuyPct > 0) || (rba.totalBuyAmount || 0) > 0)) {
+            seenSymbols.add(sym);
+            const ltp = Number(st.ltp || st.closePrice || 0);
+            const pChange = Number(st.pChange || 0);
+            const turnover = Number(st.turnover || rba.totalBuyAmount || 0);
+            const val = stockBrokerMap.get(sym) || { totalBuy: turnover, totalSell: turnover, buyers: new Map(), sellers: new Map() };
+            const step4 = evaluateStep4(sym, val, [], [], 0, pChange);
+            res.push({
+              symbol: sym,
+              name: st.companyName || st.name || sym,
+              ltp,
+              pChange,
+              turnover,
+              ...step4,
+            });
+          }
+        });
+      }
 
       // 2. Add remaining scrips computed from floorsheet
       stockBrokerMap.forEach((val, sym) => {
@@ -1528,14 +1547,14 @@ export function BrokerFlowDominanceService({
 
     // C. Check if stocks have brokerAnalysis attached before falling back to offline
     const stocksWithBroker = stocks.filter(
-      st => st.brokerAnalysis || st.realBrokerAnalysis || getCachedRealBrokerAnalysis(st.symbol)
+      st => Boolean(getMatchingDateRba(st.symbol, st))
     );
     if (stocksWithBroker.length > 0) {
       const res: DominanceItem[] = stocksWithBroker.map(st => {
         const sym = st.symbol;
         const ltp = Number(st.ltp || st.closePrice || 0);
         const pChange = Number(st.pChange || 0);
-        const rba = st.brokerAnalysis || st.realBrokerAnalysis || getCachedRealBrokerAnalysis(sym);
+        const rba = getMatchingDateRba(sym, st);
         const turnover = Number(st.turnover || rba?.totalBuyAmount || 0);
         const step4 = evaluateStep4(sym, { totalBuy: turnover, totalSell: turnover, buyers: new Map(), sellers: new Map() }, [], [], 0, pChange);
         return {
@@ -1569,7 +1588,7 @@ export function BrokerFlowDominanceService({
       smartMoneyReason: 'Floorsheet offline. Insufficient broker ticket data.',
       status: 'Broad Retail' as const,
     }));
-  }, [floorsheet, heatmapData, stocks, timeframe]);
+  }, [floorsheet, heatmapData, stocks, timeframe, sessionDateFilter, selectedDate, date]);
 
   // 3. Compute Bilateral Matching & Block Deals from Authentic Floorsheet
   const matchingDeals: MatchingDeal[] = useMemo(() => {

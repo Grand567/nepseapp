@@ -104,7 +104,10 @@ export function WatchlistScreener({ onSelectScrip, lang = 'ne', stocks = [] }) {
   const watchlistData = useMemo(() => {
     if (!stocks || stocks.length === 0) return [];
 
-    return stocks.map(stock => {
+    const PRIORITY_WATCHLIST = ['NABIL', 'SHIVM', 'CHCL', 'HDL', 'CIT', 'NICA', 'GBIME', 'EBL', 'UPPER', 'NRIC'];
+    const priorityRank = new Map(PRIORITY_WATCHLIST.map((sym, idx) => [sym, idx]));
+
+    const mapped = stocks.map(stock => {
       const ltp = Number(stock.ltp || stock.close || 0);
       const chg = Number(stock.pointChange || stock.change || 0);
       const rawPct = stock.pChange != null && Number.isFinite(Number(stock.pChange)) ? Number(stock.pChange) : (ltp > 0 && chg && (ltp - chg) !== 0 ? (chg / (ltp - chg)) * 100 : 0);
@@ -142,6 +145,12 @@ export function WatchlistScreener({ onSelectScrip, lang = 'ne', stocks = [] }) {
           ? (isNe ? "तटस्थ (Neutral)" : "Neutral (Flat)")
           : (chg !== 0 ? chg : pct) > 0 ? (isNe ? "Bullish (खरिद अनुकूल)" : "Bullish (Buy)") : (isNe ? "Bearish (बिक्री दबाब)" : "Bearish (Sell)")
       };
+    });
+
+    return mapped.sort((a, b) => {
+      const rA = priorityRank.has(String(a.symbol || '').toUpperCase()) ? priorityRank.get(String(a.symbol || '').toUpperCase()) : 999;
+      const rB = priorityRank.has(String(b.symbol || '').toUpperCase()) ? priorityRank.get(String(b.symbol || '').toUpperCase()) : 999;
+      return rA - rB;
     });
   }, [stocks, isNe]);
 

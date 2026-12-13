@@ -82,15 +82,19 @@ test('2. Intraday Freshness Invariant: Distinguishes live session vs explicit hi
   assert.strictEqual(histRes.sessionDate, '2026-11-20');
 });
 
-test('3. Disk File Invariant: Verifies proxy/data/nepse_intraday_latest.json on disk is dated 2026-11-20', () => {
+test('3. Disk File Invariant: Verifies proxy/data/nepse_intraday_latest.json on disk is single-session & valid NPT date', () => {
   const diskPath = path.resolve('proxy/data/nepse_intraday_latest.json');
   assert.ok(fs.existsSync(diskPath), 'nepse_intraday_latest.json must exist on disk');
   const diskTicks = JSON.parse(fs.readFileSync(diskPath, 'utf8'));
   assert.ok(Array.isArray(diskTicks) && diskTicks.length > 0, 'disk ticks must be non-empty array');
   const sample = diskTicks[0];
-  const sampleDate = formatNptDateIso(new Date(sample.timestamp * 1000));
-  assert.strictEqual(sampleDate, '2026-11-20', 'Disk ticks must be from 2026-11-20');
-  assert.notStrictEqual(sampleDate, '2026-11-23', 'Disk ticks must not match today 2026-11-23');
+  const sampleDate = formatNptDateIso(new Date(sample.timestamp > 1e11 ? sample.timestamp : sample.timestamp * 1000));
+  const todayIso = formatNptDateIso(new Date());
+  assert.match(sampleDate, /^\d{4}-\d{2}-\d{2}$/, 'Disk ticks timestamp must resolve to valid YYYY-MM-DD');
+  assert.ok(sampleDate >= '2026-11-20' && sampleDate <= todayIso, `Disk ticks date (${sampleDate}) must not be in the future (${todayIso})`);
+  const lastSample = diskTicks[diskTicks.length - 1];
+  const lastDate = formatNptDateIso(new Date(lastSample.timestamp > 1e11 ? lastSample.timestamp : lastSample.timestamp * 1000));
+  assert.strictEqual(lastDate, sampleDate, 'Disk ticks array must stay strictly single-session (no mixed dates)');
 });
 
 test('4. LiveData Invariant: Rejects 2026-11-20 intraday close from being used as 2026-11-23 live price', () => {

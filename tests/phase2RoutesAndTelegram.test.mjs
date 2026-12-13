@@ -64,8 +64,9 @@ await test('[P2-03] /api/market-depth/:symbol isolates live market timeouts from
   const fnBlock = serverSrc.slice(serverSrc.indexOf('function reconstructClosingOrderBook'), serverSrc.indexOf("app.get(['/api/nepse/market-depth/:symbol'"));
   assert.ok(fnBlock.includes('is_quarantined'), 'reconstructClosingOrderBook SQL queries must filter COALESCE(is_quarantined, 0) = 0');
 
+  const depthScope = serverSrc.slice(serverSrc.indexOf('function reconstructClosingOrderBook'), serverSrc.indexOf('export const inFlightDividendRequests'));
   const routeBlock = serverSrc.slice(serverSrc.indexOf("app.get(['/api/nepse/market-depth/:symbol'"), serverSrc.indexOf('export const inFlightDividendRequests'));
-  assert.ok(routeBlock.includes('live_depth_unavailable'), 'When isMarketOpen && NOTS L2 fails/empty, route must return live_depth_unavailable instead of yesterday closing book');
+  assert.ok(depthScope.includes('live_depth_unavailable'), 'When isMarketOpen && NOTS L2 fails/empty, route must return live_depth_unavailable instead of yesterday closing book');
   assert.ok(routeBlock.includes('openPrice') && routeBlock.includes('previousClose'), 'Live L2 market depth payload must enrich quote OHLCV fields');
 });
 

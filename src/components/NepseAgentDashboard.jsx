@@ -103,7 +103,8 @@ export default function NepseAgentDashboard({
       const analysis = await runAgentAnalysis({
         symbol: sym,
         query: query || customQuery,
-        model: selectedModel
+        model: selectedModel,
+        dossier: dos
       });
 
       if (analysisReqIdRef.current !== reqId) return;

@@ -272,14 +272,14 @@ test('buildUnifiedEodSelection & formatUnifiedEodTelegramHtml integrate FastGate
 
   assert.equal(selection.picks[0].symbol, 'GBBL', 'Higher WR (90.9%) must rank first');
   assert.equal(selection.picks[1].symbol, 'SHINE');
-  assert.ok(selection.cleanSsdTop5.every((r) => r.symbol !== 'SHINE' && r.symbol !== 'GBBL'));
+  assert.ok(selection.standbySsdTop5.every((r) => r.symbol !== 'SHINE' && r.symbol !== 'GBBL'));
 
   const html = formatUnifiedEodTelegramHtml(selection);
   assert.match(html, /FastGate_MA20:.*DEFENSIVE CASH \(0%\)/);
   assert.match(html, /#8 Tier-B S_SD ≥ 85%/);
-  assert.match(html, /#9 Clean S_SD 20d \(Excl\. AVOID\)/);
-  assert.match(html, /\$NIL<\/code> 99\.2%/);
-  assert.doesNotMatch(html, /#9 Clean S_SD 20d.*\$SHINE/);
+  assert.match(html, /#9 Clean S_SD \(STANDBY — Needs RISK-ON 100%\)/);
+  assert.match(html, /\$NIL/);
+  assert.doesNotMatch(html, /#9 Clean S_SD.*\$SHINE/);
 });
 
 test('buildUnifiedEodSelection normalizes SHINE sector via NEPSE_UNIVERSE instead of stale Commercial Banks', () => {
@@ -307,4 +307,99 @@ test('buildUnifiedEodSelection normalizes SHINE sector via NEPSE_UNIVERSE instea
   const html = formatUnifiedEodTelegramHtml(selection);
   assert.match(html, /\$SHINE<\/code><\/b> \(Development Banks\)/);
   assert.doesNotMatch(html, /\$SHINE<\/code><\/b> \(Commercial Banks\)/);
+});
+
+
+test('Unified EOD enforces FastGate_MA20: gates #9 outside RISK_ON_100, marks picks standby at 0%, enforces S_SD >= 70%, snaps 0.10 ticks & flags Net R:R / stale fundamentals', () => {
+  const selection = buildUnifiedEodSelection({
+    dotSnapshot: {
+      asOfDate: '2026-12-11',
+      marketRegime: 'NEUTRAL',
+      fastGate: {
+        exposure: 0,
+        label: 'DEFENSIVE_CASH_0',
+        breadthMa20Pct: 23.9,
+        turnoverRatio10v60: 0.83,
+        aboveMa20: false,
+      },
+      topSignals: [
+        {
+          symbol: 'LOWSSD',
+          convictionTier: 'A',
+          historicalWinRatePct: 79.3,
+          dotScore: 86,
+          sector: 'Commercial Banks',
+          ltp: 500,
+          ssd: { ssdPct: 55.0 },
+          tradePlan: { stopLossPrice: 455.0, targetPrice: 590.0 },
+        },
+        {
+          symbol: 'MANDU',
+          convictionTier: 'A',
+          historicalWinRatePct: 80.7,
+          dotScore: 94,
+          sector: 'Hydro Power',
+          ltp: 848,
+          ssd: { ssdPct: 73.6 },
+          fundamentalFreshness: { fiscalQuarter: 'Q4 2081/82', isStale: true, ageMonths: 17, label: 'Q4 2081/82 — ~17mo old ⚠️' },
+          tradePlan: { stopLossPrice: 771.68, targetPrice: 1000.64, trailArmPct: 10, trailDropPct: 5, maxHoldDays: 50 },
+        },
+      ],
+      ssdMomentumTop10: [
+        { symbol: 'NIL', ssdPct: 100, tradePlan: { gapCapPrice: 539.5 } },
+      ],
+    },
+    twoPillarScan: {
+      sessionDate: '2026-12-11',
+      marketBreadth: { advToday: 80, decToday: 188, advPctToday: 28.6 },
+      pillar1BearBounce: [],
+      pillar2AllWeatherLeaders: [],
+    },
+  });
+
+  assert.equal(selection.picks.length, 1, 'LOWSSD (S_SD 55% < 70%) must be filtered out');
+  const mandu = selection.picks[0];
+  assert.equal(mandu.symbol, 'MANDU');
+  assert.equal(mandu.slPrice, 771.7, 'SL should snap to Rs 0.10 tick');
+  assert.equal(mandu.tpPrice, 1000.6, 'TP should snap to Rs 0.10 tick');
+  assert.ok(mandu.netRR > 1.4 && mandu.netRR < 2.0, `Expected Net R:R < 2.0, got ${mandu.netRR}`);
+  assert.match(mandu.exitNote, /\+10%.*-5%/);
+  assert.equal(selection.cleanSsdTop5.length, 0, '#9 Clean S_SD must be suppressed when FastGate exposure < 1.0');
+  assert.equal(selection.suppressedSsdCount, 1);
+
+  const html = formatUnifiedEodTelegramHtml(selection);
+  assert.match(html, /WATCHLIST \/ STANDBY ONLY/);
+  assert.match(html, /Net R:R/);
+  assert.match(html, /Pullback Needed/);
+  assert.match(html, /Q4 2081\/82/);
+  assert.doesNotMatch(html, /🚀 <b>#9 Clean S_SD 20d/);
+  assert.match(html, /Turn ≥ 1\.10x OR Index &gt; MA20 OR MA20 Breadth ≥ 40%/);
+});
+
+test('Unified EOD allows #9 Clean S_SD only at RISK_ON_100 and marks Half-Risk at SELECTIVE_50', () => {
+  const selectiveSel = buildUnifiedEodSelection({
+    dotSnapshot: {
+      asOfDate: '2026-12-11',
+      fastGate: { exposure: 0.5, label: 'SELECTIVE_50', breadthMa20Pct: 42.1, turnoverRatio10v60: 1.15 },
+      topSignals: [
+        { symbol: 'GBBL', convictionTier: 'A+', dotScore: 95, sector: 'Development Banks', ltp: 414, ssd: { ssdPct: 89.8 }, tradePlan: { stopLossPrice: 376.7, targetPrice: 496.8 } },
+      ],
+      ssdMomentumTop10: [{ symbol: 'NIL', ssdPct: 100, tradePlan: { gapCapPrice: 539.5 } }],
+    },
+  });
+  assert.equal(selectiveSel.cleanSsdTop5.length, 0);
+  const selectiveHtml = formatUnifiedEodTelegramHtml(selectiveSel);
+  assert.match(selectiveHtml, /Half-Risk/);
+
+  const riskOnSel = buildUnifiedEodSelection({
+    dotSnapshot: {
+      asOfDate: '2026-12-11',
+      fastGate: { exposure: 1.0, label: 'RISK_ON_100', breadthMa20Pct: 55.0, turnoverRatio10v60: 1.35 },
+      topSignals: [],
+      ssdMomentumTop10: [{ symbol: 'NIL', ssdPct: 100, tradePlan: { gapCapPrice: 539.5 } }],
+    },
+  });
+  assert.equal(riskOnSel.cleanSsdTop5.length, 1);
+  const riskOnHtml = formatUnifiedEodTelegramHtml(riskOnSel);
+  assert.match(riskOnHtml, /#9 Clean S_SD 20d/);
 });

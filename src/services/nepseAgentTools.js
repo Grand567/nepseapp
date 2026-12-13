@@ -48,7 +48,7 @@ export async function fetchAgentScripDossier(symbol) {
 
   // 1. Primary: Try backend /api/agent/stock/:symbol
   try {
-    const res = await fetchFromBackend(`/api/agent/stock/${encodeURIComponent(normSym)}`, 35000);
+    const res = await fetchFromBackend(`/api/agent/stock/${encodeURIComponent(normSym)}`, 6000);
     if (res && res.success && res.data && res.data.quote && res.data.quote.ltp > 0) {
       return res.data;
     }
@@ -60,11 +60,14 @@ export async function fetchAgentScripDossier(symbol) {
   // Use real multi-source exchange endpoints so data is ALWAYS authentic, never fake.
   const uItem = UNIVERSE_MAP.get(normSym) || {};
 
+  const withTimeout = (p, ms, fb) =>
+    Promise.race([Promise.resolve(p).catch(() => fb), new Promise(r => setTimeout(() => r(fb), ms))]);
+
   const [todayPriceRes, historyRes, fundRes, brokerRes] = await Promise.allSettled([
-    fetchTodayPrice(normSym),
-    fetchPriceHistory(normSym, 120),
-    fetchStockSnapshot(normSym),
-    fetchRealBrokerAnalysis(normSym, 30)
+    withTimeout(fetchTodayPrice(normSym), 3500, null),
+    withTimeout(fetchPriceHistory(normSym, 120), 4000, []),
+    withTimeout(fetchStockSnapshot(normSym), 3500, {}),
+    withTimeout(fetchRealBrokerAnalysis(normSym, 30), 4000, null)
   ]);
 
   const liveQuote = todayPriceRes.status === 'fulfilled' && todayPriceRes.value ? todayPriceRes.value : null;
@@ -308,7 +311,8 @@ export async function runAgentAnalysis({
   symbol,
   query = '',
   model = 'gemini-3.1-pro',
-  apiKey = null
+  apiKey = null,
+  dossier: preloadedDossier = null
 }) {
   const normSym = String(symbol || '').toUpperCase().trim();
   if (!normSym) throw new Error('Symbol is required');
@@ -316,8 +320,10 @@ export async function runAgentAnalysis({
   const base = getProxyBase();
   const clientKey = apiKey || (typeof localStorage !== 'undefined' ? (localStorage.getItem('nepse_gemini_api_key') || localStorage.getItem('nepse_hub_gemini_api_key') || '') : '');
 
-  // Always assemble authentic dossier first
-  const dossier = await fetchAgentScripDossier(normSym);
+  // Reuse already-fetched dossier from Step 1 when present to avoid duplicate cold round-trips
+  const dossier = preloadedDossier && String(preloadedDossier.symbol || '').toUpperCase() === normSym
+    ? preloadedDossier
+    : await fetchAgentScripDossier(normSym);
 
   // 1. Primary: Try backend /api/agent/analyze
   try {
@@ -330,7 +336,7 @@ export async function runAgentAnalysis({
         model,
         apiKey: clientKey || undefined
       }),
-      signal: AbortSignal.timeout(15000)
+      signal: AbortSignal.timeout(8000)
     });
 
     if (res.ok) {
@@ -393,7 +399,7 @@ Return valid JSON with keys:
           analysisType: 'agent',
           apiKey: clientKey || ''
         }),
-        signal: AbortSignal.timeout(30000)
+        signal: AbortSignal.timeout(5000)
       });
       if (proxyRes.ok) {
         const pData = await proxyRes.json();

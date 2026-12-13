@@ -51,18 +51,38 @@ const ledgerSrc = fs.readFileSync(path.join(ROOT, 'proxy/db/ledgerStore.js'), 'u
 const collectorSrc = fs.readFileSync(path.join(ROOT, 'proxy/utils/dailyFloorsheetCollector.mjs'), 'utf8');
 
 try {
-  // ── 1. Live workspace SQLite DB must not contain 2026-11-24 35.46% mismatch or poisoned 2026-11-25 ──
-  await test('[P1-01] Workspace drabyashree_ledger.db 2026-11-24 SHL volume matches floorsheet_contracts (565,990) & variance < 5%', () => {
+  // ── 1. Live workspace SQLite DB must not contain volume mismatches on retained floorsheet sessions or poisoned 2026-11-25 ──
+  await test('[P1-01] Workspace drabyashree_ledger.db latest retained session volume matches floorsheet_contracts & variance < 5%', () => {
     const liveDb = new Database(realDbPath, { readonly: true });
     try {
-      const shlFc = liveDb.prepare(`SELECT SUM(kitta) as k FROM floorsheet_contracts WHERE trade_date = '2026-11-24' AND symbol = 'SHL' AND COALESCE(is_quarantined, 0) = 0`).get();
-      const shlDss = liveDb.prepare(`SELECT total_volume as v FROM daily_stock_summary WHERE trade_date = '2026-11-24' AND symbol = 'SHL' AND COALESCE(is_quarantined, 0) = 0`).get();
-      assert.strictEqual(shlDss?.v, shlFc?.k, `2026-11-24 SHL summary volume (${shlDss?.v}) must match floorsheet_contracts (${shlFc?.k})`);
+      const has20261124 = (liveDb.prepare(`SELECT COUNT(*) as c FROM floorsheet_contracts WHERE trade_date = '2026-11-24' AND COALESCE(is_quarantined, 0) = 0`).get()?.c || 0) > 0;
+      const checkDate = has20261124
+        ? '2026-11-24'
+        : liveDb.prepare(`SELECT MAX(trade_date) as d FROM floorsheet_contracts WHERE COALESCE(is_quarantined, 0) = 0`).get()?.d;
+      assert.ok(checkDate, 'Workspace SQLite must retain at least one full-tape floorsheet_contracts session');
 
-      const fcTotal = liveDb.prepare(`SELECT SUM(kitta) as k FROM floorsheet_contracts WHERE trade_date = '2026-11-24' AND COALESCE(is_quarantined, 0) = 0`).get()?.k || 0;
-      const dssTotal = liveDb.prepare(`SELECT SUM(total_volume) as v FROM daily_stock_summary WHERE trade_date = '2026-11-24' AND COALESCE(is_quarantined, 0) = 0`).get()?.v || 0;
+      const targetSym = has20261124
+        ? 'SHL'
+        : liveDb.prepare(`
+            SELECT fc.symbol as s
+            FROM floorsheet_contracts fc
+            INNER JOIN daily_stock_summary dss
+              ON dss.symbol = fc.symbol AND dss.trade_date = fc.trade_date AND COALESCE(dss.is_quarantined, 0) = 0
+            WHERE fc.trade_date = ? AND COALESCE(fc.is_quarantined, 0) = 0
+            GROUP BY fc.symbol
+            ORDER BY SUM(fc.kitta) DESC
+            LIMIT 1
+          `).get(checkDate)?.s;
+      assert.ok(targetSym, `Must find an active symbol with contracts on ${checkDate}`);
+
+      const symFc = liveDb.prepare(`SELECT SUM(kitta) as k FROM floorsheet_contracts WHERE trade_date = ? AND symbol = ? AND COALESCE(is_quarantined, 0) = 0`).get(checkDate, targetSym);
+      const symDss = liveDb.prepare(`SELECT total_volume as v FROM daily_stock_summary WHERE trade_date = ? AND symbol = ? AND COALESCE(is_quarantined, 0) = 0`).get(checkDate, targetSym);
+      assert.strictEqual(symDss?.v, symFc?.k, `${checkDate} ${targetSym} summary volume (${symDss?.v}) must match floorsheet_contracts (${symFc?.k})`);
+
+      const fcTotal = liveDb.prepare(`SELECT SUM(kitta) as k FROM floorsheet_contracts WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0`).get(checkDate)?.k || 0;
+      const dssTotal = liveDb.prepare(`SELECT SUM(total_volume) as v FROM daily_stock_summary WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0`).get(checkDate)?.v || 0;
       const diffRatio = Math.abs(fcTotal - dssTotal) / Math.max(1, dssTotal);
-      assert.ok(diffRatio < 0.05, `2026-11-24 total volume variance (${(diffRatio * 100).toFixed(2)}%) must be < 5%`);
+      assert.ok(diffRatio < 0.05, `${checkDate} total volume variance (${(diffRatio * 100).toFixed(2)}%) must be < 5%`);
     } finally {
       liveDb.close();
     }

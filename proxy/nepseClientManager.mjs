@@ -80,12 +80,14 @@ function recordDiagnosticLog(entry) {
 
 // Persistent Snapshot Storage Path
 const SNAPSHOT_FILE = path.join(__dirname, 'data', 'last_known_market.json');
+let _inMemorySnapshot = null;
+let _snapshotWritePromise = Promise.resolve();
 
 function saveSnapshot(data) {
   try {
     const dir = path.dirname(SNAPSHOT_FILE);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    const existing = loadSnapshot() || {};
+    const existing = _inMemorySnapshot || loadSnapshot() || {};
     let inferredDate = data?.date || null;
     if (!inferredDate && Array.isArray(data?.indices)) {
       const nep = data.indices.find(x => x?.index === 'NEPSE Index' || x?.id === 58) || data.indices[0];
@@ -103,17 +105,29 @@ function saveSnapshot(data) {
       timestamp: Date.now(),
       savedAt: new Date().toISOString()
     };
-    fs.promises.writeFile(SNAPSHOT_FILE, JSON.stringify(merged), 'utf8').catch(() => {});
+    _inMemorySnapshot = merged;
+    const serialized = JSON.stringify(merged);
+    _snapshotWritePromise = _snapshotWritePromise
+      .then(async () => {
+        const tmpFile = `${SNAPSHOT_FILE}.${process.pid}.${Date.now()}.tmp`;
+        await fs.promises.writeFile(tmpFile, serialized, 'utf8');
+        await fs.promises.rename(tmpFile, SNAPSHOT_FILE);
+      })
+      .catch(() => {});
   } catch (err) {
     console.warn('[nepse-manager] Failed to persist market snapshot:', err.message);
   }
 }
 
 function loadSnapshot() {
+  if (_inMemorySnapshot) return _inMemorySnapshot;
   try {
     if (fs.existsSync(SNAPSHOT_FILE)) {
       const raw = fs.readFileSync(SNAPSHOT_FILE, 'utf8');
-      return JSON.parse(raw);
+      if (raw && raw.trim()) {
+        _inMemorySnapshot = JSON.parse(raw);
+        return _inMemorySnapshot;
+      }
     }
   } catch (err) {
     console.warn('[nepse-manager] Failed to load market snapshot:', err.message);

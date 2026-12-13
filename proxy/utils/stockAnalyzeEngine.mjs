@@ -16,7 +16,8 @@
  * ═══════════════════════════════════════════════════════════════════════════
  */
 
-import { resolveLatestDividendSummary } from './liveFundamentalsFetcher.mjs';
+import { resolveLatestDividendSummary, evaluateFundamentalFreshness } from './liveFundamentalsFetcher.mjs';
+export { evaluateFundamentalFreshness };
 
 export function escapeAnalyzeHtml(str) {
   return String(str ?? '')
@@ -162,41 +163,7 @@ export function evaluatePromoterLockinCliff(lockinExpiry, refDate) {
   };
 }
 
-/**
- * Evaluates whether a NEPSE BS fiscal quarter string (e.g. "Q4 2081/82") is stale relative to refDate.
- */
-export function evaluateFundamentalFreshness(fiscalQuarter, refDate = null) {
-  const raw = String(fiscalQuarter || '').trim();
-  if (!raw) return { fiscalQuarter: null, ageDays: null, isStale: false, label: null };
-  const m = raw.match(/Q([1-4])\s*(20\d{2})\s*\/\s*(\d{2,4})/i);
-  if (!m) return { fiscalQuarter: raw, ageDays: null, isStale: false, label: raw };
-  const q = Number(m[1]);
-  const bsStart = Number(m[2]);
-  const adStart = bsStart - 57; // BS 2081/82 starts mid-July 2024 AD
-  const qEndMap = {
-    1: `${adStart}-10-17`,
-    2: `${adStart + 1}-01-14`,
-    3: `${adStart + 1}-04-13`,
-    4: `${adStart + 1}-07-16`,
-  };
-  const qEndMs = Date.parse(`${qEndMap[q]}T00:00:00Z`);
-  const refMs = refDate && /^\d{4}-\d{2}-\d{2}$/.test(String(refDate).slice(0, 10))
-    ? Date.parse(`${String(refDate).slice(0, 10)}T00:00:00Z`)
-    : Date.now();
-  if (!Number.isFinite(qEndMs) || !Number.isFinite(refMs)) {
-    return { fiscalQuarter: raw, ageDays: null, isStale: false, label: raw };
-  }
-  const ageDays = Math.max(0, Math.round((refMs - qEndMs) / 86400000));
-  const ageMonths = Math.max(1, Math.round(ageDays / 30));
-  const isStale = ageDays > 150;
-  return {
-    fiscalQuarter: raw,
-    ageDays,
-    ageMonths,
-    isStale,
-    label: isStale ? `${raw} — ~${ageMonths}mo old ⚠️` : raw,
-  };
-}
+// Fundamental freshness evaluation imported and re-exported from ./liveFundamentalsFetcher.mjs
 
 /**
  * Summarizes live 5-level TMS market depth into OBIR, spread, and supply-wall detection.

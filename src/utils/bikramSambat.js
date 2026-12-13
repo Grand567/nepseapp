@@ -151,18 +151,22 @@ for (let y = 0; y < BS_MONTH_DAYS.length; y++) {
  * @returns {{ year: number, month: number, day: number, dayOfWeek: number }}
  */
 export function adToBs(date = new Date()) {
-  const d = new Date(date);
+  let d = new Date(date);
+  if (isNaN(d.getTime())) {
+    d = new Date();
+  }
   
   // Calculate NPT date (UTC + 5:45)
   const utc = d.getTime() + (d.getTimezoneOffset() * 60000);
   const nptTime = new Date(utc + (5.75 * 60 * 60000));
+  const safeDow = Number.isInteger(nptTime.getDay()) ? nptTime.getDay() : 0;
   
   const epoch = Date.UTC(1943, 3, 13); // 1943-04-13 AD = 2000-01-01 BS
   const target = Date.UTC(nptTime.getFullYear(), nptTime.getMonth(), nptTime.getDate());
   const diffDays = Math.round((target - epoch) / 86400000);
 
-  if (diffDays < 1 || diffDays > _totalDaysPassed) {
-    return { year: 2083, month: 1, day: 1, dayOfWeek: nptTime.getDay() };
+  if (!Number.isFinite(diffDays) || diffDays < 1 || diffDays > _totalDaysPassed) {
+    return { year: 2083, month: 1, day: 1, dayOfWeek: safeDow };
   }
 
   let yearIdx = -1;
@@ -174,7 +178,7 @@ export function adToBs(date = new Date()) {
   }
 
   if (yearIdx === -1) {
-    return { year: 2083, month: 1, day: 1, dayOfWeek: nptTime.getDay() };
+    return { year: 2083, month: 1, day: 1, dayOfWeek: safeDow };
   }
 
   const monthRemainder = diffDays - YEAR_DAYS_MAP[yearIdx].passed;
@@ -188,7 +192,7 @@ export function adToBs(date = new Date()) {
   }
 
   if (monthIdx === -1) {
-    return { year: 2000 + yearIdx, month: 1, day: 1, dayOfWeek: nptTime.getDay() };
+    return { year: 2000 + yearIdx, month: 1, day: 1, dayOfWeek: safeDow };
   }
 
   const day = monthRemainder - MONTH_DAYS_MAP[yearIdx][monthIdx].passed;
@@ -196,7 +200,7 @@ export function adToBs(date = new Date()) {
     year: 2000 + yearIdx,
     month: monthIdx + 1,
     day,
-    dayOfWeek: nptTime.getDay() // 0 = Sunday, 1 = Monday, ..., 6 = Saturday
+    dayOfWeek: safeDow // 0 = Sunday, 1 = Monday, ..., 6 = Saturday
   };
 }
 

@@ -54,7 +54,7 @@ test('Wave 4.12 Pre-Market UI Verification', async ({ page, context }) => {
   });
 
   const shelHasMarketStatus = modalText.includes('Market Closed') || modalText.includes('Market Open') || modalText.includes('LIVE') || modalText.includes('Live');
-  const shelHasDate = modalText.includes('2026-11-23') || modalText.includes('2026-11-24') || modalText.includes('Showing');
+  const shelHasDate = /\b202\d-\d{2}-\d{2}\b/.test(modalText) || /Last Session:\s*[A-Z][a-z]{2}\s+\d{1,2},\s*202\d/.test(modalText) || modalText.includes('Showing');
   console.log(`[Stage1 Test] SHEL checks: Status=${shelHasMarketStatus}, Date=${shelHasDate}`);
   console.log('[Stage1 Test] SHEL modal snippet:', modalText.slice(0, 400));
 

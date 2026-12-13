@@ -195,7 +195,7 @@ await runTest('[P5-07] bsToAd handles string/invalid dates safely; historyCache 
             brokerVault.includes('hasValidUnmaskedBrokers') &&
             !brokerVault.includes('Boolean(r.buyerMemberId || r.buyerBroker'),
     'brokerVault.mjs must back off ShareSansar retries and reject string-"0" masked floorsheets before ingest/hot-cache rebuild');
-  assert.ok(collector.includes('Refusing to persist/ingest masked partial batch'),
+  assert.ok(collector.includes('Refusing to persist/ingest incomplete/masked batch'),
     'dailyFloorsheetCollector.mjs must refuse saving/ingesting masked 0-broker batches');
 });
 
