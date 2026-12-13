@@ -833,6 +833,7 @@ export async function fetchStockFundamentals(symbol, forceRefresh = false) {
   const isTradingToday = isNepseTradingDay(new Date());
   const latestExpectedDate = latestTradingSession(new Date(), false);
   const allowStaticQuoteFastPath = !forceRefresh && !isLiveWindow;
+  let detail = null;
 
   if (allowStaticQuoteFastPath) {
     try {
@@ -851,6 +852,9 @@ export async function fetchStockFundamentals(symbol, forceRefresh = false) {
         const bvVal = f.book_value !== undefined && f.book_value !== 0 ? f.book_value : (f.book_value_per_share ?? null);
         const paidUpCap = toNullPos(f.paid_up_capital);
         const totalShares = toNullPos(f.shares_outstanding) ?? toNullPos(f.total_listed_shares) ?? (paidUpCap ? Math.round(paidUpCap / 100) : null);
+        const promPct = toNullFin(f.promoter_share_pct);
+        const pubPct = toNullPos(f.public_share_pct) ?? (promPct !== null ? +(100 - promPct).toFixed(2) : null);
+        const fyLabel = f.fiscal_quarter || f.fiscal_year || null;
         const fastDetail = {
           symbol: sym,
           companyName: scripRecord?.company_name || sym,
@@ -859,19 +863,27 @@ export async function fetchStockFundamentals(symbol, forceRefresh = false) {
           bookValue: bvVal,
           pe: (epsVal && epsVal > 0 && ltp > 0) ? Number((ltp / epsVal).toFixed(2)) : (f.pe ?? f.pe_ratio ?? null),
           pbv: (bvVal && bvVal > 0 && ltp > 0) ? Number((ltp / bvVal).toFixed(2)) : (f.pbv ?? null),
+          listedShares: totalShares,
           sharesOutstanding: totalShares,
           marketCap: f.market_cap || (ltp > 0 && totalShares ? Math.round(ltp * totalShares) : null),
           paidUpCapital: paidUpCap,
           publicFloatKitta: toNullPos(f.public_float_kitta),
-          promoterSharePct: toNullPos(f.promoter_share_pct),
-          publicSharePct: toNullPos(f.public_share_pct),
+          promoterSharePct: promPct,
+          publicSharePct: pubPct,
+          promoterPercentage: promPct,
+          publicPercentage: pubPct,
+          fiscalYear: fyLabel,
           roe: toNullFin(f.roe ?? f.roe_pct),
           isReal: true,
           isOfflinePrecomputed: true
         };
         fastDetail.data = fastDetail;
-        setCachedStockFundamentals(sym, fastDetail);
-        return fastDetail;
+        // Only short-circuit live /api/stock-detail/:symbol when local precomputed fundamentals also hold complete capital structure & promoter split
+        if (totalShares > 0 && promPct !== null && pubPct !== null && fyLabel) {
+          setCachedStockFundamentals(sym, fastDetail);
+          return fastDetail;
+        }
+        detail = fastDetail;
       }
       }
     } catch (_) {}
@@ -879,13 +891,11 @@ export async function fetchStockFundamentals(symbol, forceRefresh = false) {
 
   const qs = forceRefresh ? '?refresh=true' : '';
 
-  let detail = null;
-
   // 1. Fetch official stock details (market price, shares, high/low, etc.)
   try {
     const res = await fetchFromBackend(`/api/stock-detail/${encodeURIComponent(sym)}${qs}`, 35000);
     if (res && res.success && res.data) {
-      detail = { ...res.data };
+      detail = { ...(detail || {}), ...res.data };
     }
   } catch (_) {}
 

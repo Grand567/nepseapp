@@ -104,6 +104,7 @@ export async function fetchStockSnapshot(symbol) {
       }
       if ((liveDetail.pb || liveDetail.pbv) && Number(liveDetail.pb || liveDetail.pbv) > 0) {
         snapshot.pb = Number(liveDetail.pb || liveDetail.pbv);
+        snapshot.pbv = snapshot.pb;
       }
       if (liveDetail.bookValue && Number(liveDetail.bookValue) > 0) {
         snapshot.bookValue = Number(liveDetail.bookValue);
@@ -113,12 +114,17 @@ export async function fetchStockSnapshot(symbol) {
       }
       snapshot.dividendYield = liveDetail.dividendYield ?? null;
       
-      snapshot.listedShares = liveDetail.listedShares ?? liveDetail.sharesOutstanding ?? snapshot.listedShares;
       snapshot.paidUpCapital = liveDetail.paidUpCapital ?? null;
-      snapshot.promoterPercentage = liveDetail.promoterPercentage ?? liveDetail.promoterHolding ?? null;
+      const derivedFromPaidUp = snapshot.paidUpCapital > 0 ? Math.round(Number(snapshot.paidUpCapital) / 100) : null;
+      snapshot.listedShares = liveDetail.listedShares ?? liveDetail.sharesOutstanding ?? derivedFromPaidUp ?? snapshot.listedShares;
+      const rawPromPct = liveDetail.promoterPercentage ?? liveDetail.promoterSharePct ?? liveDetail.promoterHolding ?? null;
+      snapshot.promoterPercentage = rawPromPct !== null && rawPromPct !== '' && !isNaN(Number(rawPromPct)) ? Number(rawPromPct) : null;
+      const rawPubPct = liveDetail.publicPercentage ?? liveDetail.publicSharePct ?? null;
       snapshot.publicPercentage =
-        liveDetail.publicPercentage ??
-        (snapshot.promoterPercentage !== null && Number.isFinite(Number(snapshot.promoterPercentage)) ? 100 - Number(snapshot.promoterPercentage) : null);
+        (rawPubPct !== null && rawPubPct !== '' && !isNaN(Number(rawPubPct)))
+          ? Number(rawPubPct)
+          : (snapshot.promoterPercentage !== null ? +(100 - snapshot.promoterPercentage).toFixed(2) : null);
+      snapshot.isOfflinePrecomputed = Boolean(liveDetail.isOfflinePrecomputed);
       
       snapshot.rvol = liveDetail.rvol ?? null;
       snapshot.avgVolume20D = liveDetail.avgVolume20D ?? null;

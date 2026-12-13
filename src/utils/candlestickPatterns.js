@@ -610,8 +610,14 @@ export function detectCandlestickPatternsFromHistory(history = [], fallbackStock
       else if (!p2Bull && !p1Bull && !isBull && c.close < p1.close && p1.close < p2.close && bodyRatio >= 0.55 && (p1Body / p1Range) >= 0.5) {
         detectedId = 'three_black_crows';
       }
+      const p2Range = Math.max(0.01, p2.high - p2.low);
+      const p2MeaningfulBody = p2Body >= Math.max(0.5, p2Range * 0.30);
+      const thirdMeaningfulBody = body >= Math.max(0.5, range * 0.25);
+
       // Morning Star & Abandoned Baby
-      else if (!p2Bull && p2Body > p1Body * 1.8 && isBull && c.close >= (p2.open + p2.close) / 2) {
+      if (detectedId) {
+        // Keep Three White Soldiers / Three Black Crows intact
+      } else if (p2MeaningfulBody && thirdMeaningfulBody && !p2Bull && p2Body > p1Body * 1.8 && isBull && c.close >= (p2.open + p2.close) / 2) {
         if (p1.high < p2.low && p1.high < c.low) {
           detectedId = 'abandoned_baby';
         } else {
@@ -619,7 +625,7 @@ export function detectCandlestickPatternsFromHistory(history = [], fallbackStock
         }
       }
       // Evening Star
-      else if (p2Bull && p2Body > p1Body * 1.8 && !isBull && c.close <= (p2.open + p2.close) / 2) {
+      else if (p2MeaningfulBody && thirdMeaningfulBody && p2Bull && p2Body > p1Body * 1.8 && !isBull && c.close <= (p2.open + p2.close) / 2) {
         detectedId = 'evening_star';
       }
     }

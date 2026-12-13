@@ -656,7 +656,7 @@ function StockEntryExitCard({ entryExitPlan, d, isPrimePick, onOpenAnalyzer, onO
         padding: '6px 2px'
       }}>
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
-          <span>Risk:Reward: <strong style={{ color: '#38bdf8' }}>
+          <span>Net Risk:Reward: <strong style={{ color: '#38bdf8' }}>
             {(entryExitPlan?.levels?.rrr1 ?? rrr1) != null ? `${entryExitPlan?.levels?.rrr1 ?? rrr1} : 1` : '—'}
           </strong></span>
           {winRate != null && (
@@ -2149,19 +2149,30 @@ export default function StockDetailModal({
 
     const isBenchmarkEstimate = (eps === undefined || bookValue === undefined);
 
-    const rawPe = liveDetail?.pe > 0 ? Number(liveDetail.pe) : (s.pe > 0 ? Number(s.pe) : (eps !== undefined && eps > 0 && ltp > 0 ? +(ltp / eps).toFixed(2) : undefined));
+    const rawPe = (eps !== undefined && eps > 0 && ltp > 0)
+      ? +(ltp / eps).toFixed(2)
+      : (liveDetail?.pe > 0 ? Number(liveDetail.pe) : (s.pe > 0 ? Number(s.pe) : undefined));
     const pe = (rawPe != null && !isNaN(rawPe) && rawPe > 0) ? rawPe : undefined;
 
-    const rawPb = (liveDetail?.pbv > 0 ? Number(liveDetail.pbv) : (liveDetail?.pb > 0 ? Number(liveDetail.pb) : (s.pb > 0 ? Number(s.pb) : (s.pbv > 0 ? Number(s.pbv) : (bookValue !== undefined && bookValue > 0 && ltp > 0 ? +(ltp / bookValue).toFixed(2) : undefined)))));
+    const rawPb = (bookValue !== undefined && bookValue > 0 && ltp > 0)
+      ? +(ltp / bookValue).toFixed(2)
+      : (liveDetail?.pbv > 0 ? Number(liveDetail.pbv) : (liveDetail?.pb > 0 ? Number(liveDetail.pb) : (s.pbv > 0 ? Number(s.pbv) : (s.pb > 0 ? Number(s.pb) : undefined))));
     const pb = (rawPb != null && !isNaN(rawPb) && rawPb > 0) ? rawPb : undefined;
+
+    const liveRoeRaw = liveDetail?.roe ?? s.roe ?? cachedFundObj?.roe;
+    const roe = (liveRoeRaw !== undefined && liveRoeRaw !== null && Number(liveRoeRaw) !== 0 && !isNaN(Number(liveRoeRaw)))
+      ? Number(liveRoeRaw)
+      : (eps !== undefined && eps > 0 && bookValue !== undefined && bookValue > 0 ? +((eps / bookValue) * 100).toFixed(2) : undefined);
 
     const parseNumClean = (v) => {
       if (v == null) return 0;
       const num = typeof v === 'string' ? Number(v.replace(/,/g, '').trim()) : Number(v);
       return Number.isFinite(num) ? num : 0;
     };
-    const listedShares = parseNumClean(liveDetail?.listedShares || liveDetail?.sharesOutstanding || s.listedShares);
-    const paidUpCapital = parseNumClean(liveDetail?.paidUpCapital || s.paidUpCapital);
+    const rawPaidUp = parseNumClean(liveDetail?.paidUpCapital || s.paidUpCapital);
+    const paidUpCapital = rawPaidUp > 0 ? rawPaidUp : (parseNumClean(liveDetail?.listedShares || liveDetail?.sharesOutstanding) > 0 ? parseNumClean(liveDetail?.listedShares || liveDetail?.sharesOutstanding) * 100 : 0);
+    const derivedSharesFromPaidUp = paidUpCapital > 0 ? Math.round(paidUpCapital / 100) : 0;
+    const listedShares = parseNumClean(liveDetail?.listedShares || liveDetail?.sharesOutstanding) || derivedSharesFromPaidUp || parseNumClean(s.listedShares);
     const computedMarketCap = (listedShares > 0 && ltp > 0) ? listedShares * ltp : 0;
     const marketCap = computedMarketCap > 0 ? computedMarketCap : parseNumClean(liveDetail?.marketCap || s.marketCap);
 
@@ -2216,6 +2227,8 @@ export default function StockDetailModal({
       eps,
       pe,
       pb,
+      pbv: pb,
+      roe,
       bookValue,
       isBenchmarkEstimate,
       hasAuthenticFundamentals: !isBenchmarkEstimate,
@@ -2589,8 +2602,15 @@ export default function StockDetailModal({
       if (!active) return;
       if (snap) {
         setLiveDetail(prev => ({ ...(prev || {}), ...snap }));
-        if (snap.eps == null || snap.bookValue == null) {
-          fetchStockFundamentals(d.symbol).then(fund => {
+        if (
+          !snap.listedShares ||
+          snap.promoterPercentage == null ||
+          !snap.fiscalYear ||
+          snap.eps == null ||
+          snap.bookValue == null ||
+          snap.isOfflinePrecomputed
+        ) {
+          fetchStockFundamentals(d.symbol, true).then(fund => {
             if (active && fund) setLiveDetail(prev => ({ ...(prev || {}), ...fund }));
           }).catch(() => {});
         }
@@ -5725,7 +5745,9 @@ export default function StockDetailModal({
                     <div style={{ fontSize: 13, fontWeight: 900, color: '#ffffff', marginTop: 2, fontFamily: 'var(--font-mono)' }}>
                       {(() => {
                         if (overviewBrokerTapeMode === '1D_LIVE') {
-                          const v = Number(pure1DBa?.vwap || (pure1DBa?.totalAmount && pure1DBa?.totalVolume ? pure1DBa.totalAmount / pure1DBa.totalVolume : 0) || d?.vwap || d?.ltp || 0);
+                          const turnover1D = Number(pure1DBa?.totalTurnover || pure1DBa?.totalAmount || 0);
+                          const vol1D = Number(pure1DBa?.totalVolume || 0);
+                          const v = Number(pure1DBa?.vwap || (turnover1D > 0 && vol1D > 0 ? turnover1D / vol1D : 0) || d?.vwap || d?.ltp || 0);
                           return v > 0 ? `Rs. ${v.toFixed(1)}` : '—';
                         } else if (overviewBrokerTapeMode === '5D_SWING') {
                           const v = Number(broker5DData?.vwap || (broker5DData?.totalAmount && broker5DData?.totalVolume ? broker5DData.totalAmount / broker5DData.totalVolume : 0) || d?.vwap || 0);
@@ -5923,11 +5945,11 @@ export default function StockDetailModal({
                   <div style={{ background: 'rgba(244, 63, 94, 0.04)', border: '1px solid rgba(244, 63, 94, 0.2)', borderRadius: 12, padding: '12px 14px' }}>
                     <div style={{ fontSize: 12, fontWeight: 800, color: '#f87171', textTransform: 'uppercase', marginBottom: 8, display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 4 }}>
                       <span>Top Distributors</span>
-                      <span>BCR₃: {overviewBrokerTapeMode === '5D_SWING'
-                        ? (broker5DData?.bcr3SellPct ?? '—')
+                      <span>SCR₃: {overviewBrokerTapeMode === '5D_SWING'
+                        ? (broker5DData?.scr3SellPct ?? broker5DData?.bcr3SellPct ?? '—')
                         : overviewBrokerTapeMode === 'ALL_TIME'
-                          ? (allTimeBrokerAnalysis?.bcr3SellPct ?? allTimeBrokerAnalysis?.scr3SellPct ?? '—')
-                          : (pure1DBa?.bcr3SellPct ?? brokerConcentration.bcr3SellPct ?? 0)}%</span>
+                          ? (allTimeBrokerAnalysis?.scr3SellPct ?? allTimeBrokerAnalysis?.bcr3SellPct ?? '—')
+                          : (pure1DBa?.scr3SellPct ?? pure1DBa?.bcr3SellPct ?? brokerConcentration.bcr3SellPct ?? 0)}%</span>
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                       {(() => {

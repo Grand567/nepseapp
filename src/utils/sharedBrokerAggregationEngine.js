@@ -243,7 +243,7 @@ export function evaluateOrderFlowVeto(brokerData = {}, stockSummary = {}) {
   // this is institutional handover/absorption, NOT syndicate dumping.
   const isAbsorbedByInstitutionalSyndicate = bcr3 >= scr3 && netFlowPct >= 0;
 
-  const isWhaleMonopolyDump = topSellerShare >= 25.0 && topSellerNetDrainPct >= 15.0;
+  const isWhaleMonopolyDump = !isAbsorbedByInstitutionalSyndicate && topSellerShare >= 25.0 && topSellerNetDrainPct >= 15.0;
   const isSyndicateDistribution = !isAbsorbedByInstitutionalSyndicate && scr3 >= 38.0 && (netFlowPct < -5.0 || (topSellerNetDrainPct >= 10.0 && netFlowPct < 0));
   const isExtremeDumping = scr3 >= 50.0 && !isAbsorbedByInstitutionalSyndicate;
 
