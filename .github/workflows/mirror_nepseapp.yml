@@ -27,38 +27,4 @@ jobs:
       - name: Mirror commit state to Grand567/nepseapp
         env:
           GH_MIRROR_TOKEN: ${{ secrets.GH_MIRROR_TOKEN }}
-        run: |
-          if [ -z "$GH_MIRROR_TOKEN" ]; then
-            echo "::warning::GH_MIRROR_TOKEN secret is not set; skipping mirror to Grand567/nepseapp."
-            exit 0
-          fi
-
-          git config --local --unset-all http.https://github.com/.extraheader || true
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          git remote add mirror "https://x-access-token:${GH_MIRROR_TOKEN}@github.com/Grand567/nepseapp.git"
-          git fetch mirror main
-
-          TARGET_TREE=$(git rev-parse HEAD)
-          MIRROR_HEAD=$(git rev-parse mirror/main)
-
-          if git diff --quiet "$TARGET_TREE" "$MIRROR_HEAD"; then
-            echo "Grand567/nepseapp is already identical to Drabyashree-Nepse-Hub ($TARGET_TREE)."
-            exit 0
-          fi
-
-          if git merge-base --is-ancestor "$MIRROR_HEAD" "$TARGET_TREE"; then
-            echo "Fast-forwarding Grand567/nepseapp from $MIRROR_HEAD to $TARGET_TREE..."
-            git push mirror "$TARGET_TREE:refs/heads/main"
-          else
-            echo "Histories diverged; merging origin/main ($TARGET_TREE) into mirror/main ($MIRROR_HEAD) cleanly..."
-            git checkout -B mirror-sync "$MIRROR_HEAD"
-            git merge -X theirs --no-edit "$TARGET_TREE" -m "chore(sync): mirror Drabyashree-Nepse-Hub ($TARGET_TREE) into nepseapp"
-            if ! git diff --quiet HEAD "$TARGET_TREE"; then
-              git read-tree --reset -u "$TARGET_TREE"
-              git commit --amend --no-edit
-            fi
-            git diff --quiet HEAD "$TARGET_TREE"
-            git push mirror HEAD:refs/heads/main
-          fi
+        run: bash scripts/mirrorToNepseapp.sh

@@ -160,6 +160,7 @@ jobs:
           echo "Packed drabyashree_ledger.db.gz size: $SIZE_BYTES bytes (stored in Cloudflare R2)"
 
       - name: Commit and push updated EOD data
+        id: eod_commit
         if: (steps.session.outputs.should_run == 'true' && steps.verify.outputs.matrix_ready == 'true') || (steps.session.outputs.eod_telegram_needed == 'true' && (steps.verify.outputs.matrix_ready == 'true' || steps.session.outputs.already_synced == 'true'))
         run: |
           git config user.name "github-actions[bot]"
@@ -194,6 +195,7 @@ jobs:
           fi
 
           if git diff --cached --quiet; then
+            echo "eod_pushed=false" >> "$GITHUB_OUTPUT"
             echo "No EOD data changes to commit for ${{ steps.session.outputs.target_date }}."
             exit 0
           fi
@@ -202,6 +204,13 @@ jobs:
           git checkout -- .
           git pull --rebase origin main
           git push origin main
+          echo "eod_pushed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Mirror EOD commit to Grand567/nepseapp
+        if: steps.eod_commit.outputs.eod_pushed == 'true'
+        env:
+          GH_MIRROR_TOKEN: ${{ secrets.GH_MIRROR_TOKEN }}
+        run: bash scripts/mirrorToNepseapp.sh
 
       - name: Warm Render & verify live CDN session health
         if: steps.session.outputs.should_run == 'true' && steps.verify.outputs.matrix_ready == 'true'
