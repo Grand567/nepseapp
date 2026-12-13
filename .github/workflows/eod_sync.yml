@@ -24,6 +24,7 @@ concurrency:
 
 jobs:
   eod-sync:
+    if: github.repository == 'Grand567/Drabyashree-Nepse-Hub'
     name: Sync Daily Floorsheet, Broker Matrices & Sub-Files
     runs-on: ubuntu-latest
     timeout-minutes: 25
