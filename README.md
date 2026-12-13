@@ -209,3 +209,11 @@ VITE_FIREBASE_PROJECT_ID=...
 4. **Code splitting** — The main JS bundle is 2.1 MB (543 kB gzip). Use `React.lazy` + `Suspense` to lazy-load heavy panels (PredictorHub, StrategyLab, etc.) and cut first-load time.
 5. **Alert system** — Implement price/RSI/MACD alerts using a server-side WebSocket or polling job.
 6. **Portfolio tracker** — Wire the WACC calculator into a persistent portfolio view showing unrealized P&L, sector concentration, and CGT estimate.
+
+---
+
+## Deployment & Dual-Repo Sync Architecture
+
+- **Primary Repository (`origin`):** `Grand567/Drabyashree-Nepse-Hub` (`main`) — deploys the Vercel frontend (`drabyashree-nepse-hub`), runs daily automated EOD sync (`eod_sync.yml`), and deploys primary Render (`drabyashree-nepse-hub.onrender.com`).
+- **Mirrored Repository (`legacy-nepseapp`):** `Grand567/nepseapp` (`main`) — automatically kept in exact file parity on every `main` push via `.github/workflows/mirror_nepseapp.yml` (`GH_MIRROR_TOKEN`), keeping linked Render service `srv-dbvhvp4s728c73e2auo0` updated automatically.
+- **Commit Author Requirement:** Commits pushed to `main` must use a verified GitHub/Vercel email (`Grand567 <srexshk@gmail.com>`) so Vercel production deployments are never blocked.
