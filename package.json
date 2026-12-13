@@ -84,6 +84,10 @@
     "vite": "^5.3.1"
   },
   "overrides": {
-    "@grpc/grpc-js": "^1.14.5"
+    "@grpc/grpc-js": "^1.14.5",
+    "css-what": "^8.1.0",
+    "glob": "^15.0.3",
+    "minimatch": "^11.0.9",
+    "uuid": "^11.1.1"
   }
 }
