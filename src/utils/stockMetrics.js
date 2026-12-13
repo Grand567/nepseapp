@@ -13,33 +13,59 @@ export function calculateStockMetrics(stock = {}, priceHistory = []) {
   const rawListed = s.listedShares || s.sharesOutstanding || cachedFund?.listedShares || 0;
   const listedShares = Number(typeof rawListed === 'string' ? rawListed.replace(/,/g, '').trim() : rawListed) || 0;
 
-  // Cascade through all variants of promoter & public float percentages
-  // In NEPSE, when promoter lock-in expires (e.g. SHEL), promoter shares = 0 and public float = 100%
-  const rawPromoter = s.promoterPercentage ?? s.promoterPct ?? s.promoter_pct;
-  const rawPublic = s.publicPercentage ?? s.publicFloatPct ?? s.publicPct ?? s.public_pct;
+  // Cascade through all variants of promoter & public float percentages.
+  // Never fabricate 0% promoter / 100% public float when promoter filings are missing (null).
+  const rawPromoter =
+    s.promoterPercentage ??
+    s.promoterPct ??
+    s.promoter_pct ??
+    s.promoterSharePct ??
+    s.promoter_share_pct ??
+    cachedFund?.promoterPercentage ??
+    cachedFund?.promoterSharePct;
+  const rawPublic =
+    s.publicPercentage ??
+    s.publicFloatPct ??
+    s.publicPct ??
+    s.public_pct ??
+    s.publicSharePct ??
+    s.public_share_pct ??
+    cachedFund?.publicPercentage ??
+    cachedFund?.publicSharePct;
 
-  let promoterPct = (rawPromoter !== undefined && rawPromoter !== null && !isNaN(Number(rawPromoter))) 
-    ? Number(rawPromoter) 
-    : 0;
-  let publicPct = (rawPublic !== undefined && rawPublic !== null && !isNaN(Number(rawPublic)) && Number(rawPublic) > 0) 
-    ? Number(rawPublic) 
-    : (promoterPct > 0 ? +(100 - promoterPct).toFixed(2) : 100);
+  const hasExplicitPromoter =
+    rawPromoter !== undefined && rawPromoter !== null && rawPromoter !== '' && !isNaN(Number(rawPromoter));
+  const hasExplicitPublic =
+    rawPublic !== undefined && rawPublic !== null && rawPublic !== '' && !isNaN(Number(rawPublic)) && Number(rawPublic) > 0;
 
-  if (promoterPct === 0 && (rawPublic === 0 || rawPublic === undefined || rawPublic === null)) {
-    publicPct = 100;
-  }
-  
-  // Public float units
-  const publicShares = Number(s.publicShares || (listedShares > 0 ? Math.round(listedShares * (publicPct / 100)) : 0));
-  const promoterShares = Number(s.promoterShares || (listedShares > 0 ? Math.round(listedShares * (promoterPct / 100)) : 0));
+  let promoterPct = hasExplicitPromoter
+    ? Number(rawPromoter)
+    : (hasExplicitPublic ? +(100 - Number(rawPublic)).toFixed(2) : null);
+  let publicPct = hasExplicitPublic
+    ? Number(rawPublic)
+    : (promoterPct !== null ? +(100 - promoterPct).toFixed(2) : null);
+
+  // Public float units & promoter units (null when unknown)
+  const explicitPubShares = Number(s.publicShares || cachedFund?.publicShares || 0);
+  const explicitPromShares = Number(s.promoterShares || cachedFund?.promoterShares || 0);
+  const publicShares = explicitPubShares > 0
+    ? explicitPubShares
+    : (publicPct !== null && listedShares > 0 ? Math.round(listedShares * (publicPct / 100)) : null);
+  const promoterShares = hasExplicitPromoter && explicitPromShares > 0
+    ? explicitPromShares
+    : (promoterPct !== null && listedShares > 0 ? Math.round(listedShares * (promoterPct / 100)) : null);
 
   // Market Cap (compute dynamically from ltp * listedShares to ensure consistent price basis)
   const dynamicMarketCap = (ltp > 0 && listedShares > 0) ? ltp * listedShares : Number(s.marketCap || 0);
   const marketCap = dynamicMarketCap > 0 ? dynamicMarketCap : Number(s.marketCap || 0);
 
-  // Float Market Cap = Public Shares * LTP (mathematically bounded by total Market Cap)
-  const rawFloatMarketCap = publicShares > 0 && ltp > 0 ? publicShares * ltp : (marketCap * (publicPct / 100));
-  const floatMarketCap = marketCap > 0 ? Math.min(rawFloatMarketCap, marketCap) : rawFloatMarketCap;
+  // Float Market Cap = Public Shares * LTP (null if public float % is unknown)
+  const rawFloatMarketCap =
+    publicPct === null
+      ? null
+      : (publicShares != null && publicShares > 0 && ltp > 0 ? publicShares * ltp : (marketCap * (publicPct / 100)));
+  const floatMarketCap =
+    rawFloatMarketCap === null ? null : (marketCap > 0 ? Math.min(rawFloatMarketCap, marketCap) : rawFloatMarketCap);
 
   // Cap Category
   let capCategory = 'Low Cap';

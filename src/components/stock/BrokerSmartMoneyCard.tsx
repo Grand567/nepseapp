@@ -277,10 +277,11 @@ export function normalizeAndAggregateBrokerData(
 
     const anomalyScore = Number((rawAnomalyRatio * ticketMultiplier).toFixed(2));
 
+    const avgBuyTicketNpr = agg.buyTrades > 0 ? agg.buyTurnover / agg.buyTrades : 0;
     const footprintType: AuditedBrokerFlow['footprintType'] =
-      agg.buyTrades > 0 && avgBuyTicketKitta >= 200 && anomalyScore >= 2.0
+      agg.buyTrades > 0 && ((avgBuyTicketKitta >= 250 && anomalyScore >= 2.0) || avgBuyTicketNpr >= 500000)
         ? 'INSTITUTIONAL'
-        : agg.buyTrades > 0 && avgBuyTicketKitta >= 90
+        : agg.buyTrades > 0 && (avgBuyTicketKitta >= 250 || avgBuyTicketNpr >= 150000)
         ? 'HNI_MIX'
         : 'RETAIL_HERD';
 
@@ -1037,7 +1038,7 @@ function BrokerSmartMoneyCardInner({
         <div className="bg-slate-900/80 border border-sky-500/30 rounded-xl p-3 relative group">
           <div className="flex items-center justify-between">
             <div className="text-[11px] uppercase tracking-wider text-sky-400 font-semibold">
-              Top Holding Broker ({timeframe})
+              {timeframe === 'ALL' ? 'Top Holding Broker (ALL)' : `Top Net Buyer (${timeframe})`}
             </div>
             {allHoldersList && allHoldersList.length > 0 && (
               <button
@@ -1056,7 +1057,7 @@ function BrokerSmartMoneyCardInner({
           </div>
           <div className="text-[11px] text-sky-300 mt-0.5 font-medium">
             {summaryMetrics.topHoldingBroker
-              ? `+${formatInt(summaryMetrics.topHoldingBroker.netVolume)} kitta held • Avg: Rs ${summaryMetrics.topHoldingBroker.buyVwap > 0 ? summaryMetrics.topHoldingBroker.buyVwap : (currentPrice > 0 ? currentPrice : '—')}`
+              ? `+${formatInt(summaryMetrics.topHoldingBroker.netVolume)} kitta ${timeframe === 'ALL' ? 'held' : 'net'} • Avg: Rs ${summaryMetrics.topHoldingBroker.buyVwap > 0 ? summaryMetrics.topHoldingBroker.buyVwap : (currentPrice > 0 ? currentPrice : '—')}`
               : 'No net accumulators'}
           </div>
         </div>
@@ -1064,7 +1065,7 @@ function BrokerSmartMoneyCardInner({
         {/* Total Shares Held Till Now */}
         <div className="bg-slate-900/80 border border-emerald-500/30 rounded-xl p-3">
           <div className="text-[11px] uppercase tracking-wider text-emerald-400 font-semibold">
-            {timeframe === 'ALL' ? 'Total Locked (All-Time)' : `Net Accumulated (${timeframe})`}
+            {timeframe === 'ALL' ? 'Total Locked (All-Time)' : `Top Buyers Net Flow (${timeframe})`}
           </div>
           <div className="text-base md:text-lg font-bold font-mono text-emerald-400 mt-1">
             +{formatInt(summaryMetrics.totalSharesHeldTillNow)} kitta

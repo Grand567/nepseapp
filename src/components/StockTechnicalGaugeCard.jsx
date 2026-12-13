@@ -13,6 +13,7 @@ export default function StockTechnicalGaugeCard({ stock: rawStock = {}, history:
   const [gaugeMode, setGaugeMode] = useState('summary'); // 'summary' | 'ma' | 'osc'
   const [showIndicatorTable, setShowIndicatorTable] = useState(false);
   const [showAllPatterns, setShowAllPatterns] = useState(false);
+  const [candleViewMode, setCandleViewMode] = useState('patterns'); // 'patterns' | 'all_dates'
 
   const speedometer = useMemo(() => {
     return calculateTechnicalSpeedometer(stock, history, brokerData);
@@ -31,6 +32,37 @@ export default function StockTechnicalGaugeCard({ stock: rawStock = {}, history:
       changePct: Number(stock?.pChange || 0)
     }));
   }, [stock, history]);
+
+  const dailyOhlcLog = useMemo(() => {
+    const patByDate = new Map();
+    patternTimeline.forEach((p) => {
+      if (p?.date && !patByDate.has(p.date)) patByDate.set(p.date, p);
+    });
+    const normalized = (Array.isArray(history) ? history : [])
+      .map((c) => {
+        const dStr = String(c?.date || c?.businessDate || c?.time || '').slice(0, 10);
+        const close = Number(c?.close || c?.ltp || 0);
+        const open = Number(c?.open || close);
+        const high = Math.max(close, open, Number(c?.high || close));
+        const lowRaw = Number(c?.low || close);
+        const low = lowRaw > 0 ? Math.min(close, open, lowRaw) : Math.min(close, open);
+        return { date: dStr, open, high, low, close, volume: Number(c?.volume || 0) };
+      })
+      .filter((c) => c.date && c.close > 0)
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    const enriched = normalized.map((c, idx) => {
+      const prevClose = idx > 0 ? normalized[idx - 1].close : c.open;
+      const changePct = prevClose > 0 ? +(((c.close - prevClose) / prevClose) * 100).toFixed(2) : 0;
+      const direction = Math.abs(c.close - c.open) <= Math.max(0.2, (c.high - c.low) * 0.12)
+        ? 'DOJI'
+        : c.close >= c.open
+          ? 'BULL'
+          : 'BEAR';
+      return { ...c, changePct, direction, pattern: patByDate.get(c.date) || null };
+    });
+    return enriched.reverse();
+  }, [history, patternTimeline]);
 
   const activeData = gaugeMode === 'ma'
     ? speedometer.maSummary
@@ -323,25 +355,123 @@ export default function StockTechnicalGaugeCard({ stock: rawStock = {}, history:
                 Candlestick Pattern Recognition (Date-Wise)
               </div>
               <div style={{ fontSize: 11.5, color: '#94a3b8' }}>
-                28-Pattern Multi-Candle Scanner on Daily OHLC History
+                {candleViewMode === 'patterns'
+                  ? 'Matched reversal/indecision patterns (switch to All Dates for daily OHLC)'
+                  : 'Complete trading-session OHLC candlesticks (every trading date)'}
               </div>
             </div>
           </div>
 
-          <span style={{
-            fontSize: 11,
-            fontWeight: 800,
-            padding: '3px 9px',
-            borderRadius: 12,
-            background: 'rgba(56, 189, 248, 0.12)',
-            border: '1px solid rgba(56, 189, 248, 0.3)',
-            color: '#38bdf8'
-          }}>
-            {patternTimeline.length} Patterns Found
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <div style={{ display: 'inline-flex', background: 'rgba(15,23,42,0.8)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 10, padding: 2 }}>
+              <button
+                type="button"
+                onClick={() => setCandleViewMode('patterns')}
+                style={{
+                  fontSize: 11,
+                  fontWeight: 800,
+                  padding: '3px 9px',
+                  borderRadius: 8,
+                  border: 'none',
+                  cursor: 'pointer',
+                  background: candleViewMode === 'patterns' ? 'rgba(56, 189, 248, 0.2)' : 'transparent',
+                  color: candleViewMode === 'patterns' ? '#38bdf8' : '#94a3b8'
+                }}
+              >
+                Patterns ({patternTimeline.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setCandleViewMode('all_dates')}
+                style={{
+                  fontSize: 11,
+                  fontWeight: 800,
+                  padding: '3px 9px',
+                  borderRadius: 8,
+                  border: 'none',
+                  cursor: 'pointer',
+                  background: candleViewMode === 'all_dates' ? 'rgba(16, 185, 129, 0.2)' : 'transparent',
+                  color: candleViewMode === 'all_dates' ? '#34d399' : '#94a3b8'
+                }}
+              >
+                All Dates ({dailyOhlcLog.length})
+              </button>
+            </div>
+          </div>
         </div>
 
-        {primaryPattern ? (
+        {candleViewMode === 'all_dates' ? (
+          dailyOhlcLog.length > 0 ? (
+            <div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {(showAllPatterns ? dailyOhlcLog : dailyOhlcLog.slice(0, 15)).map((row, idx) => {
+                  const badgeColor = row.direction === 'BULL' ? '#10b981' : row.direction === 'BEAR' ? '#f43f5e' : '#fbbf24';
+                  const badgeBg = row.direction === 'BULL' ? 'rgba(16, 185, 129, 0.14)' : row.direction === 'BEAR' ? 'rgba(244, 63, 94, 0.14)' : 'rgba(245, 158, 11, 0.14)';
+                  return (
+                    <div
+                      key={`${row.date}-${idx}`}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        padding: '8px 10px',
+                        background: 'rgba(255,255,255,0.02)',
+                        border: '1px solid rgba(255,255,255,0.05)',
+                        borderRadius: 10,
+                        fontSize: 12,
+                        gap: 8,
+                        flexWrap: 'wrap'
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontWeight: 800, color: '#f8fafc', fontFamily: 'var(--font-mono)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span>📅 {row.date}</span>
+                          {row.pattern && (
+                            <span style={{ fontSize: 10.5, fontWeight: 800, padding: '1px 6px', borderRadius: 5, background: 'rgba(168,85,247,0.18)', color: '#c084fc' }}>
+                              {row.pattern.name}
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: 11, color: '#94a3b8', fontFamily: 'var(--font-mono)', marginTop: 2 }}>
+                          O: {row.open} • H: {row.high} • L: {row.low} • C: {row.close} • Vol: {row.volume.toLocaleString()}
+                        </div>
+                      </div>
+                      <div style={{ textAlign: 'right' }}>
+                        <span style={{ fontSize: 10.5, fontWeight: 800, padding: '2px 7px', borderRadius: 6, background: badgeBg, color: badgeColor }}>
+                          {row.direction} ({row.changePct >= 0 ? '+' : ''}{row.changePct}%)
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              {dailyOhlcLog.length > 15 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllPatterns(prev => !prev)}
+                  style={{
+                    width: '100%',
+                    marginTop: 8,
+                    padding: '7px 12px',
+                    borderRadius: 8,
+                    background: 'rgba(16, 185, 129, 0.1)',
+                    border: '1px solid rgba(16, 185, 129, 0.25)',
+                    color: '#34d399',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
+                >
+                  {showAllPatterns ? 'Show Latest 15 Sessions' : `Show All ${dailyOhlcLog.length} Trading Dates`}
+                </button>
+              )}
+            </div>
+          ) : (
+            <div style={{ padding: '14px 10px', textAlign: 'center', color: '#94a3b8', fontSize: 12.5 }}>
+              Daily OHLC candlestick history is loading.
+            </div>
+          )
+        ) : primaryPattern ? (
           <>
             {/* Featured Latest Pattern Card with Authentic Share Hub SVG */}
             <div style={{
@@ -418,7 +548,7 @@ export default function StockTechnicalGaugeCard({ stock: rawStock = {}, history:
                   Recent Date-Wise Candlestick Formations
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {(showAllPatterns ? patternTimeline.slice(1, 12) : patternTimeline.slice(1, 5)).map((pat, idx) => {
+                  {(showAllPatterns ? patternTimeline.slice(1) : patternTimeline.slice(1, 5)).map((pat, idx) => {
                     const isBull = pat.type === 'bullish';
                     const isBear = pat.type === 'bearish';
                     return (
