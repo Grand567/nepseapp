@@ -33,11 +33,14 @@ test.describe('Drabyashree NEPSE - Market, IPO & Portfolio Audit', () => {
 
     // Ensure we are on Market Dashboard
     await page.evaluate(() => (window as any).__setActiveTab('dashboard'));
-    // Wait for initial market engine skeleton to finish
+    // Wait for initial market engine skeleton and live/fallback index fetch to finish
     await page.waitForFunction(() => {
       const txt = document.body.innerText;
-      return !txt.includes('Loading Real-Time NEPSE Market Engine') && (txt.includes('NEPSE Index') || txt.includes('Turnover'));
-    }, { timeout: 60000 });
+      return !txt.includes('Loading Real-Time NEPSE Market Engine') &&
+             !txt.includes('Fetching Live...') &&
+             /\b\d,\d{3}\.\d{2}\b/.test(txt) &&
+             txt.includes('Total Turnover');
+    }, null, { timeout: 60000 });
 
     // 1. Verify Live Indices and Benchmarks Ground Truth
     const latestBenchmark = db.prepare(`

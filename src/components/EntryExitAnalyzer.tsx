@@ -952,6 +952,8 @@ export function EntryExitAnalyzer({
                 verdict={plan.verdict}
                 setupScore={plan.setupScore ?? plan.score ?? plan.guruScore ?? 50}
                 riskGate={plan.riskGate}
+                symbol={plan.symbol || symbol}
+                sector={(plan as any)?.sector || stockInfo?.sector}
               />
 
               <WhatNextPanel

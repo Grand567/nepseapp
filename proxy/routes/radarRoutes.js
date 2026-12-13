@@ -1320,6 +1320,59 @@ function setFlowchartV3Cache(key, entry) {
   flowchartV3Cache.set(key, entry);
 }
 
+async function computeAndCacheFlowchartV3({ maxPrice = 500, minTurnover = 8000000 } = {}) {
+  const cacheKey = `${maxPrice}_${minTurnover}`;
+  // Use HOT_CACHE live overlay immediately when already warmed; never block HTTP response on cold rebuildHotCache()
+  const liveRadar = Array.isArray(HOT_CACHE?.radarByTimeframe?.[1]) ? HOT_CACHE.radarByTimeframe[1] : [];
+  const liveDate = HOT_CACHE.lastUpdatedDate ? String(HOT_CACHE.lastUpdatedDate).slice(0, 10) : null;
+  const livePricesMap = new Map();
+  for (const s of liveRadar) {
+    const ltp = Number(s?.latestClose || s?.ltp || 0);
+    const turnover = Number(s?.totalTurnover || s?.turnover || 0);
+    if (s?.symbol && ltp > 0) {
+      livePricesMap.set(String(s.symbol).toUpperCase().trim(), {
+        ltp,
+        pChange: Number(s.priceChangePct || 0),
+        turnover,
+        volume: Number(s.totalVolume || 0),
+        high: Number(s?.highPrice || s?.high || 0) || null,
+        low: Number(s?.lowPrice || s?.low || 0) || null,
+        prevClose: Number(s?.prevClose || 0) || null,
+        date: s?.tradeDate ? String(s.tradeDate).slice(0, 10) : liveDate,
+      });
+    }
+  }
+
+  const result = scanFlowchartV3SwingCandidates({
+    db,
+    maxPrice,
+    minTurnover,
+    livePricesMap: livePricesMap.size > 0 ? livePricesMap : null,
+    limit: 20,
+  });
+
+  const dualTierMaxPrice = maxPrice === 0 ? 0 : Math.max(650, maxPrice);
+  const dualTierKey = `${dualTierMaxPrice}_${Math.min(minTurnover, 2500000)}`;
+  const cachedDual = dualTierCache.get(dualTierKey);
+  const dualTier = (cachedDual && (Date.now() - cachedDual.at) < FLOWCHART_V3_TTL_MS)
+    ? cachedDual.data
+    : scanDualTierCandidates({
+        db,
+        maxPrice: dualTierMaxPrice,
+        minTurnover: Math.min(minTurnover, 2500000),
+        limit: 12,
+      });
+
+  const merged = { ...result, dualTier };
+  setFlowchartV3Cache(cacheKey, { at: Date.now(), data: merged });
+  return merged;
+}
+
+export async function warmFlowchartV3Cache() {
+  if (!db) return null;
+  return computeAndCacheFlowchartV3({ maxPrice: 500, minTurnover: 8000000 });
+}
+
 /**
  * GET /api/radar/flowchart-v3 & /api/swing/flowchart-v3
  * Serves empirically calibrated 6-Gate Flowchart v3.0 7-10D swing candidates
@@ -1343,48 +1396,7 @@ router.get(["/radar/flowchart-v3", "/swing/flowchart-v3"], async (req, res) => {
 
     let pending = flowchartV3InFlight.get(cacheKey);
     if (!pending) {
-      pending = (async () => {
-        // Use HOT_CACHE live overlay immediately when already warmed; never block HTTP response on cold rebuildHotCache()
-        const liveRadar = Array.isArray(HOT_CACHE?.radarByTimeframe?.[1]) ? HOT_CACHE.radarByTimeframe[1] : [];
-        const liveDate = HOT_CACHE.lastUpdatedDate ? String(HOT_CACHE.lastUpdatedDate).slice(0, 10) : null;
-        const livePricesMap = new Map();
-        for (const s of liveRadar) {
-          const ltp = Number(s?.latestClose || s?.ltp || 0);
-          const turnover = Number(s?.totalTurnover || s?.turnover || 0);
-          if (s?.symbol && ltp > 0) {
-            livePricesMap.set(String(s.symbol).toUpperCase().trim(), {
-              ltp,
-              pChange: Number(s.priceChangePct || 0),
-              turnover,
-              volume: Number(s.totalVolume || 0),
-              high: Number(s?.highPrice || s?.high || 0) || null,
-              low: Number(s?.lowPrice || s?.low || 0) || null,
-              prevClose: Number(s?.prevClose || 0) || null,
-              date: s?.tradeDate ? String(s.tradeDate).slice(0, 10) : liveDate,
-            });
-          }
-        }
-
-        const result = scanFlowchartV3SwingCandidates({
-          db,
-          maxPrice,
-          minTurnover,
-          livePricesMap: livePricesMap.size > 0 ? livePricesMap : null,
-          limit: 20,
-        });
-
-        const dualTierMaxPrice = maxPrice === 0 ? 0 : Math.max(650, maxPrice);
-        const dualTier = scanDualTierCandidates({
-          db,
-          maxPrice: dualTierMaxPrice,
-          minTurnover: Math.min(minTurnover, 2500000),
-          limit: 12,
-        });
-
-        const merged = { ...result, dualTier };
-        setFlowchartV3Cache(cacheKey, { at: Date.now(), data: merged });
-        return merged;
-      })().finally(() => {
+      pending = computeAndCacheFlowchartV3({ maxPrice, minTurnover }).finally(() => {
         flowchartV3InFlight.delete(cacheKey);
       });
       flowchartV3InFlight.set(cacheKey, pending);

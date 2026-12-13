@@ -881,20 +881,37 @@ export function AccumulationDistributionRadar({
     setLoading(true);
     setIsRecalculatingTimeframe(true);
     try {
-      const [liveRes, brokerMap, fsRes, fastRadar] = await Promise.all([
-        loadNepseData(dt || '').catch(() => null),
-        fetchMarketWideBrokerSummaryMap(radarDays, { date: dt || undefined, refresh: false }).catch(() => null),
-        fetchRealFloorsheet('', dt || undefined).catch(() => []),
+      const fsPromise = fetchRealFloorsheet('', dt || undefined).then((fsRes) => {
+        if (radarReqIdRef.current !== reqId) return;
+        const fsRows = Array.isArray(fsRes) ? fsRes : (fsRes?.content || fsRes?.data || fsRes?.rows || []);
+        setFloorsheet(Array.isArray(fsRows) ? fsRows : []);
+      }).catch(() => {});
+
+      const nepsePromise = loadNepseData(dt || '').then((liveRes) => {
+        if (radarReqIdRef.current !== reqId) return null;
+        if (Array.isArray(liveRes?.stocks) && liveRes.stocks.length > 0) {
+          setStocks(liveRes.stocks);
+        } else if (!dt && Array.isArray(propStocks) && propStocks.length > 0) {
+          setStocks(propStocks);
+        }
+        return liveRes;
+      }).catch(() => null);
+
+      const [brokerMap, fastRadar] = await Promise.all([
+        Promise.race([
+          fetchMarketWideBrokerSummaryMap(radarDays, { date: dt || undefined, refresh: false }).catch(() => null),
+          new Promise<null>((r) => setTimeout(() => r(null), 4000))
+        ]),
         (!dt && radarDays === 1) ? fetchPrecomputedRadar(1).catch(() => null) : Promise.resolve(null),
       ]);
+      await Promise.race([
+        Promise.allSettled([nepsePromise, fsPromise]),
+        new Promise((r) => setTimeout(r, 2500))
+      ]);
       if (radarReqIdRef.current !== reqId) return;
-      if (Array.isArray(liveRes?.stocks) && liveRes.stocks.length > 0) {
-        setStocks(liveRes.stocks);
-      } else if (!dt && Array.isArray(propStocks) && propStocks.length > 0) {
+      if (!dt && Array.isArray(propStocks) && propStocks.length > 0 && stocks.length === 0) {
         setStocks(propStocks);
       }
-      const fsRows = Array.isArray(fsRes) ? fsRes : (fsRes?.content || fsRes?.data || fsRes?.rows || []);
-      setFloorsheet(Array.isArray(fsRows) ? fsRows : []);
       if (!dt) {
         if (fastRadar?.success) {
           if (typeof fastRadar.loadedTradingDays === 'number') setLoadedTradingDays(fastRadar.loadedTradingDays);
@@ -974,17 +991,35 @@ export function AccumulationDistributionRadar({
       setLoading(true);
       try {
         const effInitialDate = radarDate || incomingDate || '';
-        const [liveRes, datesRes, brokerMapRes, fsRes, fastRadarRes] = await Promise.allSettled([
-          loadNepseData(effInitialDate),
+        const fsPromise = fetchRealFloorsheet('', effInitialDate || undefined).then((rawFs: any) => {
+          if (!isMounted || radarReqIdRef.current !== reqId) return [];
+          const rows = Array.isArray(rawFs) ? rawFs : (rawFs?.content || rawFs?.data || rawFs?.rows || []);
+          const safeRows = Array.isArray(rows) ? rows : [];
+          setFloorsheet(safeRows);
+          return safeRows;
+        }).catch(() => []);
+
+        const livePromise = loadNepseData(effInitialDate).then((liveRes: any) => {
+          if (!isMounted || radarReqIdRef.current !== reqId) return [];
+          const liveStocks = Array.isArray(liveRes?.stocks) ? liveRes.stocks : [];
+          if (liveStocks.length > 0) {
+            setStocks(liveStocks);
+            if (!initialSymbol) setSelectedStockSymbol(liveStocks[0].symbol);
+          }
+          return liveStocks;
+        }).catch(() => []);
+
+        const brokerMapPromise = fetchMarketWideBrokerSummaryMap(1, { date: effInitialDate || undefined }).catch(() => null);
+        const [datesRes, brokerMapRes, fastRadarRes] = await Promise.allSettled([
           fetchAvailableTradingDates(),
-          fetchMarketWideBrokerSummaryMap(1, { date: effInitialDate || undefined }),
-          fetchRealFloorsheet('', effInitialDate || undefined),
+          Promise.race([brokerMapPromise, new Promise<null>((r) => setTimeout(() => r(null), 4000))]),
           !effInitialDate ? fetchPrecomputedRadar(1) : Promise.resolve(null),
         ]);
+        const [fsRows] = await Promise.all([
+          Promise.race([fsPromise, new Promise<any[]>((r) => setTimeout(() => r([]), 2500))]),
+          Promise.race([livePromise, new Promise<any[]>((r) => setTimeout(() => r([]), 2500))]),
+        ]);
         if (!isMounted || radarReqIdRef.current !== reqId) return;
-        const rawFs: any = fsRes.status === 'fulfilled' ? fsRes.value : null;
-        const fsRows = Array.isArray(rawFs) ? rawFs : (rawFs?.content || rawFs?.data || rawFs?.rows || []);
-        setFloorsheet(Array.isArray(fsRows) ? fsRows : []);
         if (datesRes.status === 'fulfilled' && Array.isArray(datesRes.value) && datesRes.value.length > 0) {
           setAvailableSessionDates(datesRes.value);
           setLoadedTradingDays(datesRes.value.length);
@@ -998,14 +1033,8 @@ export function AccumulationDistributionRadar({
           ? mergeRadarBrokerLayers(1, brokerMapRes.status === 'fulfilled' ? brokerMapRes.value : null, fastR)
           : applyBrokerSummaryMapToRecord(brokerMapRes.status === 'fulfilled' ? brokerMapRes.value : null, 1);
         setStockBrokerDataMap(mergedMap);
-        const liveStocks = (liveRes.status === 'fulfilled' && Array.isArray(liveRes.value?.stocks) && liveRes.value.stocks.length > 0)
-          ? liveRes.value.stocks
-          : [];
+        const liveStocks = stocks.length > 0 ? stocks : (Array.isArray(propStocks) ? propStocks : []);
         if (liveStocks.length > 0) {
-          setStocks(liveStocks);
-          if (!initialSymbol) {
-            setSelectedStockSymbol(liveStocks[0].symbol);
-          }
           if (!effInitialDate && !hasCapturedRef.current) {
             hasCapturedRef.current = true;
             const enrichedForArchive = liveStocks.map((st: any) => {
@@ -1387,7 +1416,7 @@ export function AccumulationDistributionRadar({
         corneringAnalysis
       };
     });
-  }, [stocks, floorsheetBySymbol, stockBrokerDataMap, whaleStreakMap, radarDays, evaluateUnifiedStep4Flow]);
+  }, [stocks, floorsheetBySymbol, stockBrokerDataMap, whaleStreakMap, radarDays, radarDate, evaluateUnifiedStep4Flow]);
 
   // Sector-by-Sector #1 Smart Money Accumulation Champions
   const sectorChampions = useMemo(() => {

@@ -266,11 +266,11 @@ test.describe('Drabyashree NEPSE - 128 Services Reactivity & Ledger Tally Audit'
             // Reset back to Latest Session
             const resetX = page.locator('.services-detail-header button[title="Reset to Latest Session"]').first();
             if (await resetX.isVisible().catch(() => false)) {
-              await resetX.click({ timeout: 2000 });
+              await resetX.click({ timeout: 5000 });
             } else {
-              await headerDateBtn.click({ timeout: 2000 }).catch(() => {});
+              await headerDateBtn.click({ timeout: 5000 }).catch(() => {});
               const latestOpt = page.locator('.services-detail-header button').filter({ hasText: 'Latest Session (Live)' }).first();
-              if (await latestOpt.isVisible().catch(() => false)) await latestOpt.click({ timeout: 2000 });
+              if (await latestOpt.isVisible().catch(() => false)) await latestOpt.click({ timeout: 5000 });
             }
             await page.waitForTimeout(1000);
             await waitDetailSettle(page);

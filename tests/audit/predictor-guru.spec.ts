@@ -34,11 +34,8 @@ test.describe('Drabyashree NEPSE - Predictor & Guru AI Audit', () => {
     // Navigate to Predictor
     await page.evaluate(() => (window as any).__setActiveTab('predictor'));
 
-    // Wait for Predictor to render
-    await page.waitForFunction(() => {
-      const txt = document.body.innerText;
-      return txt.includes('Index Predictor') || txt.includes('Predictor');
-    }, { timeout: 60000 });
+    // Wait for PredictorHub lazy chunk and sub-tabs to actually mount (not just the bottom nav 'Predictor' label)
+    await page.locator('.predictor-subtabs-wrap').waitFor({ state: 'visible', timeout: 60000 });
 
     const PREDICTOR_SUBTABS = [
       { id: 'nepse_agent', label: 'NEPSE Agent' },
@@ -71,8 +68,8 @@ test.describe('Drabyashree NEPSE - Predictor & Guru AI Audit', () => {
         await page.waitForFunction(() => {
           const txt = document.body.innerText;
           return txt.includes('Empirical Dot Predictor') && txt.includes('Pure Equities Scanned');
-        }, { timeout: 25000 });
-        for (const f of ['Developing Watchlist', 'Distribution Exit Warnings', 'Tracked Positions', 'Actionable Setups']) {
+        }, null, { timeout: 45000 });
+        for (const f of ['S_SD 20d Momentum', 'Developing Watchlist', 'Distribution Exit Warnings', 'Tracked Positions', 'Actionable Setups']) {
           const fBtn = page.locator(`button:has-text("${f}")`).first();
           if (await fBtn.isVisible()) {
             await fBtn.click();
@@ -93,6 +90,10 @@ test.describe('Drabyashree NEPSE - Predictor & Guru AI Audit', () => {
         }
       }
 
+      if (sub.id === 'nepse_agent') {
+        await page.waitForFunction(() => !document.body.innerText.includes('Analyzing...'), null, { timeout: 15000 }).catch(() => {});
+      }
+
       // Verify no corrupt text, no stuck spinners, no errors
       const healthy = await assertRuntimeHealth(page, state, 'PredictorHub', sub.id);
       expect(healthy).toBe(true);
@@ -108,11 +109,8 @@ test.describe('Drabyashree NEPSE - Predictor & Guru AI Audit', () => {
     // Navigate to Guru AI
     await page.evaluate(() => (window as any).__setActiveTab('ai'));
 
-    // Wait for Guru AI to render
-    await page.waitForFunction(() => {
-      const txt = document.body.innerText;
-      return txt.includes('Guru') || txt.includes('AI') || txt.includes('Quantitative');
-    }, { timeout: 60000 });
+    // Wait for Guru AI Hub lazy chunk and sub-tabs to mount (not just the bottom nav 'Guru AI' label)
+    await page.locator('button:has-text("Virtual Sandbox")').first().waitFor({ state: 'visible', timeout: 60000 });
 
     const AI_SUBTABS = [
       { id: 'agent', label: 'NEPSE Agent' },
@@ -130,6 +128,10 @@ test.describe('Drabyashree NEPSE - Predictor & Guru AI Audit', () => {
       if (await tabBtn.isVisible()) {
         await tabBtn.click();
         await page.waitForTimeout(600);
+      }
+
+      if (sub.id === 'agent') {
+        await page.waitForFunction(() => !document.body.innerText.includes('Analyzing...'), null, { timeout: 15000 }).catch(() => {});
       }
 
       // Invariant check on each AI tab

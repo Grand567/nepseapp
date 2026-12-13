@@ -965,20 +965,24 @@ export function MarketSummaryService({ selectedDate, date }: { selectedDate?: st
   const runLoad = async (isCancelled: () => boolean) => {
     const seq = ++loadSeqRef.current;
     try {
-      const [m, idx] = await Promise.all([
+      const fetchPair = Promise.all([
         fetchMarketSummary(activeDate),
         fetchIndices(activeDate),
-      ]);
+      ]).then(([m, idx]) => {
+        if (isCancelled() || loadSeqRef.current !== seq) return;
+        setData(m?.data ?? null);
+        const validIndices = Array.isArray(idx?.data)
+          ? idx.data.filter((item: any) => {
+              const val = Number(item?.value);
+              if (!item || !Number.isFinite(val) || val <= 0) return false;
+              return true;
+            })
+          : [];
+        setIndices(validIndices);
+      }).catch(() => {});
+
+      await Promise.race([fetchPair, new Promise((r) => setTimeout(r, 4000))]);
       if (isCancelled() || loadSeqRef.current !== seq) return;
-      setData(m?.data ?? null);
-      const validIndices = Array.isArray(idx?.data)
-        ? idx.data.filter((item: any) => {
-            const val = Number(item?.value);
-            if (!item || !Number.isFinite(val) || val <= 0) return false;
-            return true;
-          })
-        : [];
-      setIndices(validIndices);
       setLoading(false);
 
       // Background non-blocking load for multi-session historical timeframes
@@ -1476,14 +1480,18 @@ export function NewsService() {
   const loadData = async (force = false) => {
     let timerId: ReturnType<typeof setTimeout> | null = null;
     try {
+      const newsPromise = fetchMarketNews(force).then((liveNews) => {
+        if (liveNews && Array.isArray(liveNews) && liveNews.length > 0) {
+          setData(liveNews);
+          setLastUpdated(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+        }
+        return liveNews;
+      }).catch(() => []);
+
       const timeoutFallback = new Promise<any>((resolve) => {
-        timerId = setTimeout(() => resolve([]), 18000);
+        timerId = setTimeout(() => resolve([]), 4000);
       });
-      const liveNews = await Promise.race([fetchMarketNews(force), timeoutFallback]);
-      if (liveNews && Array.isArray(liveNews) && liveNews.length > 0) {
-        setData(liveNews);
-        setLastUpdated(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
-      }
+      await Promise.race([newsPromise, timeoutFallback]);
     } catch (_) {} finally {
       if (timerId) clearTimeout(timerId);
     }
@@ -2349,10 +2357,14 @@ export function SectorHeatmapService({
   const [timeframe, setTimeframe] = useState('1D');
   const [refreshing, setRefreshing] = useState(false);
   const heatmapSeqRef = useRef(0);
+  const lastFetchedScopeRef = useRef(
+    Array.isArray(propStocks) && propStocks.length > 20 ? `${activeDate}::1D` : ''
+  );
 
   const loadData = async (activeTf = timeframe) => {
     const seq = ++heatmapSeqRef.current;
-    if (!sectors.length) setLoading(true);
+    const scopeKey = `${activeDate}::${activeTf}`;
+    if (!sectors.length || lastFetchedScopeRef.current !== scopeKey) setLoading(true);
     try {
       const hasMatchingProps = Array.isArray(propStocks) && propStocks.length > 20;
       const cached = activeDate ? null : getCachedStocks();
@@ -2362,7 +2374,7 @@ export function SectorHeatmapService({
       if (!rawStocks) {
         const res = await Promise.race([
           loadNepseData(activeDate),
-          new Promise<any>((resolve) => setTimeout(() => resolve({ stocks: activeDate ? [] : (getCachedStocks() || []), source: 'cached-fallback' }), 2500))
+          new Promise<any>((resolve) => setTimeout(() => resolve({ stocks: activeDate ? [] : (getCachedStocks() || []), source: 'cached-fallback' }), 10000))
         ]);
         rawStocks = res?.stocks;
       }
@@ -2436,6 +2448,7 @@ export function SectorHeatmapService({
         pChange: s.verifiedCount > 0 ? +(s.totalChange / s.verifiedCount).toFixed(2) : null
       }));
       if (seq !== heatmapSeqRef.current) return;
+      lastFetchedScopeRef.current = scopeKey;
       setSectors(list.sort((a: any, b: any) => (b.pChange ?? -999) - (a.pChange ?? -999)));
     } catch (_) {} finally {
       if (seq === heatmapSeqRef.current) setLoading(false);
@@ -5175,20 +5188,32 @@ export function MutualFundsService({ stocks = [] }: { stocks?: any[] } = {}) {
   };
 
   const loadData = async () => {
-    setLoading(true);
+    const initialFb = buildFallbackFromStocks();
+    if (initialFb.length > 0 && funds.length === 0) {
+      setFunds(initialFb);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     try {
-      const res = await Promise.race([
-        fetchMutualFunds(),
-        new Promise<any>((_, reject) => setTimeout(() => reject(new Error('timeout')), 10000))
+      const mfPromise = fetchMutualFunds().then((res) => {
+        const list = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : []);
+        if (list.length > 0) {
+          setFunds(list);
+          return list;
+        }
+        return null;
+      }).catch(() => null);
+
+      const resList = await Promise.race([
+        mfPromise,
+        new Promise<any>((resolve) => setTimeout(() => resolve(null), 3500))
       ]);
-      const list = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : []);
-      if (list.length > 0) {
-        setFunds(list);
-      } else {
+      if (!resList && funds.length === 0) {
         setFunds(buildFallbackFromStocks());
       }
     } catch (_) {
-      setFunds(buildFallbackFromStocks());
+      if (funds.length === 0) setFunds(buildFallbackFromStocks());
     }
     setLoading(false);
   };
@@ -5794,14 +5819,18 @@ export function MarketDepthService({ initialSymbol = 'NABIL', stocks = [] }: { i
     if (!sym) return;
     if (!silent) setLoading(true);
     try {
-      const res = await Promise.race([
-        fetchMarketDepth(sym),
-        new Promise<any>((resolve) => setTimeout(() => resolve(null), 12000))
+      const depthPromise = fetchMarketDepth(sym).then((res) => {
+        const data = res?.data || res;
+        if (data && (Array.isArray(data.bids) || Array.isArray(data.asks))) {
+          setDepthData(prev => (prev && !prev.isFallback && data.isFallback) ? prev : data);
+        }
+        return data;
+      }).catch(() => null);
+
+      await Promise.race([
+        depthPromise,
+        new Promise<any>((resolve) => setTimeout(() => resolve(null), 4000))
       ]);
-      const data = res?.data || res;
-      if (data && (Array.isArray(data.bids) || Array.isArray(data.asks))) {
-        setDepthData(prev => (prev && !prev.isFallback && data.isFallback) ? prev : data);
-      }
     } catch (_) {}
     if (!silent) setLoading(false);
   };

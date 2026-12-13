@@ -1172,7 +1172,12 @@ export const StockInformationHubModal: React.FC<StockInformationHubModalProps> =
 
     const isLive = Boolean(marketStatus?.isOpen);
     const todayIso = formatNptDateIso ? formatNptDateIso(new Date()) : new Date().toISOString().slice(0, 10);
-    const lastValidDay = getLastValidTradingDay ? String(getLastValidTradingDay(new Date(), true)).slice(0, 10) : todayIso;
+    const rawLastValid = getLastValidTradingDay ? getLastValidTradingDay(new Date(), true) : null;
+    const lastValidDay = rawLastValid instanceof Date
+      ? (formatNptDateIso ? formatNptDateIso(rawLastValid) : rawLastValid.toISOString().slice(0, 10))
+      : (rawLastValid && /^\d{4}-\d{2}-\d{2}/.test(String(rawLastValid)))
+        ? String(rawLastValid).slice(0, 10)
+        : todayIso;
 
     // Check dates from available payload fields
     const rawDate = 
@@ -1195,7 +1200,10 @@ export const StockInformationHubModal: React.FC<StockInformationHubModalProps> =
 
     let bsFormatted = '';
     try {
-      const dt = activeDateStr ? new Date(activeDateStr + 'T12:00:00Z') : new Date();
+      const normalizedIso = /^\d{4}-\d{2}-\d{2}/.test(String(activeDateStr || ''))
+        ? String(activeDateStr).slice(0, 10)
+        : todayIso;
+      const dt = new Date(`${normalizedIso}T12:00:00Z`);
       const nep = getNepaliDate(dt);
       bsFormatted = nep?.formattedNp || '';
     } catch (_) {}

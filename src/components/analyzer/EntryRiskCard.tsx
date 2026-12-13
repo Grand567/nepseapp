@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Target, ShieldAlert, TrendingUp, Info, Calculator, Coins, AlertTriangle, CheckCircle2, Lock, ArrowRight } from 'lucide-react';
-import { calculateNetProfit, formatRiskReward } from '../../utils/riskManagement';
+import { Target, ShieldAlert, TrendingUp, Info, Calculator, Coins, AlertTriangle, CheckCircle2, Lock, ArrowRight, Copy, Check } from 'lucide-react';
+import { calculateNetProfit, calculateTradeStressAndWacc, formatRiskReward } from '../../utils/riskManagement';
 import { calculateBrokerCommission } from '../../constants/marketRules';
 
 interface EntryRiskCardProps {
@@ -59,11 +59,13 @@ interface EntryRiskCardProps {
   setupScore?: number;
   riskGate?: any;
   isAvoid?: boolean;
+  symbol?: string;
+  sector?: string;
 }
 
 const CAPITAL_PRESETS = [50000, 100000, 250000, 500000, 1000000];
 
-export function EntryRiskCard({ levels, currentPrice, quantMetrics, verdict, setupScore, riskGate, isAvoid }: EntryRiskCardProps) {
+export function EntryRiskCard({ levels, currentPrice, quantMetrics, verdict, setupScore, riskGate, isAvoid, symbol, sector }: EntryRiskCardProps) {
   const isSetupGated = Boolean(
     isAvoid ||
     (verdict && (
@@ -200,6 +202,54 @@ export function EntryRiskCard({ levels, currentPrice, quantMetrics, verdict, set
   const [calcSellPrice, setCalcSellPrice] = useState<number>(0);
   const [calcShares, setCalcShares] = useState<number>(0);
   const [calcHoldingType, setCalcHoldingType] = useState<'short' | 'long'>('short');
+  const [existingShares, setExistingShares] = useState<number>(0);
+  const [existingWacc, setExistingWacc] = useState<number>(0);
+  const [copiedDossier, setCopiedDossier] = useState<boolean>(false);
+
+  const stressAndWacc = useMemo(() => {
+    const t1 = levels?.target1?.price || entryPx * 1.10;
+    const qtyForStress = finalShares >= 10 ? finalShares : 10;
+    return calculateTradeStressAndWacc({
+      entryPrice: entryPx,
+      stopPrice: stopPx,
+      targetPrice: t1,
+      shares: qtyForStress,
+      existingShares,
+      existingWacc,
+      holdingDays: calcHoldingType === 'long' ? 520 : 90,
+    });
+  }, [entryPx, stopPx, levels?.target1?.price, finalShares, existingShares, existingWacc, calcHoldingType]);
+
+  const handleCopyPromptV2Dossier = async () => {
+    const symLabel = symbol ? `${symbol}${sector ? ` / ${sector}` : ''}` : '[SYMBOL / SECTOR]';
+    const t1Px = levels?.target1?.price ?? +(entryPx * 1.10).toFixed(1);
+    const t2Px = levels?.target2?.price ?? +(entryPx * 1.18).toFixed(1);
+    const horizonStr = calcHoldingType === 'long' ? '>365d (3.75% CGT)' : '<=365d (5% CGT)';
+    const existingStr = existingShares > 0 && existingWacc > 0
+      ? `${existingShares} kitta @ Avg WACC Rs ${existingWacc} (New Pooled WACC: Rs ${stressAndWacc?.pooledWacc ?? entryPx})`
+      : '0 kitta';
+    const dossier = [
+      `### PRE-FILLED PROMPT V2 TRADE DOSSIER`,
+      `- Stock Symbol & Sector: ${symLabel}`,
+      `- Latest Closing Price (LTP): Rs ${entryPx}`,
+      `- Total Trading Capital: Rs ${portfolioCapital.toLocaleString()}`,
+      `- Max Risk Per Trade (% of capital): ${effectiveRiskPct}%`,
+      `- Existing Holdings: ${existingStr}`,
+      `- Intended Horizon & CGT Tier: ${horizonStr}`,
+      `- Planned Entry / Stop-Loss: Rs ${entryPx} / Rs ${stopPx}`,
+      `- Target 1 / Target 2: Rs ${t1Px} / Rs ${t2Px}`,
+      `- App Sizing & Stress: ${finalShares} kitta (Rs ${totalPositionOutlay.toLocaleString()}) | Net R:R ${stressAndWacc?.netRR ?? 'N/A'}:1 | Breakeven WR ${stressAndWacc?.breakevenWinRatePct ?? 'N/A'}%`,
+      `- T+2 Circuit Stress (1D -15% / 2D -27.75%): -Rs ${stressAndWacc?.circuit1Loss?.toLocaleString() ?? 0} / -Rs ${stressAndWacc?.circuit2Loss?.toLocaleString() ?? 0}`,
+      `- App Verdict / Score: ${verdict || 'N/A'} (Score ${setupScore ?? 'N/A'})`,
+    ].join('\n');
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(dossier);
+        setCopiedDossier(true);
+        setTimeout(() => setCopiedDossier(false), 2000);
+      }
+    } catch (_) {}
+  };
 
   // Sync calc inputs when not actively open, so typing is not overwritten
   const t1Price = levels?.target1?.price || entryPx * 1.10;
@@ -245,6 +295,16 @@ export function EntryRiskCard({ levels, currentPrice, quantMetrics, verdict, set
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={handleCopyPromptV2Dossier}
+            className="text-[11px] font-bold px-2.5 py-1 rounded-full border flex items-center gap-1.5 bg-blue-950/60 border-blue-700/70 text-blue-300 hover:bg-blue-900/60 transition-colors"
+            title="Copy live numbers pre-filled for Prompt v2 5-Gate Audit"
+          >
+            {copiedDossier ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
+            {copiedDossier ? 'Copied Prompt v2' : 'Copy Prompt v2'}
+          </button>
+
           {/* Gated Stance Badge */}
           {isSetupGated && (
             <span className="text-xs font-bold px-2.5 py-1 rounded-full border flex items-center gap-1.5 bg-rose-950/60 border-rose-700/80 text-rose-300">
@@ -601,6 +661,47 @@ export function EntryRiskCard({ levels, currentPrice, quantMetrics, verdict, set
             <span>{t2Risk.warning}</span>
           </div>
         )}
+
+        {/* 2-Day T+2 Circuit Stress Test & Net R:R Gate */}
+        {stressAndWacc && (
+          <div className="rounded-xl border border-slate-800 bg-slate-950/65 p-3 space-y-2">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <span className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">
+                NEPSE T+2 Circuit Stress & Net R:R Gate
+              </span>
+              {stressAndWacc.netRR != null && (
+                <span className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full border ${
+                  stressAndWacc.passesMinRR
+                    ? 'bg-emerald-950/60 border-emerald-700/70 text-emerald-300'
+                    : 'bg-amber-950/60 border-amber-700/70 text-amber-300'
+                }`}>
+                  Net R:R {stressAndWacc.netRR}:1 {stressAndWacc.passesMinRR ? '✓ (>= 1:2)' : '⚠ < 1:2 (Pullback Needed)'}
+                  {stressAndWacc.breakevenWinRatePct != null ? ` • Min WR ${stressAndWacc.breakevenWinRatePct}%` : ''}
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+              <div className="rounded-lg bg-slate-900/70 border border-slate-800/80 px-2.5 py-2">
+                <div className="text-[10px] text-slate-400">1-Day -15% Circuit (Rs. {stressAndWacc.circuit1Price})</div>
+                <div className="font-mono font-bold text-amber-300 mt-0.5">
+                  -Rs. {stressAndWacc.circuit1Loss.toLocaleString()} ({portfolioCapital > 0 ? ((stressAndWacc.circuit1Loss / portfolioCapital) * 100).toFixed(2) : '0.00'}%)
+                </div>
+              </div>
+              <div className="rounded-lg bg-slate-900/70 border border-rose-900/50 px-2.5 py-2">
+                <div className="text-[10px] text-rose-300/90">2-Day T+2 Lock -27.75% (Rs. {stressAndWacc.circuit2Price})</div>
+                <div className="font-mono font-bold text-rose-400 mt-0.5">
+                  -Rs. {stressAndWacc.circuit2Loss.toLocaleString()} ({portfolioCapital > 0 ? ((stressAndWacc.circuit2Loss / portfolioCapital) * 100).toFixed(2) : '0.00'}%)
+                </div>
+              </div>
+              <div className="rounded-lg bg-slate-900/70 border border-slate-800/80 px-2.5 py-2">
+                <div className="text-[10px] text-slate-400">New Trade / Pooled WACC</div>
+                <div className="font-mono font-bold text-sky-300 mt-0.5">
+                  Rs. {stressAndWacc.pooledWacc.toFixed(2)} ({stressAndWacc.pooledTotalShares} kitta)
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* ── E-batch: Net P&L Calculator ── */}
@@ -649,9 +750,36 @@ export function EntryRiskCard({ levels, currentPrice, quantMetrics, verdict, set
               </div>
             </div>
 
-            <div className="flex gap-3">
-              <button onClick={() => setCalcHoldingType('short')} className={`text-[10px] px-2.5 py-1 rounded-full border transition-colors ${calcHoldingType === 'short' ? 'bg-blue-950 border-blue-700 text-blue-300' : 'border-slate-700 text-slate-500'}`}>Short-term CGT 5.0% (≤365d)</button>
-              <button onClick={() => setCalcHoldingType('long')} className={`text-[10px] px-2.5 py-1 rounded-full border transition-colors ${calcHoldingType === 'long' ? 'bg-emerald-950 border-emerald-700 text-emerald-300' : 'border-slate-700 text-slate-500'}`}>Long-term CGT 3.75% (&gt;365d)</button>
+            <div className="flex gap-3 flex-wrap items-center justify-between">
+              <div className="flex gap-2">
+                <button onClick={() => setCalcHoldingType('short')} className={`text-[10px] px-2.5 py-1 rounded-full border transition-colors ${calcHoldingType === 'short' ? 'bg-blue-950 border-blue-700 text-blue-300' : 'border-slate-700 text-slate-500'}`}>Short-term CGT 5.0% (≤365d)</button>
+                <button onClick={() => setCalcHoldingType('long')} className={`text-[10px] px-2.5 py-1 rounded-full border transition-colors ${calcHoldingType === 'long' ? 'bg-emerald-950 border-emerald-700 text-emerald-300' : 'border-slate-700 text-slate-500'}`}>Long-term CGT 3.75% (&gt;365d)</button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-800/70">
+              <div>
+                <div className="text-[10px] text-slate-500 mb-1">Existing Holdings (Kitta)</div>
+                <input
+                  type="number"
+                  min={0}
+                  value={existingShares || ''}
+                  onChange={(e: React.ChangeEvent<HTMLInputElement>) => setExistingShares(Math.max(0, +e.target.value))}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-md px-2 py-1 text-[11px] font-mono text-white focus:outline-none focus:border-blue-600"
+                  placeholder="0"
+                />
+              </div>
+              <div>
+                <div className="text-[10px] text-slate-500 mb-1">Existing Avg WACC (Rs.)</div>
+                <input
+                  type="number"
+                  min={0}
+                  value={existingWacc || ''}
+                  onChange={(e: React.ChangeEvent<HTMLInputElement>) => setExistingWacc(Math.max(0, +e.target.value))}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-md px-2 py-1 text-[11px] font-mono text-white focus:outline-none focus:border-blue-600"
+                  placeholder="0"
+                />
+              </div>
             </div>
 
             {netCalcResult && !netCalcResult.error ? (

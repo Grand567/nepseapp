@@ -14,6 +14,8 @@ const DISK_FUND_CACHE_PATH = path.join(CACHE_DIR, 'live_fundamentals_cache.json'
 const FUNDAMENTALS_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const NEWS_FEED_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const _fundCache = new Map();
+const _deepQuarterCache = new Map();
+let _shareSansarDeepBreakerUntil = 0;
 let _diskCacheLoaded = false;
 let _newsFeedCache = { ts: 0, items: [] };
 
@@ -451,4 +453,572 @@ export async function fetchStockSpecificNews(symbol, compName = '', { localPort 
   }
   matched.sort((a, b) => b._ts - a._ts);
   return matched.slice(0, 3).map(({ title, date, source }) => ({ title, date, source }));
+}
+
+/**
+ * Evaluates whether a NEPSE BS fiscal quarter string (e.g. "Q4 2081/82") is stale relative to refDate.
+ */
+export function evaluateFundamentalFreshness(fiscalQuarter, refDate = null) {
+  const raw = String(fiscalQuarter || '').trim();
+  if (!raw) return { fiscalQuarter: null, ageDays: null, isStale: false, label: null };
+  const m = raw.match(/Q([1-4])\s*(20\d{2})\s*\/\s*(\d{2,4})/i);
+  if (!m) return { fiscalQuarter: raw, ageDays: null, isStale: false, label: raw };
+  const q = Number(m[1]);
+  const bsStart = Number(m[2]);
+  const adStart = bsStart - 57; // BS 2081/82 starts mid-July 2024 AD
+  const qEndMap = {
+    1: `${adStart}-10-17`,
+    2: `${adStart + 1}-01-14`,
+    3: `${adStart + 1}-04-13`,
+    4: `${adStart + 1}-07-16`,
+  };
+  const qEndMs = Date.parse(`${qEndMap[q]}T00:00:00Z`);
+  const refMs = refDate && /^\d{4}-\d{2}-\d{2}$/.test(String(refDate).slice(0, 10))
+    ? Date.parse(`${String(refDate).slice(0, 10)}T00:00:00Z`)
+    : Date.now();
+  if (!Number.isFinite(qEndMs) || !Number.isFinite(refMs)) {
+    return { fiscalQuarter: raw, ageDays: null, isStale: false, label: raw };
+  }
+  const ageDays = Math.max(0, Math.round((refMs - qEndMs) / 86400000));
+  const ageMonths = Math.max(1, Math.round(ageDays / 30));
+  const isStale = ageDays > 150;
+  return {
+    fiscalQuarter: raw,
+    ageDays,
+    ageMonths,
+    isStale,
+    label: isStale ? `${raw} — ~${ageMonths}mo old ⚠️` : raw,
+  };
+}
+
+/**
+ * Maps a row from SQLite `scrip_fundamentals` into the canonical quarterly summary shape.
+ */
+export function mapSqliteFundamentalsRow(sf) {
+  if (!sf || typeof sf !== 'object') return null;
+  const toOptNum = (v) => (v != null && Number.isFinite(Number(v)) ? Number(v) : null);
+  const eps = toOptNum(sf.eps_ttm);
+  const bookValue = toOptNum(sf.book_value_per_share ?? sf.bvps);
+  if (eps === null && bookValue === null) return null;
+
+  const rawPaidUp = Number(sf.paid_up_capital ?? sf.paid_up_capital_npr ?? 0);
+  const paidUpCapital = Number.isFinite(rawPaidUp) && rawPaidUp > 0 ? rawPaidUp : null;
+  const rawRoe = sf.roe_pct != null && Number(sf.roe_pct) !== 0 ? Number(sf.roe_pct) : null;
+  const roe = rawRoe !== null && Number.isFinite(rawRoe)
+    ? +rawRoe.toFixed(2)
+    : (eps !== null && bookValue !== null && bookValue > 0 ? +((eps / bookValue) * 100).toFixed(2) : null);
+
+  const rawDate = String(sf.release_date || sf.updated_at || '').trim();
+  const reportDate = /^\d{4}-\d{2}-\d{2}/.test(rawDate) ? rawDate.slice(0, 10) : null;
+
+  return {
+    eps,
+    bookValue,
+    paidUpCapital,
+    npl: toOptNum(sf.npl_pct),
+    car: toOptNum(sf.car_pct),
+    distributableEps: toOptNum(sf.distributable_eps),
+    roe,
+    fiscalYear: sf.fiscal_quarter || sf.fiscal_year || 'Latest Reported Period',
+    reportDate,
+    source: 'SQLite scrip_fundamentals',
+  };
+}
+
+/**
+ * Normalizes ShareSansar quarter titles like "1st Quarter 2083/2084" into "Q1 2083/84".
+ */
+function normalizeShareSansarQuarterLabel(raw) {
+  const s = String(raw || '').trim();
+  const m = s.match(/([1-4])(?:st|nd|rd|th)?\s*Quarter\s*(20\d{2})\s*[\/\-]\s*(20)?(\d{2})/i);
+  if (!m) return s || null;
+  return `Q${m[1]} ${m[2]}/${m[4]}`;
+}
+
+/**
+ * Parses ShareSansar's `POST /company-quarterly-report` HTML tables into structured sector ratios & financials.
+ */
+export function parseShareSansarQuarterlyHtml(html, sectorHint = '') {
+  if (!html || typeof html !== 'string') return null;
+  const $ = cheerio.load(html);
+  const tables = $('table');
+  if (tables.length === 0) return null;
+
+  let fiscalYear = null;
+  const out = {
+    sector: sectorHint || null,
+    fiscalYear: null,
+    fiscalQuarter: null,
+    paidUpCapital: null,
+    reserves: null,
+    retainedEarnings: null,
+    totalEquity: null,
+    longTermLoans: null,
+    operatingIncome: null,
+    electricitySales: null,
+    impairmentCharge: null,
+    financialExpenses: null,
+    provisionForTax: null,
+    nonOperatingIncome: null,
+    netProfit: null,
+    eps: null,
+    bookValue: null,
+    pe: null,
+    pbv: null,
+    roe: null,
+    roa: null,
+    car: null,
+    cdRatio: null,
+    npl: null,
+    costOfFunds: null,
+    interestSpread: null,
+    loanLossProvisionPct: null,
+    currentRatio: null,
+    debtToEquity: null,
+    interestCoverage: null,
+    nonOperatingGainPct: null,
+    source: 'ShareSansar Quarterly Statement',
+  };
+
+  tables.each((_, tbl) => {
+    const headerCells = $(tbl).find('thead th, tr:first-child th').map((__, th) => $(th).text().replace(/\s+/g, ' ').trim()).get();
+    const headerStr = headerCells.join(' ');
+    const scale = /Rs\.?\s*in\s*'?\s*000/i.test(headerStr) ? 1000 : 1;
+    if (!fiscalYear) {
+      for (const h of headerCells) {
+        const norm = normalizeShareSansarQuarterLabel(h);
+        if (norm && /^Q[1-4]\s+20\d{2}\/\d{2}/.test(norm)) {
+          fiscalYear = norm;
+          break;
+        }
+      }
+    }
+
+    $(tbl).find('tr').each((__, tr) => {
+      const cells = $(tr).find('td');
+      if (cells.length < 2) return;
+      const label = $(cells[0]).text().replace(/\s+/g, ' ').trim().toLowerCase();
+      const val = parseNum($(cells[1]).text());
+      if (val === null) return;
+
+      if (label === 'share capital' || label === 'paid up capital') out.paidUpCapital = val * scale;
+      else if (label === 'retained earnings') out.retainedEarnings = val * scale;
+      else if (label === 'reserves' || label === 'reserve & surplus') out.reserves = val * scale;
+      else if (label === 'total equity') out.totalEquity = val * scale;
+      else if (label.includes('loans & long-term liabilities') || label === 'debt securities issued' || label === 'borrowing') {
+        out.longTermLoans = (out.longTermLoans || 0) + val * scale;
+      } else if (label === 'total operating income' || label === 'operating income') out.operatingIncome = val * scale;
+      else if (label.includes('income from sales of electricity')) out.electricitySales = val * scale;
+      else if (label.includes('impairment charge')) out.impairmentCharge = val * scale;
+      else if (label === 'financial expenses') out.financialExpenses = val * scale;
+      else if (label === 'provision for tax' || label === 'current tax') out.provisionForTax = val * scale;
+      else if (label === 'non operating income' || label === 'income from other sources') out.nonOperatingIncome = val * scale;
+      else if (label === 'profit for the period' || label === 'net profit') out.netProfit = val * scale;
+      else if (label.includes('basic earnings per share') || label.includes('earnings per share')) out.eps = val;
+      else if (label.includes('capital fund to rwa')) out.car = val;
+      else if (label.includes('loan loss provision')) out.loanLossProvisionPct = val;
+      else if (label.includes('non-performing loan') || label === 'npl' || label.includes('npl to total')) out.npl = val;
+      else if (label.includes('cost of funds')) out.costOfFunds = val;
+      else if (label.includes('credit to deposit ratio')) out.cdRatio = val;
+      else if (label.includes('interest spread')) out.interestSpread = val;
+      else if (label.includes('net worth per share') || label.includes('networth per share')) out.bookValue = val;
+      else if (label.includes('p/e ratio') || label.includes('price to earning ratio')) out.pe = val;
+      else if (label.includes('price to book')) out.pbv = val;
+      else if (label.includes('return on equity')) out.roe = val;
+      else if (label.includes('return on assets')) out.roa = val;
+      else if (label.includes('current ratio')) out.currentRatio = val;
+    });
+  });
+
+  out.fiscalYear = fiscalYear;
+  out.fiscalQuarter = fiscalYear;
+
+  const isBfi = out.car != null || out.cdRatio != null || /bank|finance|microfinance|laghubitta/i.test(sectorHint || '');
+  const effectiveEquity = out.totalEquity ?? ((out.paidUpCapital || 0) + (out.reserves || 0) + (out.retainedEarnings || 0));
+  if (!isBfi && out.longTermLoans != null && effectiveEquity > 0) {
+    out.debtToEquity = +(out.longTermLoans / effectiveEquity).toFixed(2);
+  }
+  if (out.financialExpenses != null && out.financialExpenses > 0 && out.netProfit != null) {
+    const ebit = out.netProfit + (out.provisionForTax || 0) + out.financialExpenses;
+    out.interestCoverage = +(ebit / out.financialExpenses).toFixed(2);
+  }
+  if (out.nonOperatingIncome != null && out.netProfit != null && out.netProfit > 0) {
+    out.nonOperatingGainPct = +((out.nonOperatingIncome / out.netProfit) * 100).toFixed(2);
+  }
+
+  return (out.eps !== null || out.bookValue !== null || out.netProfit !== null) ? out : null;
+}
+
+/**
+ * Extracts recent corporate dilution/supply flags (right shares, promoter sales) from ShareSansar announcements JSON.
+ */
+export function parseShareSansarAnnouncementsJson(payload, { refDate = null, maxAgeDays = 60 } = {}) {
+  const rows = Array.isArray(payload?.data) ? payload.data : [];
+  const refMs = refDate && /^\d{4}-\d{2}-\d{2}/.test(String(refDate))
+    ? Date.parse(`${String(refDate).slice(0, 10)}T00:00:00Z`)
+    : Date.now();
+  const recentNotices = [];
+  let hasPendingRightShare = false;
+  let hasPromoterSellNotice = false;
+
+  for (const item of rows) {
+    const pubDate = String(item?.published_date || '').slice(0, 10);
+    const pubMs = pubDate ? Date.parse(`${pubDate}T00:00:00Z`) : NaN;
+    if (Number.isFinite(pubMs) && (refMs - pubMs) > maxAgeDays * 86400000) continue;
+
+    const cleanTitle = String(item?.title || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!cleanTitle) continue;
+    const lower = cleanTitle.toLowerCase();
+
+    const isRight = /(right\s*share|हकप्रद)/i.test(lower) && !/(allotted|listing|refund)/i.test(lower);
+    const isPromoterSale = /promoter.*sell|promoter\s+share.*sale/i.test(lower);
+    if (isRight) hasPendingRightShare = true;
+    if (isPromoterSale) hasPromoterSellNotice = true;
+    if (isRight || isPromoterSale || /quarter|profit|dividend|agm|book\s*clos/i.test(lower)) {
+      recentNotices.push({ date: pubDate || null, title: cleanTitle, isRight, isPromoterSale });
+    }
+  }
+
+  return {
+    hasPendingRightShare,
+    hasPromoterSellNotice,
+    recentNotices: recentNotices.slice(0, 5),
+  };
+}
+
+/**
+ * Evaluates sector-aware fundamental health gates (PASS / CAUTION / FAIL) from quarterly metrics.
+ */
+export function evaluateFundamentalHealthGate(detail) {
+  if (!detail || typeof detail !== 'object') {
+    return { status: 'CAUTION', vetoes: [], warnings: ['Quarterly ratios unavailable'], flags: [] };
+  }
+  const vetoes = [];
+  const warnings = [];
+  const n = (v) => (v != null && Number.isFinite(Number(v)) ? Number(v) : null);
+
+  const eps = n(detail.eps);
+  const npl = n(detail.npl);
+  const car = n(detail.car);
+  const cdRatio = n(detail.cdRatio);
+  const intCov = n(detail.interestCoverage);
+  const dte = n(detail.debtToEquity);
+  const nonOpPct = n(detail.nonOperatingGainPct);
+  const retained = n(detail.retainedEarnings);
+
+  if (eps !== null && eps < 0) vetoes.push(`Negative EPS (Rs. ${eps})`);
+  if (npl !== null && npl > 5.0) vetoes.push(`NPL ${npl}% > 5.0%`);
+  if (car !== null && car < 11.0) vetoes.push(`CAR ${car}% < 11.0%`);
+  if (cdRatio !== null && cdRatio > 89.5) vetoes.push(`CD Ratio ${cdRatio}% > 89.5%`);
+  if (intCov !== null && intCov < 1.5) vetoes.push(`Weak Interest Coverage (${intCov}x < 1.5x)`);
+
+  if (dte !== null && dte > 2.5) warnings.push(`High Debt/Equity (${dte}x > 2.5x)`);
+  if (nonOpPct !== null && nonOpPct > 25) warnings.push(`One-Off Non-Op Gain (${nonOpPct}% of Profit)`);
+  if (retained !== null && retained < 0) warnings.push('Negative Retained Earnings (Dividend Risk)');
+  if (detail.hasPendingRightShare) warnings.push('Pending Right Share Dilution');
+  if (detail.hasPromoterSellNotice) warnings.push('Recent Promoter Share Sale Notice');
+
+  const status = vetoes.length > 0 ? 'FAIL' : warnings.length > 0 ? 'CAUTION' : 'PASS';
+  return { status, vetoes, warnings, flags: [...vetoes, ...warnings] };
+}
+
+/**
+ * Scrapes ShareSansar's full quarterly statement tables + recent corporate announcements for a symbol.
+ */
+export async function fetchDeepCompanyQuarterlyReport(symbol, { timeoutMs = 8000, forceRefresh = false } = {}) {
+  const sym = String(symbol || '').toUpperCase().replace(/[^A-Z0-9]/g, '').trim();
+  if (!sym) return null;
+
+  const cached = _deepQuarterCache.get(sym);
+  if (!forceRefresh && cached && (Date.now() - cached.ts) < FUNDAMENTALS_CACHE_TTL_MS) {
+    return cached.data;
+  }
+  if (Date.now() < _shareSansarDeepBreakerUntil) return null;
+
+  try {
+    const companyUrl = `https://www.sharesansar.com/company/${encodeURIComponent(sym.toLowerCase())}`;
+    const page = await axios.get(companyUrl, { headers: DEFAULT_HEADERS, timeout: timeoutMs });
+    const $ = cheerio.load(page.data);
+    const token = $('meta[name=_token]').attr('content') || '';
+    const company = $('#companyid').text().trim();
+    const symField = $('#symbol').text().trim() || sym;
+    const sector = $('#sector').text().trim();
+    if (!token || !company) return null;
+
+    const cookies = (page.headers['set-cookie'] || []).map((c) => c.split(';')[0]).join('; ');
+    const ajaxHeaders = {
+      ...DEFAULT_HEADERS,
+      'X-CSRF-Token': token,
+      Cookie: cookies,
+      'X-Requested-With': 'XMLHttpRequest',
+      'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+      Referer: companyUrl,
+    };
+
+    const [qtrRes, annRes] = await Promise.allSettled([
+      axios.post('https://www.sharesansar.com/company-quarterly-report',
+        new URLSearchParams({ company, symbol: symField, sector }).toString(),
+        { headers: ajaxHeaders, timeout: timeoutMs }
+      ),
+      axios.post('https://www.sharesansar.com/company-announcements',
+        new URLSearchParams({ company, symbol: symField, draw: '1', start: '0', length: '10' }).toString(),
+        { headers: ajaxHeaders, timeout: timeoutMs }
+      ),
+    ]);
+
+    const parsed = qtrRes.status === 'fulfilled'
+      ? parseShareSansarQuarterlyHtml(qtrRes.value?.data, sector)
+      : null;
+    if (!parsed) return null;
+
+    const annFlags = annRes.status === 'fulfilled'
+      ? parseShareSansarAnnouncementsJson(annRes.value?.data)
+      : { hasPendingRightShare: false, hasPromoterSellNotice: false, recentNotices: [] };
+
+    const merged = {
+      ...parsed,
+      ...annFlags,
+      reportDate: annFlags.recentNotices?.[0]?.date || null,
+    };
+    merged.healthGate = evaluateFundamentalHealthGate(merged);
+
+    _deepQuarterCache.set(sym, { ts: Date.now(), data: merged });
+    return merged;
+  } catch (err) {
+    const status = err?.response?.status;
+    if (status === 403 || status === 429) {
+      _shareSansarDeepBreakerUntil = Date.now() + 5 * 60 * 1000;
+    }
+    return null;
+  }
+}
+
+/**
+ * Parses a NEPSE BS fiscal quarter string (e.g. "Q1 2083/84") into a sortable key (e.g. 20831).
+ */
+function parseQuarterSortKey(fiscalQuarter) {
+  const m = String(fiscalQuarter || '').match(/Q([1-4])\s*(20\d{2})/i);
+  if (!m) return 0;
+  return Number(m[2]) * 10 + Number(m[1]);
+}
+
+/**
+ * Persists a verified quarterly summary into SQLite `scrip_quarterly_history` for multi-quarter QoQ/YoY tracking.
+ */
+export function upsertQuarterlyHistoryRow(db, sym, detail) {
+  if (!db || !sym || !detail) return false;
+  const quarter = String(detail.fiscalYear || detail.fiscalQuarter || detail.quarter || '').trim();
+  if (!quarter || quarter === 'Latest Reported Period') return false;
+  if (detail.eps == null && detail.bookValue == null && detail.bvps == null) return false;
+
+  try {
+    const bv = detail.bookValue ?? detail.bvps ?? null;
+    const paidUp = detail.paidUpCapital != null && Number(detail.paidUpCapital) > 0 ? Number(detail.paidUpCapital) : null;
+    const eps = detail.eps != null && Number.isFinite(Number(detail.eps)) ? Number(detail.eps) : null;
+    const netProfit = detail.netProfit != null
+      ? Number(detail.netProfit)
+      : (paidUp && eps != null ? +(paidUp * (eps / 100)).toFixed(1) : null);
+    const detailsPayload = {
+      reserves: detail.reserves ?? null,
+      retainedEarnings: detail.retainedEarnings ?? null,
+      operatingIncome: detail.operatingIncome ?? null,
+      electricitySales: detail.electricitySales ?? null,
+      impairmentCharge: detail.impairmentCharge ?? null,
+      financialExpenses: detail.financialExpenses ?? null,
+      nonOperatingIncome: detail.nonOperatingIncome ?? null,
+      nonOperatingGainPct: detail.nonOperatingGainPct ?? null,
+      cdRatio: detail.cdRatio ?? null,
+      costOfFunds: detail.costOfFunds ?? null,
+      interestSpread: detail.interestSpread ?? null,
+      currentRatio: detail.currentRatio ?? null,
+      debtToEquity: detail.debtToEquity ?? null,
+      interestCoverage: detail.interestCoverage ?? null,
+      hasPendingRightShare: Boolean(detail.hasPendingRightShare),
+      hasPromoterSellNotice: Boolean(detail.hasPromoterSellNotice),
+      recentNotices: detail.recentNotices || [],
+    };
+
+    db.prepare(`
+      INSERT INTO scrip_quarterly_history (
+        symbol, fiscal_quarter, report_date, eps, bvps, pe, pbv, roe, npl, car,
+        distributable_eps, paid_up_capital, net_profit, source, details_json, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+      ON CONFLICT(symbol, fiscal_quarter) DO UPDATE SET
+        report_date = COALESCE(excluded.report_date, scrip_quarterly_history.report_date),
+        eps = COALESCE(excluded.eps, scrip_quarterly_history.eps),
+        bvps = COALESCE(excluded.bvps, scrip_quarterly_history.bvps),
+        pe = COALESCE(excluded.pe, scrip_quarterly_history.pe),
+        pbv = COALESCE(excluded.pbv, scrip_quarterly_history.pbv),
+        roe = COALESCE(excluded.roe, scrip_quarterly_history.roe),
+        npl = COALESCE(excluded.npl, scrip_quarterly_history.npl),
+        car = COALESCE(excluded.car, scrip_quarterly_history.car),
+        distributable_eps = COALESCE(excluded.distributable_eps, scrip_quarterly_history.distributable_eps),
+        paid_up_capital = COALESCE(excluded.paid_up_capital, scrip_quarterly_history.paid_up_capital),
+        net_profit = COALESCE(excluded.net_profit, scrip_quarterly_history.net_profit),
+        source = COALESCE(excluded.source, scrip_quarterly_history.source),
+        details_json = COALESCE(excluded.details_json, scrip_quarterly_history.details_json),
+        updated_at = datetime('now')
+    `).run(
+      String(sym).toUpperCase(),
+      quarter,
+      detail.reportDate || detail.lastTradedOn || null,
+      eps,
+      bv != null ? Number(bv) : null,
+      detail.pe != null ? Number(detail.pe) : null,
+      detail.pbv != null ? Number(detail.pbv) : null,
+      detail.roe != null ? Number(detail.roe) : null,
+      detail.npl != null ? Number(detail.npl) : null,
+      detail.car != null ? Number(detail.car) : null,
+      detail.distributableEps != null ? Number(detail.distributableEps) : null,
+      paidUp,
+      netProfit,
+      detail.source || 'NEPSE Disclosure',
+      JSON.stringify(detailsPayload)
+    );
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+/**
+ * Reads stored multi-quarter fundamental history for a symbol from SQLite, sorted newest-first.
+ */
+export function getQuarterlyHistoryRows(db, sym) {
+  if (!db || !sym) return [];
+  try {
+    const rows = db.prepare(`
+      SELECT * FROM scrip_quarterly_history
+      WHERE UPPER(symbol) = ?
+      ORDER BY updated_at DESC
+    `).all(String(sym).toUpperCase());
+    return rows
+      .map((r) => {
+        let extra = {};
+        try {
+          if (r.details_json) extra = JSON.parse(r.details_json);
+        } catch (_) {}
+        return {
+          ...extra,
+          eps: r.eps,
+          bookValue: r.bvps,
+          pe: r.pe,
+          pbv: r.pbv,
+          roe: r.roe,
+          npl: r.npl,
+          car: r.car,
+          distributableEps: r.distributable_eps,
+          paidUpCapital: r.paid_up_capital,
+          netProfit: r.net_profit,
+          fiscalYear: r.fiscal_quarter,
+          reportDate: r.report_date,
+          source: r.source || 'SQLite scrip_quarterly_history',
+        };
+      })
+      .sort((a, b) => parseQuarterSortKey(b.fiscalYear) - parseQuarterSortKey(a.fiscalYear));
+  } catch (_) {
+    return [];
+  }
+}
+
+/**
+ * Builds the canonical `/api/company/:symbol/quarterly-reports` response payload.
+ * Accepts either a single baseDetail object or an array of quarterly entries (newest-first).
+ */
+export function buildQuarterlyReportPayload(sym, baseDetailOrList, { refDate = null } = {}) {
+  const inputList = Array.isArray(baseDetailOrList) ? baseDetailOrList : [baseDetailOrList];
+  const validItems = inputList.filter((d) => d && (d.eps != null || d.bookValue != null || d.bvps != null));
+
+  if (validItems.length === 0) {
+    return {
+      symbol: sym,
+      quarters: [],
+      latest: null,
+      qoqEpsDelta: null,
+      qoqEpsDeltaPct: null,
+      isAuthenticOnly: true,
+    };
+  }
+
+  const toOptNum = (v) => (v != null && Number.isFinite(Number(v)) ? Number(v) : null);
+  const seenQuarters = new Set();
+  const quarters = [];
+
+  for (const item of validItems) {
+    const quarter = item.fiscalYear || item.fiscalQuarter || item.quarter || 'Latest Reported Period';
+    if (seenQuarters.has(quarter)) continue;
+    seenQuarters.add(quarter);
+
+    const eps = toOptNum(item.eps);
+    const bv = toOptNum(item.bookValue ?? item.bvps);
+    const paidUp = item.paidUpCapital != null && Number(item.paidUpCapital) > 0
+      ? Number(item.paidUpCapital)
+      : null;
+    const npl = toOptNum(item.npl);
+    const car = toOptNum(item.car);
+    const distributableEps = toOptNum(item.distributableEps);
+    const roe = toOptNum(item.roe) ?? (eps !== null && bv !== null && bv > 0 ? +((eps / bv) * 100).toFixed(2) : null);
+    const pe = toOptNum(item.pe);
+    const pbv = toOptNum(item.pbv ?? item.pb);
+    const netProfit = item.netProfit != null
+      ? Number(item.netProfit)
+      : (paidUp && eps != null ? +(paidUp * (eps / 100)).toFixed(1) : null);
+    const netProfitCr = item.netProfitCr != null
+      ? Number(item.netProfitCr)
+      : (netProfit != null && Math.abs(netProfit) >= 1e7 ? +(netProfit / 1e7).toFixed(2) : null);
+
+    const entry = {
+      quarter,
+      reportDate: item.reportDate || item.lastTradedOn || null,
+      eps,
+      netProfit,
+      netProfitCr,
+      paidUp,
+      netWorth: bv,
+      pe,
+      pbv,
+      npl,
+      car,
+      distributableEps,
+      roe,
+      cdRatio: toOptNum(item.cdRatio),
+      costOfFunds: toOptNum(item.costOfFunds),
+      interestSpread: toOptNum(item.interestSpread),
+      impairmentCharge: toOptNum(item.impairmentCharge),
+      retainedEarnings: toOptNum(item.retainedEarnings),
+      reserves: toOptNum(item.reserves),
+      operatingIncome: toOptNum(item.operatingIncome),
+      electricitySales: toOptNum(item.electricitySales),
+      financialExpenses: toOptNum(item.financialExpenses),
+      nonOperatingIncome: toOptNum(item.nonOperatingIncome),
+      nonOperatingGainPct: toOptNum(item.nonOperatingGainPct),
+      debtToEquity: toOptNum(item.debtToEquity),
+      interestCoverage: toOptNum(item.interestCoverage),
+      currentRatio: toOptNum(item.currentRatio),
+      hasPendingRightShare: Boolean(item.hasPendingRightShare),
+      hasPromoterSellNotice: Boolean(item.hasPromoterSellNotice),
+      recentNotices: Array.isArray(item.recentNotices) ? item.recentNotices : [],
+      freshness: evaluateFundamentalFreshness(quarter, refDate),
+      source: item.source || 'Authentic NEPSE / Regulatory Disclosure',
+    };
+    entry.healthGate = item.healthGate || evaluateFundamentalHealthGate(entry);
+    quarters.push(entry);
+  }
+
+  quarters.sort((a, b) => parseQuarterSortKey(b.quarter) - parseQuarterSortKey(a.quarter));
+  const latest = quarters[0] || null;
+  const prev = quarters[1] || null;
+  const qoqEpsDelta = (latest?.eps != null && prev?.eps != null) ? +(latest.eps - prev.eps).toFixed(2) : null;
+  const qoqEpsDeltaPct = (qoqEpsDelta !== null && prev?.eps && prev.eps !== 0)
+    ? +((qoqEpsDelta / Math.abs(prev.eps)) * 100).toFixed(1)
+    : null;
+
+  return {
+    symbol: sym,
+    quarters,
+    latest,
+    qoqEpsDelta,
+    qoqEpsDeltaPct,
+    isAuthenticOnly: true,
+  };
 }

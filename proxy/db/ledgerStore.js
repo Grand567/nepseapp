@@ -406,6 +406,28 @@ db.exec(`
     updated_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_emp_dot_signals_status_sym ON empirical_dot_signals (status, symbol);
+
+  -- 8. Multi-Quarter Historical Fundamentals Archive (QoQ / YoY tracking)
+  CREATE TABLE IF NOT EXISTS scrip_quarterly_history (
+    symbol TEXT NOT NULL,
+    fiscal_quarter TEXT NOT NULL,
+    report_date TEXT DEFAULT NULL,
+    eps REAL DEFAULT NULL,
+    bvps REAL DEFAULT NULL,
+    pe REAL DEFAULT NULL,
+    pbv REAL DEFAULT NULL,
+    roe REAL DEFAULT NULL,
+    npl REAL DEFAULT NULL,
+    car REAL DEFAULT NULL,
+    distributable_eps REAL DEFAULT NULL,
+    paid_up_capital REAL DEFAULT NULL,
+    net_profit REAL DEFAULT NULL,
+    source TEXT DEFAULT NULL,
+    details_json TEXT DEFAULT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (symbol, fiscal_quarter)
+  );
+  CREATE INDEX IF NOT EXISTS idx_quarterly_hist_sym ON scrip_quarterly_history (symbol, updated_at DESC);
 `);
 
 // Backward-compatible schema migration for databases restored from older gz snapshots
@@ -432,6 +454,9 @@ ensureColumns('daily_stock_summary', {
   calendar_status: "TEXT DEFAULT 'VALID'",
   tape_scope: "TEXT DEFAULT 'EQUITY_ONLY'",
   source: "TEXT DEFAULT 'NOTS_FULL_DUMP'"
+});
+ensureColumns('scrip_quarterly_history', {
+  details_json: 'TEXT DEFAULT NULL'
 });
 
 ensureColumns('daily_broker_ledger', {

@@ -18,6 +18,8 @@ import { fileURLToPath } from 'url';
 import { isPureNepseEquity } from '../../src/utils/nepseEquityFilter.js';
 import { NEPSE_UNIVERSE } from '../../src/data/nepseUniverse.js';
 import { syncNepseIndexSeries } from './nepseIndexSync.mjs';
+import { evaluateFundamentalFreshness, evaluateFundamentalHealthGate, fetchDeepCompanyQuarterlyReport, upsertQuarterlyHistoryRow } from './liveFundamentalsFetcher.mjs';
+import { calculateNepseNetReturn } from '../db/signalTrackerStore.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -963,12 +965,38 @@ export function buildUnifiedEodSelection({
     }
   };
 
-  // Priority 1: Empirical Dot Tier A+ / A
+  // Priority 1: Empirical Dot Tier A+ / A (enforces S_SD >= 70% when S_SD is available)
+  const snapTick = (px) => {
+    const n = Number(px);
+    return Number.isFinite(n) && n > 0 ? Math.round(n * 10) / 10 : null;
+  };
+  const computePickNetRR = (ltp, slPrice, tpPrice) => {
+    if (!(ltp > 0 && slPrice > 0 && tpPrice > ltp && slPrice < ltp)) return null;
+    const tpRes = calculateNepseNetReturn(ltp, tpPrice, 250000, 0.05);
+    const slRes = calculateNepseNetReturn(ltp, slPrice, 250000, 0.05);
+    const lossAbs = Math.abs(slRes?.netReturnPct || 0);
+    if (!(lossAbs > 0) || !(tpRes?.netReturnPct > 0)) return null;
+    return round(tpRes.netReturnPct / lossAbs, 2);
+  };
+
   const dotTop = Array.isArray(dotSnapshot?.topSignals) ? dotSnapshot.topSignals : [];
   for (const s of dotTop) {
     if (s.convictionTier !== 'A+' && s.convictionTier !== 'A') continue;
+    const ssdVal = s.ssd?.ssdPct != null && Number.isFinite(Number(s.ssd.ssdPct)) ? Number(s.ssd.ssdPct) : null;
+    if (ssdVal !== null && ssdVal < 70) continue;
     const tp = s.tradePlan || {};
     const ltp = Number(s.ltp || 0);
+    const slPrice = snapTick(tp.stopLossPrice ?? tp.stopLoss ?? ltp * 0.91);
+    const tpPrice = snapTick(tp.targetPrice ?? ltp * 1.15);
+    const trailArmPct = tp.trailArmPct != null ? Number(tp.trailArmPct) : 10;
+    const trailDropPct = tp.trailDropPct != null ? Number(tp.trailDropPct) : 5;
+    const maxHoldDays = tp.maxHoldDays != null ? Number(tp.maxHoldDays) : 50;
+    const netRR = computePickNetRR(ltp, slPrice, tpPrice);
+    const fundamentalFreshness = s.fundamentalFreshness
+      || (s.fiscalQuarter ? evaluateFundamentalFreshness(s.fiscalQuarter) : null);
+    const fundamentalHealth = s.fundamentalHealth
+      || (s.fundamentals ? evaluateFundamentalHealthGate(s.fundamentals) : null);
+
     addPick({
       symbol: s.symbol,
       sector: s.sector || 'Others',
@@ -977,10 +1005,15 @@ export function buildUnifiedEodSelection({
       engineLabel: `Dot Tier ${s.convictionTier}`,
       winRatePct: Number(s.historicalWinRatePct || (s.convictionTier === 'A+' ? 75.0 : 79.3)),
       score: Number(s.dotScore || 0),
-      ssdPct: Number.isFinite(Number(s.ssd?.ssdPct)) ? Number(s.ssd.ssdPct) : null,
-      slPrice: Number(tp.stopLossPrice ?? tp.stopLoss ?? round(ltp * 0.91, 1)),
-      tpPrice: Number(tp.targetPrice ?? round(ltp * 1.15, 1)),
-      exitNote: `+8.5% → -4.5% Trail | Dump Gate`,
+      ssdPct: ssdVal,
+      slPrice,
+      tpPrice,
+      netRR,
+      needsPullback: netRR !== null && netRR < 2.0,
+      fundamentalFreshness,
+      fundamentalHealth,
+      deepMetrics: s.deepMetrics || null,
+      exitNote: `+${trailArmPct}% → -${trailDropPct}% Trail | ${maxHoldDays}d`,
     });
   }
 
@@ -1050,18 +1083,22 @@ export function buildUnifiedEodSelection({
     ? dotSnapshot.tierBSsd85
     : dotTop.filter((s) => s.stance === 'BUY_SETUP' && Number(s.ssd?.ssdPct || 0) >= 85)
   ).filter((s) => !pickSyms.has(String(s.symbol || '').toUpperCase()));
-  const cleanSsdTop5 = (Array.isArray(dotSnapshot?.ssdMomentumTop10) ? dotSnapshot.ssdMomentumTop10 : [])
+  const ssdPool = (Array.isArray(dotSnapshot?.ssdMomentumTop10) ? dotSnapshot.ssdMomentumTop10 : [])
     .filter((r) => !pickSyms.has(String(r.symbol || '').toUpperCase()))
     .slice(0, 5);
+  const fg = dotSnapshot?.fastGate || null;
+  const allowActiveSsd = !fg || Number(fg.exposure) >= 1.0;
+  const cleanSsdTop5 = allowActiveSsd ? ssdPool : [];
+  const standbySsdTop5 = allowActiveSsd ? [] : ssdPool;
 
   return {
     sessionDate: dotSnapshot?.asOfDate || twoPillarScan?.sessionDate || sixStageScan?.sessionDate || null,
     marketRegime: dotSnapshot?.marketRegime || twoPillarScan?.marketBreadth?.structuralRegime || 'NEUTRAL',
-    fastGate: dotSnapshot?.fastGate || null,
+    fastGate: fg,
     breadth: twoPillarScan?.marketBreadth || null,
     outlook,
     counts: {
-      p1Dot: dotTop.filter((s) => s.convictionTier === 'A+' || s.convictionTier === 'A').length,
+      p1Dot: dotTop.filter((s) => (s.convictionTier === 'A+' || s.convictionTier === 'A') && (s.ssd?.ssdPct == null || Number(s.ssd.ssdPct) >= 70)).length,
       p2TwoPillar:
         (twoPillarScan?.pillar1BearBounce?.length || 0) +
         (twoPillarScan?.pillar2AllWeatherLeaders?.length || 0),
@@ -1072,6 +1109,8 @@ export function buildUnifiedEodSelection({
     picks,
     tierBSsd85,
     cleanSsdTop5,
+    standbySsdTop5,
+    suppressedSsdCount: standbySsdTop5.length,
     lowCapSpotlight: Array.isArray(lowCapScan?.candidates) && lowCapScan.candidates.length > 0
       ? lowCapScan.candidates[0]
       : null,
@@ -1110,21 +1149,34 @@ export function formatUnifiedEodTelegramHtml(selection) {
       : '';
     const toStr = o.turnoverArba !== null ? `Turnover Rs. ${o.turnoverArba} Arba | ` : '';
     const bulkStr = o.bulkRatioText ? ` | ${escapeHtml(o.bulkRatioText)}` : '';
+    const gateLine = fg && fg.exposure === 0
+      ? `Hold Cash until SELECTIVE_50 unlocks: Turn ≥ 1.10x OR Index > MA20 OR MA20 Breadth ≥ 40% (Support ${o.supportFloor ?? '20D'}).`
+      : o.gateText;
+    const stanceDisp = fg && fg.exposure === 0 ? 'Hold Cash (0%)' : o.stanceLabel;
     lines.push(
       `1️⃣ <b>Regime &amp; Flow:</b> ${pxStr}${toStr}${breadthStr}${bulkStr}`,
       `2️⃣ <b>Technicals:</b> 5D (${o.slope5d ?? '—'} pts/d) | 1M (${o.slope1m ?? '—'} pts/d) | 14D RSI: ${o.rsi14 ?? '—'} | Support: <b>${o.supportFloor ?? '—'}</b>`,
-      `3️⃣ <b>Next-Session (${escapeHtml(o.stanceLabel)}):</b> ${escapeHtml(o.gateText)}`,
+      `3️⃣ <b>Next-Session (${escapeHtml(stanceDisp)}):</b> ${escapeHtml(gateLine)}`,
     );
   } else if (breadthStr) {
     lines.push(`📊 <b>Breadth:</b> ${breadthStr}`);
+  }
+  if (!o && fg && fg.exposure === 0) {
+    lines.push(`3️⃣ <b>Unlock Trigger:</b> Turn ≥ 1.10x OR Index &gt; MA20 OR MA20 Breadth ≥ 40%.`);
   }
 
   lines.push(
     hasLegacyStacks
       ? `<i>Stack: P1 Dot A+/A → P2 Two-Pillar v2 → P3 6-Stage T1</i>`
-      : `<i>Stack: #5 Dots + S_SD ≥ 70% • #8 Tier-B S_SD ≥ 85% • #9 Clean S_SD 20d</i>`,
+      : `<i>Stack: #5 Dots + S_SD ≥ 70% (66.1% 4Y / 76.2% '26 WR) • #8 Tier-B S_SD ≥ 85% • #9 Clean S_SD 20d</i>`,
     `──────────────────────────`,
   );
+
+  if (fg && fg.exposure === 0 && selection?.picks?.length > 0) {
+    lines.push(`🟡 <b>WATCHLIST / STANDBY ONLY (Cash Gate 0% — Do Not Chase)</b>`);
+  } else if (fg && fg.exposure === 0.5 && selection?.picks?.length > 0) {
+    lines.push(`⚖️ <b>SELECTIVE MODE — Half-Risk Sizing (0.5%–0.75% max risk per trade)</b>`);
+  }
 
   if (!selection?.picks || selection.picks.length === 0) {
     lines.push(
@@ -1138,10 +1190,35 @@ export function formatUnifiedEodTelegramHtml(selection) {
       const conf = p.engines.length > 1 ? ` | 🔥 <b>${p.engines.length}/3 Confluence</b>` : '';
       const ssdTag = Number.isFinite(Number(p.ssdPct)) ? ` | S_SD ${round(p.ssdPct, 1)}%` : '';
       const hydroTag = p.isHydroRotation ? ` <i>[Hydro Rotation]</i>` : '';
+      const rrTag = Number.isFinite(Number(p.netRR))
+        ? ` | Net R:R ${round(p.netRR, 2)}:1${p.needsPullback ? ' (⚠️ Pullback Needed)' : ''}`
+        : '';
+      const freshTag = p.fundamentalFreshness?.isStale
+        ? `\n• ⚠️ <i>Stale Fundamentals: ${escapeHtml(p.fundamentalFreshness.label)} — Verify Q-Report</i>`
+        : '';
+      let healthTag = '';
+      if (p.fundamentalHealth) {
+        const fh = p.fundamentalHealth;
+        const dm = p.deepMetrics;
+        const ratioBits = [];
+        if (dm?.car != null) ratioBits.push(`CAR ${round(dm.car, 1)}%`);
+        if (dm?.cdRatio != null) ratioBits.push(`CD ${round(dm.cdRatio, 1)}%`);
+        if (dm?.npl != null) ratioBits.push(`NPL ${round(dm.npl, 2)}%`);
+        if (dm?.debtToEquity != null) ratioBits.push(`D/E ${round(dm.debtToEquity, 2)}x`);
+        if (dm?.interestCoverage != null) ratioBits.push(`IntCov ${round(dm.interestCoverage, 1)}x`);
+        const ratioStr = ratioBits.length > 0 ? ` (${ratioBits.join(' • ')})` : '';
+        if (fh.status === 'FAIL') {
+          healthTag = `\n• 🔴 <b>FUNDAMENTAL VETO:</b> ${escapeHtml((fh.vetoes || []).concat(fh.warnings || []).join('; '))}${escapeHtml(ratioStr)}`;
+        } else if (fh.status === 'CAUTION') {
+          healthTag = `\n• ⚠️ <b>Health CAUTION:</b> ${escapeHtml((fh.warnings || []).join('; '))}${escapeHtml(ratioStr)}`;
+        } else if (ratioStr) {
+          healthTag = `\n• ✅ <b>Health PASS:</b> ${escapeHtml(ratioStr.trim())}`;
+        }
+      }
       lines.push(
         `<b>#${idx + 1} <code>$${escapeHtml(p.symbol)}</code></b> (${escapeHtml(p.sector)})${hydroTag}`,
         `• <b>Engine:</b> ${escapeHtml(p.engineLabel)} (<b>${round(p.winRatePct, 1)}% WR</b>${ssdTag})${conf}`,
-        `• <b>Plan:</b> LTP Rs. ${p.ltp} | SL Rs. ${p.slPrice} | TP Rs. ${p.tpPrice} (<i>${escapeHtml(p.exitNote)}</i>)`,
+        `• <b>Plan:</b> LTP Rs. ${p.ltp} | SL Rs. ${p.slPrice} | TP Rs. ${p.tpPrice}${rrTag} (<i>${escapeHtml(p.exitNote)}</i>)${freshTag}${healthTag}`,
         ``
       );
     });
@@ -1159,6 +1236,9 @@ export function formatUnifiedEodTelegramHtml(selection) {
       (r) => `<code>$${escapeHtml(r.symbol)}</code> ${round(r.ssdPct, 1)}% (≤${round(r.tradePlan?.gapCapPrice, 1)})`
     );
     lines.push(`🚀 <b>#9 Clean S_SD 20d (Excl. AVOID):</b> ${ssdLine.join(' • ')}`);
+  } else if (Array.isArray(selection?.standbySsdTop5) && selection.standbySsdTop5.length > 0) {
+    const sbLine = selection.standbySsdTop5.map((r) => `<code>$${escapeHtml(r.symbol)}</code>`);
+    lines.push(`🟡 <b>#9 Clean S_SD (STANDBY — Needs RISK-ON 100%):</b> ${sbLine.join(', ')}`);
   }
 
   if (selection?.lowCapSpotlight) {
@@ -1190,6 +1270,7 @@ export async function dispatchUnifiedEodStrategy({
   chatId = null,
   dryRun = false,
   force = false,
+  skipDeepFundamentals = false,
   sendMessage = null,
 } = {}) {
   let activeDb = db;
@@ -1233,6 +1314,45 @@ export async function dispatchUnifiedEodStrategy({
     try {
       const { getEmpiricalDotsSnapshotWithFallback } = await import('./empiricalDotsService.mjs');
       dotSnapshot = getEmpiricalDotsSnapshotWithFallback({ db: activeDb, forceRefresh: true });
+      if (dotSnapshot && Array.isArray(dotSnapshot.topSignals) && activeDb) {
+        const stmt = activeDb.prepare(`SELECT fiscal_quarter FROM scrip_fundamentals WHERE UPPER(symbol) = ? LIMIT 1`);
+        const p1Shortlist = dotSnapshot.topSignals.filter(
+          (sig) => (sig.convictionTier === 'A+' || sig.convictionTier === 'A') && (sig.ssd?.ssdPct == null || Number(sig.ssd.ssdPct) >= 70)
+        ).slice(0, 6);
+        const deepMap = new Map();
+        if (!skipDeepFundamentals && p1Shortlist.length > 0) {
+          const deepRes = await Promise.allSettled(
+            p1Shortlist.map((sig) => fetchDeepCompanyQuarterlyReport(sig.symbol, { timeoutMs: 4500 }))
+          );
+          for (let k = 0; k < p1Shortlist.length; k++) {
+            const val = deepRes[k].status === 'fulfilled' ? deepRes[k].value : null;
+            if (val) {
+              deepMap.set(String(p1Shortlist[k].symbol).toUpperCase(), val);
+              upsertQuarterlyHistoryRow(activeDb, p1Shortlist[k].symbol, val);
+            }
+          }
+        }
+        for (const sig of dotSnapshot.topSignals) {
+          if (!sig?.symbol) continue;
+          const symKey = String(sig.symbol).toUpperCase();
+          const deep = deepMap.get(symKey);
+          if (deep) {
+            sig.fiscalQuarter = deep.fiscalQuarter || sig.fiscalQuarter;
+            sig.fundamentalFreshness = evaluateFundamentalFreshness(deep.fiscalQuarter, dotSnapshot.asOfDate);
+            sig.fundamentalHealth = deep.healthGate || evaluateFundamentalHealthGate(deep);
+            sig.deepMetrics = deep;
+            continue;
+          }
+          if (!sig.fundamentalFreshness) {
+            try {
+              const row = stmt.get(symKey);
+              if (row?.fiscal_quarter) {
+                sig.fundamentalFreshness = evaluateFundamentalFreshness(row.fiscal_quarter, dotSnapshot.asOfDate);
+              }
+            } catch (_) {}
+          }
+        }
+      }
     } catch (_) {}
 
     let sendFn = sendMessage;

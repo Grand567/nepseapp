@@ -413,3 +413,68 @@ export function formatRiskReward(rr) {
   return { label, color, quality,
     note: rr < 1.5 ? 'Minimum recommended R:R is 1:1.5 for positive expectancy.' : null };
 }
+
+/**
+ * Computes NEPSE T+2 lower-circuit stress losses (-15% 1-day, -27.75% 2-day lockout),
+ * pooled WACC when holding existing shares, exact Net R:R after fees/CGT, and breakeven win rate.
+ */
+export function calculateTradeStressAndWacc({
+  entryPrice,
+  stopPrice,
+  targetPrice,
+  shares = 10,
+  existingShares = 0,
+  existingWacc = 0,
+  holdingDays = 90,
+  investorType = 'individual',
+}) {
+  const entry = Number(entryPrice) || 0;
+  const stop = Number(stopPrice) || 0;
+  const target = Number(targetPrice) || 0;
+  const qty = Math.max(0, Math.round(Number(shares) || 0));
+  if (entry <= 0 || qty <= 0) return null;
+
+  const snapTick = (px) => +(Math.round(px * 10) / 10).toFixed(1);
+  const circuit1Price = snapTick(entry * 0.85);
+  const circuit2Price = snapTick(entry * 0.85 * 0.85);
+
+  const stopRes = stop > 0
+    ? calculateNetProfit({ shares: qty, buyPrice: entry, sellPrice: stop, holdingDays, investorType })
+    : null;
+  const tpRes = target > 0
+    ? calculateNetProfit({ shares: qty, buyPrice: entry, sellPrice: target, holdingDays, investorType })
+    : null;
+  const c1Res = calculateNetProfit({ shares: qty, buyPrice: entry, sellPrice: circuit1Price, holdingDays, investorType });
+  const c2Res = calculateNetProfit({ shares: qty, buyPrice: entry, sellPrice: circuit2Price, holdingDays, investorType });
+
+  const stopLossRupees = stopRes && !stopRes.error && stopRes.netProfitLoss < 0
+    ? Math.round(Math.abs(stopRes.netProfitLoss))
+    : 0;
+  const targetNetRupees = tpRes && !tpRes.error ? Math.round(tpRes.netProfitLoss) : 0;
+  const netRR = stopLossRupees > 0 && targetNetRupees > 0
+    ? +(targetNetRupees / stopLossRupees).toFixed(2)
+    : null;
+  const breakevenWinRatePct = netRR && netRR > 0
+    ? +((100 / (1 + netRR))).toFixed(1)
+    : null;
+
+  const prevQty = Math.max(0, Math.round(Number(existingShares) || 0));
+  const prevWacc = Math.max(0, Number(existingWacc) || 0);
+  const newTradeBuyCost = qty * entry + calculateBrokerCommission(qty * entry) + calculateSebonFee(qty * entry) + DP_CHARGE;
+  const pooledTotalShares = qty + prevQty;
+  const pooledWacc = prevQty > 0 && prevWacc > 0
+    ? +(((prevQty * prevWacc) + newTradeBuyCost) / pooledTotalShares).toFixed(2)
+    : +(newTradeBuyCost / qty).toFixed(2);
+
+  return {
+    circuit1Price,
+    circuit2Price,
+    circuit1Loss: c1Res && !c1Res.error ? Math.round(Math.abs(Math.min(0, c1Res.netProfitLoss))) : 0,
+    circuit2Loss: c2Res && !c2Res.error ? Math.round(Math.abs(Math.min(0, c2Res.netProfitLoss))) : 0,
+    netRR,
+    passesMinRR: netRR !== null ? netRR >= 2.0 : null,
+    breakevenWinRatePct,
+    pooledTotalShares,
+    pooledWacc,
+  };
+}

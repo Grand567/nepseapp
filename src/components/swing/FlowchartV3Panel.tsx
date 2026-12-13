@@ -108,11 +108,11 @@ export function FlowchartV3Panel({ onSelectSymbol = null, onSelectStock = null }
     setErrorMsg(null);
     try {
       const qs = `/api/radar/flowchart-v3?maxPrice=${priceCap}${refresh ? '&refresh=true' : ''}`;
-      let res = await fetchFromBackend(qs, 25000);
+      let res = await fetchFromBackend(qs, 15000);
       if ((!res || res.success === false) && mountedRef.current && seq === reqSeqRef.current && !refresh) {
-        await new Promise((r) => setTimeout(r, 900));
+        await new Promise((r) => setTimeout(r, 400));
         if (!mountedRef.current || seq !== reqSeqRef.current) return;
-        res = await fetchFromBackend(qs, 25000);
+        res = await fetchFromBackend(qs, 15000);
       }
       if (!mountedRef.current || seq !== reqSeqRef.current) return;
       if (res && res.success) {

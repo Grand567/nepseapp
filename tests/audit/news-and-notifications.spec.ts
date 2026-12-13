@@ -150,7 +150,7 @@ test.describe('News Portals & Notification Click Verification', () => {
     });
 
     await expect(page.getByText('Nepali Economic & Financial News Feed')).toBeVisible({ timeout: 15000 });
-    await expect(page.getByText('Himalayan Distillery Declares 25% Dividend for Fiscal Year')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText('Himalayan Distillery Declares 25% Dividend for Fiscal Year').first()).toBeVisible({ timeout: 15000 });
 
     for (const portal of ['ShareSansar', 'MeroLagani', 'Nepali Paisa', 'Clickmandu', 'Karobar Daily', 'Bizshala', 'BikashNews', 'Artha Kendra', 'Artha Sarokar']) {
       await expect(page.getByRole('button', { name: new RegExp(portal, 'i') }).first()).toBeVisible();
@@ -158,10 +158,10 @@ test.describe('News Portals & Notification Click Verification', () => {
 
     // Filter to BikashNews portal and verify its story renders
     await page.getByRole('button', { name: /BikashNews/i }).first().click();
-    await expect(page.getByText('BikashNews: Development Banks Report Strong Deposit Growth')).toBeVisible();
+    await expect(page.getByText('BikashNews: Development Banks Report Strong Deposit Growth').first()).toBeVisible();
 
     // Click article to verify InAppNewsReaderModal opens
-    await page.getByText('BikashNews: Development Banks Report Strong Deposit Growth').click();
+    await page.getByText('BikashNews: Development Banks Report Strong Deposit Growth').first().click();
     await expect(page.getByText('Dravyashree In-App News Reader')).toBeVisible();
     await page.getByRole('button', { name: 'बन्द गर्नुहोस् (Back)' }).click();
 
