@@ -23378,5 +23378,15 @@
     "volume": 0,
     "turnover": 3177693943.35,
     "isReal": true
+  },
+  {
+    "date": "2026-12-14",
+    "open": 2589.72,
+    "high": 2590.38,
+    "low": 2570.82,
+    "close": 2577.29,
+    "volume": 0,
+    "turnover": 3329377047.64,
+    "isReal": true
   }
 ]
