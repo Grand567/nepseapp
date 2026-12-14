@@ -151,8 +151,10 @@ import {
   getArchiveIndex, 
   downloadAndArchiveDailyFloorsheet, 
   getLocalDailyFloorsheet,
-  ingestContractsToLedger
+  ingestContractsToLedger,
+  ingestContractsToLedgerAsync
 } from './utils/dailyFloorsheetCollector.mjs';
+import { resolveMissingCloudWarmupDates } from './utils/r2SyncGuard.mjs';
 import {
   isGitHubConfigured,
   getGitHubRepo,
@@ -18149,27 +18151,42 @@ const server = app.listen(PORT, '0.0.0.0', () => {
       console.log('[auto-archiver] Post-market floorsheet collector delegated to GitHub Actions on Render host.');
     }
 
-    // Auto-warmup on server start: ensures SQLite and broker summary caches have the latest cloud session immediately
+    // Auto-warmup on server start: ensures SQLite and broker summary caches catch up to the latest cloud session
     const autoWarmupCloudLedger = async () => {
       try {
         let hasContracts = false;
+        let sqlLatestBrokerDate = null;
         if (db) {
           const row = db.prepare('SELECT COUNT(*) as cnt FROM floorsheet_contracts').get();
           if (row && row.cnt > 0) hasContracts = true;
+          const bRow = db.prepare(`SELECT MAX(trade_date) as dt FROM daily_broker_ledger WHERE COALESCE(is_quarantined, 0) = 0`).get();
+          if (bRow?.dt) sqlLatestBrokerDate = String(bRow.dt).slice(0, 10);
         }
-        if (!hasContracts) {
-          console.log('[startup-warmup] SQLite ledger is cold. Auto-warming latest verified session from cloud vault...');
-          const cloudDates = await listAvailableCloudFloorsheetDates();
-          if (Array.isArray(cloudDates) && cloudDates.length > 0) {
-            const latestCloudDate = cloudDates[0];
-            console.log(`[startup-warmup] Hydrating ${latestCloudDate} from GitHub Releases...`);
-            const trades = await fetchFloorsheetFromCloud(latestCloudDate);
+        const cloudDates = await listAvailableCloudFloorsheetDates();
+        const missingWarmupDates = resolveMissingCloudWarmupDates({
+          sqlLatestBrokerDate,
+          hasContracts,
+          cloudDates,
+          maxSessions: 5,
+        });
+        if (missingWarmupDates.length > 0) {
+          console.log(`[startup-warmup] SQLite latest=${sqlLatestBrokerDate || 'empty'} is behind cloud [${missingWarmupDates.join(', ')}]. Auto-hydrating missing session(s)...`);
+          let hydratedAny = false;
+          for (const dt of missingWarmupDates) {
+            const trades = await fetchFloorsheetFromCloud(dt);
             if (Array.isArray(trades) && trades.length > 0) {
-              ingestContractsToLedger(latestCloudDate, trades);
-              console.log(`[startup-warmup] ✅ Hydrated ${trades.length} contracts for ${latestCloudDate} into SQLite!`);
-              // Pre-warm broker summary map
-              getMarketWideBrokerSummaryMap(1, { date: latestCloudDate }).catch(() => {});
+              const ingested = await ingestContractsToLedgerAsync(dt, trades);
+              if (ingested > 0) {
+                hydratedAny = true;
+                console.log(`[startup-warmup] ✅ Hydrated ${trades.length} contracts for ${dt} into SQLite!`);
+              }
             }
+          }
+          if (hydratedAny) {
+            await rebuildHotCache({ force: true }).catch(() => {});
+            invalidateBrokerAndMarketCaches();
+            const latestWarmDate = missingWarmupDates[missingWarmupDates.length - 1];
+            getMarketWideBrokerSummaryMap(1, { date: latestWarmDate }).catch(() => {});
           }
         }
 
