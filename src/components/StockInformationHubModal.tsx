@@ -300,7 +300,7 @@ export const StockInformationHubModal: React.FC<StockInformationHubModalProps> =
   }, [initialTab]);
 
   // Session Workspace (Live T-0 vs Precalculated Historical Days 1-4)
-  const [sessionDayMode, setSessionDayMode] = useState<number>(() => (dayOffset ? dayOffset : (selectedDate ? -1 : 0)));
+  const [sessionDayMode, setSessionDayMode] = useState<number>(() => (dayOffset ? dayOffset : (selectedDate ? -1 : (isMarketOpen() ? 0 : 1))));
   const [activeSubfileDate, setActiveSubfileDate] = useState<string | null>(selectedDate || null);
   const [subfileManifest, setSubfileManifest] = useState<{
     available_sessions?: string[];

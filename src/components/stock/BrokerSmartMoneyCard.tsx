@@ -1191,11 +1191,17 @@ function BrokerSmartMoneyCardInner({
             Accumulation Pressure: {summaryMetrics.accumulationPressurePct}%
           </span>
           <span className="text-[11px] text-slate-400 font-medium">
-            {summaryMetrics.accumulationPressurePct >= 62
-              ? '🔥 Strong Institutional Absorption'
-              : summaryMetrics.accumulationPressurePct <= 38
-              ? '⚠️ Heavy Floor-Sheet Distribution'
-              : '⚖️ Balanced Two-Way Rotation'}
+            {(() => {
+              const leadDistPct = Number(topDistributors?.[0]?.shareOfVolumePct ?? 0);
+              const scr3 = Number((rawPayload as any)?.scr3SellPct ?? (rawPayload as any)?.bcr3SellPct ?? 0);
+              const bcr3 = Number((rawPayload as any)?.bcr3BuyPct ?? 0);
+              if (leadDistPct >= 25 || (scr3 >= 55 && scr3 > bcr3 + 4)) {
+                return '🚨 Heavy Whale Offload (Seller-Dominated)';
+              }
+              if (summaryMetrics.accumulationPressurePct >= 62) return '🔥 Strong Institutional Absorption';
+              if (summaryMetrics.accumulationPressurePct <= 38) return '⚠️ Heavy Floor-Sheet Distribution';
+              return '⚖️ Balanced Two-Way Rotation';
+            })()}
           </span>
           <span className="font-semibold text-rose-400">
             Distribution: {100 - summaryMetrics.accumulationPressurePct}%

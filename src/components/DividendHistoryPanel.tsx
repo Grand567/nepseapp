@@ -14,7 +14,7 @@
 
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { TrendingUp, Gift, RotateCcw, Info, Calendar, AlertCircle, CheckCircle2 } from 'lucide-react';
-import { fetchRealDividendHistory, getVerifiedOfflineFallback, totalCashDividend, totalBonusShare, dividendPayingYears, latestDividendRecord } from '../utils/dividendHistory';
+import { fetchRealDividendHistory, getVerifiedOfflineFallback, normalizeDividendApiPayload, totalCashDividend, totalBonusShare, dividendPayingYears, latestDividendRecord } from '../utils/dividendHistory';
 import { InfoBanner, NoData, Spinner, StockSearchSelect } from './ui';
 
 // ─────────────────────────── helpers ─────────────────────────────
@@ -54,16 +54,22 @@ export function DividendHistoryPanel({
   symbol: propSymbol = '',
   initialSymbol = '',
   hideSearch = false,
+  initialData = null,
 }: {
   stocks?: any[];
   symbol?: string;
   initialSymbol?: string;
   hideSearch?: boolean;
+  initialData?: any;
 }) {
   const defaultSym = initialSymbol || propSymbol || 'NABIL';
   const [symbol, setSymbol]   = useState(defaultSym);
   const [loading, setLoading] = useState(false);
-  const [result, setResult]   = useState<any>(null);
+  const [result, setResult]   = useState<any>(() => {
+    const pre = initialData ? normalizeDividendApiPayload(defaultSym, initialData) : null;
+    if (pre && pre.dividends?.length > 0) return pre;
+    return null;
+  });
   const [error, setError]     = useState('');
   const reqSeqRef             = useRef(0);
 
@@ -78,7 +84,7 @@ export function DividendHistoryPanel({
     let timer: any = null;
     try {
       const timeoutPromise = new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error('Dividend fetch timeout')), 5000);
+        timer = setTimeout(() => reject(new Error('Dividend fetch timeout')), 4800);
       });
       const res = await Promise.race([fetchRealDividendHistory(sym), timeoutPromise]) as any;
       if (reqId !== reqSeqRef.current) return;
@@ -102,11 +108,17 @@ export function DividendHistoryPanel({
 
   useEffect(() => {
     const target = (initialSymbol || propSymbol || symbol || defaultSym || '').trim();
-    if (target) {
-      setSymbol(target);
-      analyze(target);
+    if (!target) return;
+    setSymbol(target);
+    const pre = initialData ? normalizeDividendApiPayload(target, initialData) : null;
+    if (pre && pre.dividends?.length > 0) {
+      setResult(pre);
+      setLoading(false);
+      setError('');
+      return;
     }
-  }, [initialSymbol, propSymbol, analyze]);
+    analyze(target);
+  }, [initialSymbol, propSymbol, initialData, analyze]);
 
   const dividends  = result?.dividends || [];
   const latest     = latestDividendRecord(dividends);

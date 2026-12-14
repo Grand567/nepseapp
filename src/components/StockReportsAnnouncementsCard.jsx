@@ -620,7 +620,7 @@ export default function StockReportsAnnouncementsCard({ symbol = '', companyName
                               )}
                               {r.freshness && !r.freshness.isStale && r.freshness.ageDays != null && (
                                 <span style={{ fontSize: 10.5, padding: '2px 7px', borderRadius: 999, background: 'rgba(16, 185, 129, 0.14)', border: '1px solid rgba(16, 185, 129, 0.3)', color: '#34d399', fontWeight: 800 }}>
-                                  Recent ({r.freshness.ageDays}d)
+                                  Qtr Age {r.freshness.ageDays}d
                                 </span>
                               )}
                               {r.healthGate && (

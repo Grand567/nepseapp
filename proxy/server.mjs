@@ -4027,6 +4027,25 @@ export async function getStockDetailInternal(symbol, forceRefresh = false) {
       } catch (_) {}
     }
 
+    const splitShares = (detail.promoterShares && detail.publicShares)
+      ? Math.round(detail.promoterShares + detail.publicShares)
+      : 0;
+    const paidUpShares = detail.paidUpCapital > 0 ? Math.round(detail.paidUpCapital / 100) : 0;
+    const rawListed = Number(detail.listedShares || detail.sharesOutstanding || 0);
+    const canonicalShares = rawListed > 0
+      ? (Number.isInteger(rawListed)
+          ? rawListed
+          : (splitShares > 0 && Math.abs(splitShares - rawListed) / splitShares < 0.01
+              ? splitShares
+              : (paidUpShares > 0 && Math.abs(paidUpShares - rawListed) / paidUpShares < 0.01
+                  ? paidUpShares
+                  : Math.round(rawListed))))
+      : (splitShares || paidUpShares || 0);
+    if (canonicalShares > 0) {
+      detail.listedShares = canonicalShares;
+      detail.sharesOutstanding = canonicalShares;
+    }
+
     if (detail.pe === 0 && detail.eps > 0 && detail.marketPrice > 0) {
       detail.pe = Number((detail.marketPrice / detail.eps).toFixed(2));
     }
@@ -4857,7 +4876,7 @@ const inFlightServerPriceHistory = new Map();
 export async function getPriceHistoryInternal(rawSymbol, length = 365) {
   rawSymbol = (rawSymbol || '').toUpperCase().trim();
   const symbol = rawSymbol;
-  length = Math.min(Math.max(parseInt(length || '365', 10), 1), 500);
+  length = Math.min(Math.max(parseInt(length || '365', 10), 1), 5000);
   const cacheKey = `price-history-${rawSymbol}-${length}`;
   const cached = getCache(cacheKey);
   if (cached && Array.isArray(cached) && cached.length > 0) {
@@ -4930,6 +4949,44 @@ export async function getPriceHistoryInternal(rawSymbol, length = 365) {
         trades: 0,
         source: 'NEPSE_SQLITE_LEDGER'
       })).sort((a, b) => new Date(a.date) - new Date(b.date));
+
+      if (length > 365 && formatted.length < length) {
+        try {
+          const chukulRes = await axios.get(`https://chukul.com/api/data/historydata/data/?symbol=${encodeURIComponent(rawSymbol)}&resolution=1D&from=1400000000&to=1900000000`, { timeout: 6000 });
+          const j = chukulRes?.data;
+          if (j && Array.isArray(j.t) && j.t.length > 0) {
+            const byDate = new Map();
+            for (let i = 0; i < j.t.length; i++) {
+              const dtStr = new Date(j.t[i] * 1000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kathmandu' });
+              const c = Number(j.c?.[i] || 0);
+              if (dtStr && c > 0) {
+                byDate.set(dtStr, {
+                  date: dtStr,
+                  open: Number(j.o?.[i] ?? c),
+                  high: Number(j.h?.[i] ?? c),
+                  low: Number(j.l?.[i] ?? c),
+                  close: c,
+                  volume: Number(j.vol?.[i] || 0),
+                  turnover: Number(j.amt?.[i] || 0),
+                  trades: 0,
+                  source: 'CHUKUL_MULTI_YEAR'
+                });
+              }
+            }
+            for (const row of formatted) {
+              if (row.date) byDate.set(row.date, row); // SQLite authoritative for overlapping sessions
+            }
+            const merged = Array.from(byDate.values())
+              .sort((a, b) => a.date.localeCompare(b.date))
+              .slice(-length);
+            if (merged.length > formatted.length) {
+              setCache(cacheKey, merged, 60 * 60 * 1000);
+              return merged;
+            }
+          }
+        } catch (_) {}
+      }
+
       setCache(cacheKey, formatted, 60 * 60 * 1000);
       return formatted;
     }
@@ -5099,7 +5156,7 @@ app.get('/api/price-history/:symbol', async (req, res) => {
   // A8: Validate symbol and clamp the length parameter
   const rawSymbol = sanitizeSymbol(req.params.symbol);
   if (!rawSymbol) return res.status(400).json({ success: false, error: 'Invalid symbol parameter.' });
-  const length = Math.min(Math.max(parseInt(req.query.length || '365', 10), 1), 500);
+  const length = Math.min(Math.max(parseInt(req.query.length || '365', 10), 1), 5000);
   res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=300');
   try {
     const formatted = await getPriceHistoryInternal(rawSymbol, length);
@@ -7656,6 +7713,8 @@ function reconstructClosingOrderBook(symbol, targetDate = '') {
     if (vapDepth && (vapDepth.bids?.length > 0 || vapDepth.asks?.length > 0)) {
       return {
         ...vapDepth,
+        demandStatus: (vapDepth.asks?.length === 0) ? 'VAP Proxy (Book Closed)' : vapDepth.demandStatus,
+        isDemandHigh: (vapDepth.asks?.length === 0) ? false : vapDepth.isDemandHigh,
         ltp,
         openPrice: Number(stock?.openPrice || ltp),
         highPrice: Number(stock?.highPrice || ltp),

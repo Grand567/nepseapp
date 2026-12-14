@@ -2169,10 +2169,23 @@ export default function StockDetailModal({
       const num = typeof v === 'string' ? Number(v.replace(/,/g, '').trim()) : Number(v);
       return Number.isFinite(num) ? num : 0;
     };
-    const rawPaidUp = parseNumClean(liveDetail?.paidUpCapital || s.paidUpCapital);
-    const paidUpCapital = rawPaidUp > 0 ? rawPaidUp : (parseNumClean(liveDetail?.listedShares || liveDetail?.sharesOutstanding) > 0 ? parseNumClean(liveDetail?.listedShares || liveDetail?.sharesOutstanding) * 100 : 0);
-    const derivedSharesFromPaidUp = paidUpCapital > 0 ? Math.round(paidUpCapital / 100) : 0;
-    const listedShares = parseNumClean(liveDetail?.listedShares || liveDetail?.sharesOutstanding) || derivedSharesFromPaidUp || parseNumClean(s.listedShares);
+    const splitShares = (Number(liveDetail?.promoterShares || 0) > 0 && Number(liveDetail?.publicShares || 0) > 0)
+      ? Math.round(Number(liveDetail.promoterShares) + Number(liveDetail.publicShares))
+      : 0;
+    const rawListedVal = parseNumClean(liveDetail?.listedShares || liveDetail?.sharesOutstanding);
+    const paidUpVal = parseNumClean(liveDetail?.paidUpCapital || s.paidUpCapital);
+    const derivedSharesFromPaidUp = paidUpVal > 0 ? Math.round(paidUpVal / 100) : 0;
+    const candidateShares = rawListedVal > 0
+      ? (Number.isInteger(rawListedVal)
+          ? rawListedVal
+          : (splitShares > 0 && Math.abs(splitShares - rawListedVal) / splitShares < 0.01
+              ? splitShares
+              : (derivedSharesFromPaidUp > 0 && Math.abs(derivedSharesFromPaidUp - rawListedVal) / derivedSharesFromPaidUp < 0.01
+                  ? derivedSharesFromPaidUp
+                  : Math.round(rawListedVal))))
+      : (splitShares || derivedSharesFromPaidUp || Math.round(parseNumClean(s.listedShares)));
+    const listedShares = candidateShares;
+    const paidUpCapital = paidUpVal > 0 ? paidUpVal : (listedShares > 0 ? listedShares * 100 : 0);
     const computedMarketCap = (listedShares > 0 && ltp > 0) ? listedShares * ltp : 0;
     const marketCap = computedMarketCap > 0 ? computedMarketCap : parseNumClean(liveDetail?.marketCap || s.marketCap);
 
@@ -2230,6 +2243,7 @@ export default function StockDetailModal({
       pbv: pb,
       roe,
       bookValue,
+      bvps: bookValue,
       isBenchmarkEstimate,
       hasAuthenticFundamentals: !isBenchmarkEstimate,
       high52w,
@@ -2241,12 +2255,17 @@ export default function StockDetailModal({
       publicPercentage,
       bonusShare: Number(liveDetail?.bonus || s.bonusShare || 0),
       cashDiv: Number(liveDetail?.dividend || s.cashDiv || 0),
+      dividendYield: (Number(s.dividendYield || 0) > 0)
+        ? Number(s.dividendYield)
+        : ((ltp > 0 && Number(liveDetail?.dividend || s.cashDiv || 0) > 0)
+            ? +((Number(liveDetail?.dividend || s.cashDiv || 0) / ltp) * 100).toFixed(2)
+            : 0),
       companyName: s.companyName || s.name || liveDetail?.companyName || s.symbol,
       sector: effectiveSector,
       isin: liveDetail?.isin || s.isin || '',
       listingDate: liveDetail?.listingDate || s.listingDate || '',
       fiscalYear: liveDetail?.fiscalYear || s.fiscalYear || '',
-      quarter: liveDetail?.quarter || s.quarter || ''
+      quarter: liveDetail?.quarter || s.quarter || (Array.isArray(quarterlyReports) && quarterlyReports[0]?.quarter ? quarterlyReports[0].quarter : '')
     };
   }, [resolvedStock, liveDetail, realPriceHistory, liveQuote, modalSessionDate]);
 
@@ -2876,6 +2895,50 @@ export default function StockDetailModal({
     }
   }, [d?.symbol, floorsheetDate, floorsheetAppliedBuyer, floorsheetAppliedSeller, floorsheetPageSize]);
 
+  const buildCumBrokerObj = useCallback((cumData, sym) => {
+    if (!cumData || !Array.isArray(cumData.topAccumulators) || cumData.topAccumulators.length === 0) return null;
+    const topAccs = cumData.topAccumulators.map(b => ({
+      id: String(b.broker || b.brokerId || ''),
+      broker: String(b.broker || b.brokerId || ''),
+      brokerId: String(b.broker || b.brokerId || ''),
+      buyQty: Number(b.buyVol ?? b.buyQty ?? 0),
+      sellQty: Number(b.sellVol ?? b.sellQty ?? 0),
+      netQty: Number(b.netQty ?? b.netKitta ?? 0),
+      holdQty: Number(b.netQty ?? b.netKitta ?? 0),
+      avgBuyRate: Number(b.avgBuyRate || 0),
+      avgSellRate: Number(b.avgSellRate || 0)
+    }));
+    const topDists = (cumData.topDistributors || []).map(b => ({
+      id: String(b.broker || b.brokerId || ''),
+      broker: String(b.broker || b.brokerId || ''),
+      brokerId: String(b.broker || b.brokerId || ''),
+      buyQty: Number(b.buyVol ?? b.buyQty ?? 0),
+      sellQty: Number(b.sellVol ?? b.sellQty ?? 0),
+      netQty: -Math.abs(Number(b.netQty ?? b.netKitta ?? 0)),
+      holdQty: -Math.abs(Number(b.netQty ?? b.netKitta ?? 0)),
+      avgBuyRate: Number(b.avgBuyRate || 0),
+      avgSellRate: Number(b.avgSellRate || 0)
+    }));
+    return {
+      symbol: sym,
+      timeframe: 'ALL',
+      tradingDays: Number(cumData.sessionsCount || 42),
+      timeframeDays: Number(cumData.sessionsCount || 42),
+      totalVolume: Number(cumData.totalVolume || 0),
+      totalSharesHeldTillNow: topAccs.reduce((s, b) => s + Math.max(0, b.netQty), 0),
+      topHoldings: topAccs,
+      allHoldings: topAccs,
+      topBuyers: topAccs,
+      topSellers: topDists,
+      topAccumulators: topAccs,
+      topDistributors: topDists,
+      allDistributors: topDists,
+      brokers: [...topAccs, ...topDists],
+      allBrokers: [...topAccs, ...topDists],
+      isReal: true
+    };
+  }, []);
+
   // Fetch real broker analysis (runs when broker_analysis or depth_broker tab active)
   const fetchBrokerAnalysisData = useCallback(async (daysOverride, dateOverride, options = {}) => {
     if (!d?.symbol) return;
@@ -2885,8 +2948,14 @@ export default function StockDetailModal({
     const targetDate = dateOverride !== undefined ? dateOverride : brokerDate;
     const refresh = options.refresh !== undefined ? options.refresh : false;
     setBrokerAnalysisLoading(true);
+    let timeoutId;
     try {
-      const data = await fetchRealBrokerAnalysis(reqSym, targetDays, { date: targetDate, refresh });
+      const data = await Promise.race([
+        fetchRealBrokerAnalysis(reqSym, targetDays, { date: targetDate, refresh }),
+        new Promise((_, reject) => {
+          timeoutId = setTimeout(() => reject(new Error('Broker analysis timeout')), 4800);
+        })
+      ]);
       if (seq !== brokerSeqRef.current) return;
       if (data) {
         setRealBrokerAnalysis(data);
@@ -2896,10 +2965,17 @@ export default function StockDetailModal({
           setBroker5DData(data);
         }
       }
-    } catch (_) {} finally {
+    } catch (_) {
+      if (seq !== brokerSeqRef.current) return;
+      if ((targetDays === 'all' || targetDays === 'ALL') && !targetDate) {
+        const cumFallback = buildCumBrokerObj(getCumulativeBrokerData(reqSym), reqSym);
+        if (cumFallback) setRealBrokerAnalysis(cumFallback);
+      }
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
       if (seq === brokerSeqRef.current) setBrokerAnalysisLoading(false);
     }
-  }, [d?.symbol, brokerDays, brokerDate]);
+  }, [d?.symbol, brokerDays, brokerDate, buildCumBrokerObj]);
 
   const handleModalSessionDateChange = useCallback((newDate) => {
     setModalSessionDate(newDate);
@@ -2928,16 +3004,24 @@ export default function StockDetailModal({
     triggerHaptic(25);
     setBrokerDays(newDays);
     setBrokerDate('');
-    setBrokerAnalysisLoading(true);
     if (newDays === 'all' || newDays === 'ALL') {
       if (allTimeBrokerAnalysis) {
+        ++brokerSeqRef.current;
         setRealBrokerAnalysis(allTimeBrokerAnalysis);
         setBrokerAnalysisLoading(false);
         return;
       }
+      const cumObj = d?.symbol ? buildCumBrokerObj(getCumulativeBrokerData(d.symbol), d.symbol) : null;
+      if (cumObj) {
+        ++brokerSeqRef.current;
+        setRealBrokerAnalysis(cumObj);
+        setBrokerAnalysisLoading(false);
+        return;
+      }
     }
+    setBrokerAnalysisLoading(true);
     fetchBrokerAnalysisData(newDays, '', { refresh: false });
-  }, [fetchBrokerAnalysisData, allTimeBrokerAnalysis]);
+  }, [fetchBrokerAnalysisData, allTimeBrokerAnalysis, d?.symbol, buildCumBrokerObj]);
 
   const handleBrokerDateChange = useCallback((newDate) => {
     handleModalSessionDateChange(newDate);
@@ -3067,9 +3151,9 @@ export default function StockDetailModal({
       if (brokerDays === 1 && (!realBrokerAnalysis || realBrokerAnalysis.tradingDays !== 1) && !brokerAnalysisLoading) {
         fetchBrokerAnalysisData(1, brokerDate || modalSessionDate || '', { refresh: isMarketOpen() && !brokerDate && !modalSessionDate });
       }
-      // Ensure 1D live floorsheet is loaded so intraday contract microstructure is available
-      if ((!realFloorsheet || !realFloorsheet.rows || realFloorsheet.rows.length === 0) && !floorsheetLoading) {
-        fetchFloorsheetData(1, { date: brokerDate || modalSessionDate || '' });
+      // Ensure 1D live floorsheet is loaded (fetch full session up to 500 rows for accurate CVD & VAP)
+      if ((!realFloorsheet || !realFloorsheet.rows || realFloorsheet.rows.length === 0 || (realFloorsheet.totalElements > realFloorsheet.rows.length && realFloorsheet.rows.length <= 50)) && !floorsheetLoading) {
+        fetchFloorsheetData(1, { date: brokerDate || modalSessionDate || '', size: 500 });
       }
       // Ensure dedicated 5D swing broker analysis is loaded for the 5-day judgment card
       if (!broker5DData && !broker5DLoading) {
@@ -3108,6 +3192,13 @@ export default function StockDetailModal({
       );
       if (!hasBrokerOrMasked) {
         fetchBrokerAnalysisData(brokerDays, brokerDate);
+      }
+      if (!broker5DData && !broker5DLoading) {
+        setBroker5DLoading(true);
+        fetchRealBrokerAnalysis(d.symbol, 5, { refresh: false })
+          .then(b5 => { if (!isCancelled && b5) setBroker5DData(b5); })
+          .catch(() => {})
+          .finally(() => { if (!isCancelled) setBroker5DLoading(false); });
       }
     }
     if (activeTab === 'reports' && d?.symbol) {
@@ -3341,7 +3432,8 @@ export default function StockDetailModal({
     else if (historyTimeframe === '3M') days = 90;
     else if (historyTimeframe === '6M') days = 180;
     else if (historyTimeframe === '1Y') days = 365;
-    else if (historyTimeframe === '2Y' || historyTimeframe === 'All') days = 500;
+    else if (historyTimeframe === '2Y') days = 730;
+    else if (historyTimeframe === 'All') days = 5000;
 
     if (realPriceHistory && realPriceHistory.length > 0) {
       // Apply corporate-action adjustment (bonus/dividend) before computing SMAs
@@ -3393,7 +3485,7 @@ export default function StockDetailModal({
           isAdjusted: adjusted[i]?.isAdjusted || false
         };
       });
-      return (days >= withSMA.length || days >= 500) ? withSMA : withSMA.slice(-days);
+      return (historyTimeframe === 'All' || days >= withSMA.length) ? withSMA : withSMA.slice(-days);
     }
     return [];
   }, [historyTimeframe, realPriceHistory, dividendHistory]);
@@ -3496,10 +3588,6 @@ export default function StockDetailModal({
     return null;
   }, [realBrokerAnalysis, realPriceHistory, d?.ltp]);
 
-  const broker12M = useMemo(() => {
-    const flows = Array.isArray(realBrokerAnalysis?.dailyFlow) ? realBrokerAnalysis.dailyFlow : [];
-    return [...flows].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
-  }, [realBrokerAnalysis]);
   useEffect(() => {
     if (d?.symbol) {
       let active = true;
@@ -3609,7 +3697,7 @@ export default function StockDetailModal({
       { label: 'Reasonable Valuation Multiple (P/E < 30x)', pass: hasPe && pe > 0 && pe < 30, val: hasPe ? `${pe}x` : 'No data', hasData: hasPe },
       { label: `Peter Lynch Archetype (${lynch.archetype})`, pass: lynch.isGarp || lynch.archetype === 'Stalwarts', val: lynch.peg > 0 ? `PEG ${lynch.peg}x` : lynch.archetype, hasData: true },
       { label: 'Graham Margin of Safety (LTP ≤ V*)', pass: graham.isUndervalued, val: graham.intrinsicValue > 0 ? `Rs. ${graham.intrinsicValue} (${graham.marginOfSafetyPct > 0 ? '+' : ''}${graham.marginOfSafetyPct}%)` : 'Data pending', hasData: graham.intrinsicValue > 0 },
-      ...(nrb.isBfi ? [{ label: 'NRB Regulatory Dividend Safety', pass: nrb.passSafetyGate, val: nrb.dividendRisk, hasData: true }] : []),
+      ...(nrb.isBfi ? [{ label: 'NRB Regulatory Dividend Safety', pass: nrb.passSafetyGate, val: nrb.dividendRisk, hasData: Boolean(nrb.isVerified || nrb.npl !== null || nrb.car !== null) }] : []),
       { label: 'Adequate Liquidity & Free Float', pass: hasFloat && Number(pubPct) >= 20, val: hasFloat ? `${Number(pubPct).toFixed(1)}% Public` : 'No float data', hasData: hasFloat },
       { label: 'Dividend & Bonus Payout History', pass: hasDividend && bonusPayout > 0, val: bonusPayout > 0 ? `${bonusPayout}%` : (hasDividend ? 'No payout' : 'No data'), hasData: hasDividend },
       { label: 'Trend Above 200-Day SMA Support', pass: sma200Ref != null && ltp > 0 && ltp >= sma200Ref, val: sma200Ref != null ? (ltp >= sma200Ref ? 'Bullish' : 'Below SMA') : 'No 200-day data', hasData: sma200Ref != null }
@@ -3900,6 +3988,26 @@ export default function StockDetailModal({
     if (sessions.length === 0) return null;
     return calculateMultiSessionBrokerFootprint(sessions, d.symbol, d.ltp);
   }, [d?.symbol, d?.ltp, floorsheet, realFloorsheet, realBrokerAnalysis]);
+
+  const broker12M = useMemo(() => {
+    const primary = Array.isArray(realBrokerAnalysis?.dailyFlow) ? realBrokerAnalysis.dailyFlow : [];
+    const multi = Array.isArray(brokerAccumData?.dailyFlow) ? brokerAccumData.dailyFlow : [];
+    const fiveD = Array.isArray(broker5DData?.dailyFlow) ? broker5DData.dailyFlow : [];
+    const allT = Array.isArray(allTimeBrokerAnalysis?.dailyFlow) ? allTimeBrokerAnalysis.dailyFlow : [];
+    const best = [primary, multi, fiveD, allT].sort((a, b) => b.length - a.length)[0] || [];
+    if (best.length > 0) {
+      return [...best].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+    }
+    if (Array.isArray(multiSessionFootprint?.sessions) && multiSessionFootprint.sessions.length > 0) {
+      return [...multiSessionFootprint.sessions]
+        .map(s => ({
+          date: s.date,
+          netFlow: Number(s.netFlow ?? s.topAccumNet ?? 0),
+        }))
+        .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+    }
+    return [];
+  }, [realBrokerAnalysis, brokerAccumData, broker5DData, allTimeBrokerAnalysis, multiSessionFootprint]);
 
   // ── Category Definitions for Organized Navigation (Share Hub, Zerodha Kite & Groww Reference) ──
   const tabCategories = useMemo(() => [
@@ -4392,7 +4500,7 @@ export default function StockDetailModal({
                   color: isActive ? '#93c5fd' : '#64748b',
                   letterSpacing: '0.02em'
                 }}>
-                  {t.badge}
+                  {t.id === 'market_depth' ? (isModalLive ? '📊 Live' : '🌙 VAP') : t.badge}
                 </span>
               )}
             </button>
@@ -7389,13 +7497,19 @@ export default function StockDetailModal({
                     )}
                   </div>
                 </div>
-                <span style={{
-                  fontSize: 12, fontWeight: 800, padding: '4px 10px', borderRadius: 8,
-                  background: marketDepth?.isDemandHigh ? 'rgba(16, 185, 129, 0.15)' : 'rgba(244, 63, 94, 0.15)',
-                  color: marketDepth?.isDemandHigh ? '#10b981' : '#f43f5e'
-                }}>
-                  {marketDepth?.demandStatus || 'Balanced Flow'}
-                </span>
+                {(() => {
+                  const isSynthClosed = Boolean(marketDepth?.isOffMarket && Number(marketDepth?.totalSellQty || 0) === 0 && (marketDepth?.isSynthetic || marketDepth?.source === 'floorsheet_vap_depth'));
+                  const statusLabel = isSynthClosed ? 'VAP Liquidity Proxy (Ask Closed)' : (marketDepth?.demandStatus || 'Balanced Flow');
+                  return (
+                    <span style={{
+                      fontSize: 12, fontWeight: 800, padding: '4px 10px', borderRadius: 8,
+                      background: isSynthClosed ? 'rgba(245, 158, 11, 0.15)' : (marketDepth?.isDemandHigh ? 'rgba(16, 185, 129, 0.15)' : 'rgba(244, 63, 94, 0.15)'),
+                      color: isSynthClosed ? '#fbbf24' : (marketDepth?.isDemandHigh ? '#10b981' : '#f43f5e')
+                    }}>
+                      {statusLabel}
+                    </span>
+                  );
+                })()}
               </div>
 
               {/* Buy vs Sell Total Volume Ratio Bar */}
@@ -9145,6 +9259,15 @@ export default function StockDetailModal({
                     onClick={() => {
                       setHistoryTimeframe(tf);
                       setHistoryFilterDate('');
+                      if ((tf === '2Y' || tf === 'All') && d?.symbol && (!realPriceHistory || realPriceHistory.length < 400)) {
+                        const reqSym = d.symbol;
+                        const hSeq = ++historySeqRef.current;
+                        fetchRealPriceHistory(reqSym, tf === '2Y' ? 730 : 3650).then(fullHist => {
+                          if (historySeqRef.current === hSeq && Array.isArray(fullHist) && fullHist.length > 0) {
+                            setRealPriceHistory(fullHist);
+                          }
+                        }).catch(() => {});
+                      }
                     }}
                     style={{
                       background: historyTimeframe === tf && !historyFilterDate ? 'var(--primary)' : 'rgba(255,255,255,0.05)',
@@ -9454,7 +9577,7 @@ export default function StockDetailModal({
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                 <div>
                   <div style={{ fontSize: 14, fontWeight: 900, color: '#ffffff', display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <span>🔬</span> Piotroski 9-Point Financial Health Score
+                    <span>🔬</span> Piotroski {piotroskiScore.totalCriteria || 9}-Point Financial Health Score
                   </div>
                   <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
                     Quantitative balance sheet quality & earnings stability
@@ -9962,7 +10085,7 @@ export default function StockDetailModal({
               </div>
             )}
             <StockRightShareCard key={`right-${d.symbol}`} stock={d} rightShareData={liveDetail?.rightShare} />
-            <DividendHistoryPanel key={`div-${d.symbol}`} symbol={d.symbol} hideSearch={true} />
+            <DividendHistoryPanel key={`div-${d.symbol}`} symbol={d.symbol} hideSearch={true} initialData={dividendHistory} />
           </div>
         )}
 

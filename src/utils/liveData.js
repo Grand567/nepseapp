@@ -2027,7 +2027,8 @@ export async function fetchPriceHistory(symbol, days = 365) {
   // Check freshness & continuity on cachedHistory BEFORE appendTodayIfMissing so a stale
   // baseline (e.g. ending 2026-10-30) cannot be masked by appending today's single candle.
   const cachedHistory = await getCachedRealPriceHistoryAsync(symKey);
-  if (cachedHistory && cachedHistory.length >= Math.min(days, 20)) {
+  const needsExtendedMultiYear = days >= 500 && (!cachedHistory || cachedHistory.length < 400);
+  if (!needsExtendedMultiYear && cachedHistory && cachedHistory.length >= Math.min(days, 20)) {
     const expectedMinDate = getExpectedSessionDate();
     if (isCachedPriceHistoryFresh(cachedHistory, expectedMinDate)) {
       const full = appendTodayIfMissing(cachedHistory);
@@ -3633,8 +3634,11 @@ export async function fetchMarketWideBrokerSummaryMap(days = 1, options = {}) {
               fullBrokers = Array.from(mergedBrokers.values());
             }
 
-            const totalBuyVol = Number(dataObj.totalBuyVolume || rawBuyers.reduce((a, b) => a + Number(b?.buyQty ?? b?.volume ?? 0), 0) || dataObj.totalVolume || 0);
-            const totalSellVol = Number(dataObj.totalSellVolume || rawSellers.reduce((a, s) => a + Number(s?.sellQty ?? s?.volume ?? 0), 0) || dataObj.totalVolume || 0);
+            const fullBuySum = fullBrokers.reduce((a, b) => a + Number(b?.buyQty ?? 0), 0);
+            const fullSellSum = fullBrokers.reduce((a, b) => a + Number(b?.sellQty ?? 0), 0);
+            const exchTotalVol = Number(dataObj.totalVolume || 0);
+            const totalBuyVol = Number(dataObj.totalBuyVolume || exchTotalVol || fullBuySum || rawBuyers.reduce((a, b) => a + Number(b?.buyQty ?? b?.volume ?? 0), 0) || 0);
+            const totalSellVol = Number(dataObj.totalSellVolume || exchTotalVol || fullSellSum || rawSellers.reduce((a, s) => a + Number(s?.sellQty ?? s?.volume ?? 0), 0) || 0);
             const topBuyersList = (dataObj.topBuyerBrokers || dataObj.topBuyers || rawBuyers.slice().sort((a, b) => Number(b.buyQty || 0) - Number(a.buyQty || 0)).slice(0, 5));
             const topSellersList = (dataObj.topSellerBrokers || dataObj.topSellers || rawSellers.slice().sort((a, b) => Number(b.sellQty || 0) - Number(a.sellQty || 0)).slice(0, 5));
             const computedBcr3Buy = totalBuyVol > 0 ? +((topBuyersList.slice(0, 3).reduce((sum, b) => sum + Number(b.buyQty ?? b.volume ?? 0), 0) / totalBuyVol) * 100).toFixed(2) : 0;
