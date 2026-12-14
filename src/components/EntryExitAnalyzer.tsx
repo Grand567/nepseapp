@@ -234,9 +234,9 @@ export function EntryExitAnalyzer({
         const fundPromise = fetchStockFundamentals(sym).catch(() => null);
 
         const [history, divRes, liveRes, brokerRes, fundRes] = await Promise.all([
-          historyPromise,
+          raceWithTimeout(historyPromise, 4800, null),
           raceWithTimeout(divPromise, 3000, null),
-          livePromise,
+          raceWithTimeout(livePromise, 3500, null),
           raceWithTimeout(brokerPromise, 3000, null),
           raceWithTimeout(fundPromise, 3000, null),
         ]);

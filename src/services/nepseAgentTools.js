@@ -48,7 +48,7 @@ export async function fetchAgentScripDossier(symbol) {
 
   // 1. Primary: Try backend /api/agent/stock/:symbol
   try {
-    const res = await fetchFromBackend(`/api/agent/stock/${encodeURIComponent(normSym)}`, 6000);
+    const res = await fetchFromBackend(`/api/agent/stock/${encodeURIComponent(normSym)}`, 3200);
     if (res && res.success && res.data && res.data.quote && res.data.quote.ltp > 0) {
       return res.data;
     }
@@ -64,10 +64,10 @@ export async function fetchAgentScripDossier(symbol) {
     Promise.race([Promise.resolve(p).catch(() => fb), new Promise(r => setTimeout(() => r(fb), ms))]);
 
   const [todayPriceRes, historyRes, fundRes, brokerRes] = await Promise.allSettled([
-    withTimeout(fetchTodayPrice(normSym), 3500, null),
-    withTimeout(fetchPriceHistory(normSym, 120), 4000, []),
-    withTimeout(fetchStockSnapshot(normSym), 3500, {}),
-    withTimeout(fetchRealBrokerAnalysis(normSym, 30), 4000, null)
+    withTimeout(fetchTodayPrice(normSym), 2500, null),
+    withTimeout(fetchPriceHistory(normSym, 120), 2800, []),
+    withTimeout(fetchStockSnapshot(normSym), 2500, {}),
+    withTimeout(fetchRealBrokerAnalysis(normSym, 30), 2800, null)
   ]);
 
   const liveQuote = todayPriceRes.status === 'fulfilled' && todayPriceRes.value ? todayPriceRes.value : null;
@@ -336,7 +336,7 @@ export async function runAgentAnalysis({
         model,
         apiKey: clientKey || undefined
       }),
-      signal: AbortSignal.timeout(8000)
+      signal: AbortSignal.timeout(4500)
     });
 
     if (res.ok) {

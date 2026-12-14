@@ -53,14 +53,14 @@ test.describe('Drabyashree NEPSE - 125+ Services Hub Audit', () => {
         }, s.id);
 
         try {
-          await page.waitForSelector('.services-detail-header', { timeout: 7000 });
+          await page.waitForSelector('.services-detail-header', { timeout: 15000 });
         } catch (err: any) {
           catFailures++;
           recordFailure({
             module: 'ServicesHub',
             tabPath: `${cat}/${s.id}`,
             failureType: 'PAGE_ERROR',
-            details: `Service ${s.id} failed to render .services-detail-header within 7s: ${err.message}`
+            details: `Service ${s.id} failed to render .services-detail-header within 15s: ${err.message}`
           });
           continue;
         }

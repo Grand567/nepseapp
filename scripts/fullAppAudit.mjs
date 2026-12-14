@@ -12,6 +12,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { isPureNepseEquity } from '../src/utils/nepseEquityFilter.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -142,8 +143,10 @@ async function auditCategoryA() {
     const validCount = list.filter(s => s && s.symbol && Number(s.ltp || s.closePrice || 0) > 0).length;
     const enrichedCount = list.filter(s => s && (s.brokerAnalysis || s.bcr3BuyPct || s.topNetBuyers)).length;
 
-    // Pick top 3 turnover stocks
-    const sorted = [...list].sort((a, b) => Number(b.turnover || b.totalTradedAmount || 0) - Number(a.turnover || a.totalTradedAmount || 0));
+    // Pick top 3 turnover pure NEPSE equities (excluding debentures/mutual funds/promoter shares)
+    const sorted = [...list]
+      .filter(s => isPureNepseEquity(s))
+      .sort((a, b) => Number(b.turnover || b.totalTradedAmount || 0) - Number(a.turnover || a.totalTradedAmount || 0));
     topTurnoverStocks = sorted.slice(0, 3).map(s => s.symbol).filter(Boolean);
     if (topTurnoverStocks.length < 3) topTurnoverStocks = ['NABIL', 'SHIVM', 'HRL'];
 
@@ -217,16 +220,43 @@ async function auditCategoryB(testSymbols) {
       const brokers = Array.isArray(d?.brokers) ? d.brokers : [];
       const totalVolume = Number(d?.totalVolume || 0);
 
-      // 1. Zero-Sum Law
-      const sumBuyQty = brokers.reduce((sum, b) => sum + Number(b.buyVol ?? b.buyQty ?? b.buyQuantity ?? 0), 0);
-      const sumSellQty = brokers.reduce((sum, b) => sum + Number(b.sellVol ?? b.sellQty ?? b.sellQuantity ?? 0), 0);
-      const zeroSumPass = brokers.length > 0 && sumBuyQty === sumSellQty && (totalVolume === 0 || sumBuyQty === totalVolume);
+      // 1. Zero-Sum Law (with explicit NEPSE live-market intraday masking fallback to latest settled session)
+      let effectiveD = d;
+      let effectiveBrokers = brokers;
+      let effectiveTotalVol = totalVolume;
+      let sumBuyQty = effectiveBrokers.reduce((sum, b) => sum + Number(b.buyVol ?? b.buyQty ?? b.buyQuantity ?? 0), 0);
+      let sumSellQty = effectiveBrokers.reduce((sum, b) => sum + Number(b.sellVol ?? b.sellQty ?? b.sellQuantity ?? 0), 0);
+      let liveMaskedInfo = '';
+
+      if (d?.isBrokerMaskedIntraday === true && effectiveBrokers.length === 0) {
+        const fsRes = await fetchJson(`/api/floorsheet/${encodeURIComponent(sym)}?days=1`, {}, 45000).catch(() => null);
+        const fsDates = Array.isArray(fsRes?.data?.data?.availableDates || fsRes?.data?.availableDates)
+          ? (fsRes?.data?.data?.availableDates || fsRes?.data?.availableDates)
+          : [];
+        const liveDate = String(d?.date || d?.businessDate || '').slice(0, 10);
+        const settledDate = fsDates.find((dt) => dt && dt !== liveDate) || '';
+        const settledPath = settledDate
+          ? `/api/broker-analysis/${encodeURIComponent(sym)}?days=1&date=${encodeURIComponent(settledDate)}`
+          : `/api/broker-analysis/${encodeURIComponent(sym)}?days=15`;
+        const settledRes = await fetchJson(settledPath, {}, 45000).catch(() => null);
+        const sd = settledRes?.data?.data || settledRes?.data;
+        if (sd && Array.isArray(sd.brokers) && sd.brokers.length > 0) {
+          effectiveD = sd;
+          effectiveBrokers = sd.brokers;
+          effectiveTotalVol = Number(sd.totalVolume || 0);
+          sumBuyQty = effectiveBrokers.reduce((sum, b) => sum + Number(b.buyVol ?? b.buyQty ?? b.buyQuantity ?? 0), 0);
+          sumSellQty = effectiveBrokers.reduce((sum, b) => sum + Number(b.sellVol ?? b.sellQty ?? b.sellQuantity ?? 0), 0);
+          liveMaskedInfo = ` [Live ${liveDate} masked -> Settled ${settledDate || '15D'}]`;
+        }
+      }
+
+      const zeroSumPass = effectiveBrokers.length > 0 && sumBuyQty === sumSellQty && (effectiveTotalVol === 0 || sumBuyQty === effectiveTotalVol);
 
       recordCheck(
         'Category B',
         `${sym} — Zero-Sum Broker Law (1D)`,
         zeroSumPass,
-        `Total Brokers: ${brokers.length}, Sum Buy: ${sumBuyQty}, Sum Sell: ${sumSellQty}, Total Vol: ${totalVolume}`,
+        `Total Brokers: ${effectiveBrokers.length}, Sum Buy: ${sumBuyQty}, Sum Sell: ${sumSellQty}, Total Vol: ${effectiveTotalVol}${liveMaskedInfo}`,
         bRes.durationMs
       );
 
@@ -286,21 +316,33 @@ async function auditCategoryB(testSymbols) {
       const d15 = r15.data?.data || r15.data;
       const d30 = r30.data?.data || r30.data;
 
-      const v1 = Number(d1?.totalVolume || 0);
+      let v1 = Number(d1?.totalVolume || 0);
       const v15 = Number(d15?.totalVolume || 0);
       const v30 = Number(d30?.totalVolume || 0);
 
-      const days1 = Number(d1?.tradingDays || 1);
+      let days1 = Number(d1?.tradingDays || 1);
       const days15 = Number(d15?.tradingDays || 1);
       const days30 = Number(d30?.tradingDays || 1);
 
-      // Scaling test: multi-day volume must be greater than 1-day, and days must scale
+      let scalingNote = '';
+      if (d1?.isLiveSession === true && d15?.toDate && d1?.date && String(d15.toDate).slice(0, 10) !== String(d1.date).slice(0, 10)) {
+        const settled1dDate = String(d15.toDate).slice(0, 10);
+        const s1 = await fetchJson(`/api/broker-analysis/${encodeURIComponent(sym)}?days=1&date=${encodeURIComponent(settled1dDate)}`, {}, 45000).catch(() => null);
+        const sd1 = s1?.data?.data || s1?.data;
+        if (sd1 && Number(sd1.totalVolume || 0) >= 0) {
+          v1 = Number(sd1.totalVolume || 0);
+          days1 = Number(sd1.tradingDays || 1);
+          scalingNote = ` [Settled 1D ${settled1dDate}]`;
+        }
+      }
+
+      // Scaling test: multi-day volume must be greater than or equal to 1-day, and days must scale
       const scalingPass = (v15 >= v1) && (v30 >= v15) && (days15 >= days1);
       recordCheck(
         'Category B',
         `${sym} — Dynamic Timeframe Scaling (1D → 15D → 30D)`,
         scalingPass,
-        `1D: ${days1}d (${v1.toLocaleString()} vol) | 15D: ${days15}d (${v15.toLocaleString()} vol) | 30D: ${days30}d (${v30.toLocaleString()} vol)`,
+        `1D: ${days1}d (${v1.toLocaleString()} vol) | 15D: ${days15}d (${v15.toLocaleString()} vol) | 30D: ${days30}d (${v30.toLocaleString()} vol)${scalingNote}`,
         Math.max(r1.durationMs, r15.durationMs, r30.durationMs)
       );
     } catch (err) {

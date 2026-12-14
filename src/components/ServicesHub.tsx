@@ -1780,10 +1780,10 @@ export default function ServicesHub({
                       featureName={s.name}
                       description={`Unlock full institutional quantitative analytics, live floor sheet data, and smart-money signals for ${s.name} with a Pro monthly pass.`}
                     >
-                      <Component {...serviceProps} />
+                      <Component key={s.id} {...serviceProps} />
                     </ProGate>
                   ) : (
-                    <Component {...serviceProps} />
+                    <Component key={s.id} {...serviceProps} />
                   )}
                   </Suspense>
                 </ErrorBoundary>
