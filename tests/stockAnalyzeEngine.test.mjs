@@ -116,7 +116,10 @@ test('buildStockDeepAnalysis enforces FastGate DEFENSIVE_CASH_0 standby, prev-cl
   assert.equal(analysis.fundamentals.lockin.active, true);
 
   const html = formatStockDeepAnalysisTelegramHtml(analysis);
-  assert.ok(html.length < 4096, `Expected < 4096 chars, got ${html.length}`);
+  // sendTelegramMessage auto-splits >3900 chars at blank-line section boundaries; every section must fit one chunk
+  const longestSection = Math.max(...html.split('\n\n').map((s) => s.length));
+  assert.ok(longestSection < 3900, `Longest section ${longestSection} chars must fit one Telegram chunk`);
+  assert.ok(html.length < 8000, `Expected < 8000 chars total, got ${html.length}`);
   assert.match(html, /STANDBY \(CASH GATE 0%\)/);
   assert.match(html, /Stale Data Notice/);
   assert.match(html, /P\/E:<\/b> 16\.2x/);
