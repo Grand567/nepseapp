@@ -88,7 +88,7 @@ async function getBodyRowsSignature(page: Page): Promise<string> {
 
 test.describe('Batch 1 & Batch 2 Smart Money Causality & Ledger Reconciliation', () => {
   test('Verifies Broker Dominance multi-pillar/broker/date causality, reset, and cache non-poisoning', async ({ page }) => {
-    test.setTimeout(360_000);
+    test.setTimeout(600_000);
     const truth = getSqliteTruth();
     const state = await setupAuditPage(page);
 

@@ -139,9 +139,25 @@ async function fetchIposDirectly(account) {
   }));
 }
 
+async function withRequestTimeout(promise, ms = 4800, label = 'Request') {
+  let timerId = null;
+  const timeoutPromise = new Promise((_, reject) => {
+    timerId = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+  });
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timerId) clearTimeout(timerId);
+  }
+}
+
 export default function IPOList({ initialTab = 'apply', userId = null }) {
   const activeUserId = resolveActiveUserId(userId);
   const [activeTab, setActiveTab] = useState(initialTab);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
   const [accounts, setAccounts] = useState([]);
   const [ipos, setIpos] = useState([]);
   const [resultCompanies, setResultCompanies] = useState([]);
@@ -232,13 +248,17 @@ export default function IPOList({ initialTab = 'apply', userId = null }) {
         let list = [];
         if (local[0]?.username && local[0]?.password) {
           // POST credentials so passwords with special chars aren't mangled by URL-encoding
-          const data = await safeFetch(`${proxyBase}/api/meroshare/ipos`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              clientId: Number(clientId), username: local[0].username, password: local[0].password
-            })
-          });
+          const data = await withRequestTimeout(
+            safeFetch(`${proxyBase}/api/meroshare/ipos`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                clientId: Number(clientId), username: local[0].username, password: local[0].password
+              })
+            }),
+            4800,
+            'MeroShare IPO fetch'
+          );
 
           // Normalize proxy response
           list = Array.isArray(data?.data) ? data.data : (Array.isArray(data) ? data : []);
@@ -248,7 +268,11 @@ export default function IPOList({ initialTab = 'apply', userId = null }) {
         // fallback to live-listings from NepaliPaisa/ShareSansar scraping
         if (list.length === 0) {
           try {
-            const liveData = await safeFetch(`${proxyBase}/api/ipo/live-listings`);
+            const liveData = await withRequestTimeout(
+              safeFetch(`${proxyBase}/api/ipo/live-listings`),
+              4800,
+              'Live IPO listings'
+            );
             const liveListing = Array.isArray(liveData?.data) ? liveData.data : [];
             if (liveListing.length > 0) {
               const isStale = Boolean(liveData?.isStale || liveListing.some(i => i.isStale));
@@ -286,7 +310,11 @@ export default function IPOList({ initialTab = 'apply', userId = null }) {
       console.warn('Failed to fetch active IPOs from MeroShare, trying live-listings fallback:', err);
       // ✅ FIXED: Always try live-listings as final fallback
       try {
-        const liveData = await safeFetch(`${proxyBase}/api/ipo/live-listings`);
+        const liveData = await withRequestTimeout(
+          safeFetch(`${proxyBase}/api/ipo/live-listings`),
+          4800,
+          'Live IPO listings fallback'
+        );
         const liveListing = Array.isArray(liveData?.data) ? liveData.data : [];
         if (liveListing.length > 0) {
           const isStale = Boolean(liveData?.isStale || liveListing.some(i => i.isStale));
@@ -355,7 +383,7 @@ export default function IPOList({ initialTab = 'apply', userId = null }) {
       if (!raw || raw.length === 0) {
         try {
           const url = `${getProxyBase()}/api/ipo-result/companies?refresh=true`;
-          const data = await safeFetch(url);
+          const data = await withRequestTimeout(safeFetch(url), 4800, 'IPO result companies');
           if (data && typeof data === 'object') {
             raw = data?.data || (Array.isArray(data) ? data : []);
           }
@@ -470,7 +498,11 @@ export default function IPOList({ initialTab = 'apply', userId = null }) {
     try {
       let reports = [];
       if (targetAcc.username && targetAcc.password) {
-        reports = await fetchUserApplicationReports(targetAcc);
+        reports = await withRequestTimeout(
+          fetchUserApplicationReports(targetAcc),
+          4800,
+          'MeroShare application history'
+        );
       }
 
       if (Array.isArray(reports) && reports.length > 0) {

@@ -42,6 +42,10 @@ test.describe('Drabyashree NEPSE - Secondary Views (StitchHub & Telemetry Hub Mo
 
     await page.goto('/', { waitUntil: 'domcontentloaded' });
     await dismissDisclaimerIfVisible(page);
+    await page.waitForFunction(() => {
+      const txt = document.body.innerText || '';
+      return txt.includes('NABIL') || txt.includes('Turnover') || txt.includes('NEPSE');
+    }, { timeout: 30000 }).catch(() => {});
 
     const stitchBtn = page.locator('button.header-stitch-btn').first();
     await expect(stitchBtn).toBeVisible({ timeout: 60000 });

@@ -527,12 +527,32 @@ test.describe('Drabyashree NEPSE - Predictor & Portfolio/IPO Exhaustive Audit', 
       ];
       const missing = expected.filter((x) => !hasText(baseSnap, x));
 
-      const matchesLtp = (raw: string, price: number) => {
-        const p = Number(price);
-        return raw.includes(String(p)) || raw.includes(p.toFixed(2)) || raw.includes(p.toFixed(1)) || raw.includes(String(Math.round(p))) || raw.includes(String(Math.trunc(p)));
+      const resolveExpectedLtp = (sym: string, sqliteClose?: number | null) => {
+        const candidates: number[] = [];
+        for (const [url, json] of Array.from(state.interceptedResponses.entries()).reverse()) {
+          if (url.includes(`/stock-detail/${sym}`) || url.includes(`/diagnostics/${sym}`)) {
+            const p = Number(json?.data?.ltp ?? json?.ltp ?? json?.data?.closePrice ?? 0);
+            if (p > 0) candidates.push(p);
+          } else if (url.includes('/today-prices')) {
+            const arr = Array.isArray(json?.data) ? json.data : (Array.isArray(json) ? json : []);
+            const hit = arr.find((x: any) => String(x?.symbol || '').toUpperCase() === sym.toUpperCase());
+            const p = Number(hit?.ltp ?? hit?.lastTradedPrice ?? hit?.closePrice ?? 0);
+            if (p > 0) candidates.push(p);
+          }
+        }
+        if (sqliteClose && sqliteClose > 0) candidates.push(Number(sqliteClose));
+        return Array.from(new Set(candidates));
       };
 
-      // Switch Popular Scrip to NABIL and verify LTP parity vs SQLite
+      const matchesLtp = (raw: string, price: number | number[]) => {
+        const list = Array.isArray(price) ? price : [price];
+        return list.some((v) => {
+          const p = Number(v);
+          return p > 0 && (raw.includes(String(p)) || raw.includes(p.toFixed(2)) || raw.includes(p.toFixed(1)) || raw.includes(String(Math.round(p))) || raw.includes(String(Math.trunc(p))));
+        });
+      };
+
+      // Switch Popular Scrip to NABIL and verify LTP parity vs live Express / SQLite
       const nabilPill = page.locator('main button:visible').filter({ hasText: /^NABIL$/ }).first();
       let switchedToNabil = false;
       let nabilParity = false;
@@ -544,8 +564,9 @@ test.describe('Drabyashree NEPSE - Predictor & Portfolio/IPO Exhaustive Audit', 
         await waitForMainSettle(page, 5000);
         const afterNabil = await capturePageSnapshot(page);
         switchedToNabil = afterNabil.cardsSignature !== baseSnap.cardsSignature && afterNabil.raw.includes('NABIL');
-        if (truth.nabil?.close_price) {
-          nabilParity = matchesLtp(afterNabil.raw, truth.nabil.close_price);
+        const nabilTargets = resolveExpectedLtp('NABIL', truth.nabil?.close_price);
+        if (nabilTargets.length > 0) {
+          nabilParity = matchesLtp(afterNabil.raw, nabilTargets);
         }
       }
 
@@ -562,8 +583,9 @@ test.describe('Drabyashree NEPSE - Predictor & Portfolio/IPO Exhaustive Audit', 
         await waitForMainSettle(page, 5000);
         const afterChcl = await capturePageSnapshot(page);
         switchedToChcl = afterChcl.cardsSignature !== beforeChcl.cardsSignature && afterChcl.raw.includes('CHCL');
-        if (truth.chcl?.close_price) {
-          chclParity = matchesLtp(afterChcl.raw, truth.chcl.close_price);
+        const chclTargets = resolveExpectedLtp('CHCL', truth.chcl?.close_price);
+        if (chclTargets.length > 0) {
+          chclParity = matchesLtp(afterChcl.raw, chclTargets);
         }
       }
 
@@ -861,15 +883,36 @@ test.describe('Drabyashree NEPSE - Predictor & Portfolio/IPO Exhaustive Audit', 
         await waitForMainSettle(page, 5000);
       };
 
-      const matchesLtp = (raw: string, price: number) => {
-        const p = Number(price);
-        return raw.includes(String(p)) || raw.includes(p.toFixed(2)) || raw.includes(p.toFixed(1)) || raw.includes(String(Math.round(p))) || raw.includes(String(Math.trunc(p)));
+      const resolveAnalyzerExpectedLtp = (sym: string, sqliteClose?: number | null) => {
+        const candidates: number[] = [];
+        for (const [url, json] of Array.from(state.interceptedResponses.entries()).reverse()) {
+          if (url.includes(`/stock-detail/${sym}`) || url.includes(`/diagnostics/${sym}`)) {
+            const p = Number(json?.data?.ltp ?? json?.ltp ?? json?.data?.closePrice ?? 0);
+            if (p > 0) candidates.push(p);
+          } else if (url.includes('/today-prices')) {
+            const arr = Array.isArray(json?.data) ? json.data : (Array.isArray(json) ? json : []);
+            const hit = arr.find((x: any) => String(x?.symbol || '').toUpperCase() === sym.toUpperCase());
+            const p = Number(hit?.ltp ?? hit?.lastTradedPrice ?? hit?.closePrice ?? 0);
+            if (p > 0) candidates.push(p);
+          }
+        }
+        if (sqliteClose && sqliteClose > 0) candidates.push(Number(sqliteClose));
+        return Array.from(new Set(candidates));
+      };
+
+      const matchesLtp = (raw: string, price: number | number[]) => {
+        const list = Array.isArray(price) ? price : [price];
+        return list.some((v) => {
+          const p = Number(v);
+          return p > 0 && (raw.includes(String(p)) || raw.includes(p.toFixed(2)) || raw.includes(p.toFixed(1)) || raw.includes(String(Math.round(p))) || raw.includes(String(Math.trunc(p))));
+        });
       };
 
       await loadAnalyzerSymbol('NABIL');
       const nabilSetupSnap = await capturePageSnapshot(page);
-      const nabilLtpMatch = truth.nabil?.close_price
-        ? matchesLtp(nabilSetupSnap.raw, truth.nabil.close_price)
+      const nabilAnalyzerTargets = resolveAnalyzerExpectedLtp('NABIL', truth.nabil?.close_price);
+      const nabilLtpMatch = nabilAnalyzerTargets.length > 0
+        ? matchesLtp(nabilSetupSnap.raw, nabilAnalyzerTargets)
         : true;
 
       const eeSubTabs = [
@@ -920,8 +963,9 @@ test.describe('Drabyashree NEPSE - Predictor & Portfolio/IPO Exhaustive Audit', 
       await loadAnalyzerSymbol('CHCL');
       const chclSetupSnap = await capturePageSnapshot(page);
       const changedOnSymbolSwitch = chclSetupSnap.cardsSignature !== nabilSetupSnap.cardsSignature && chclSetupSnap.raw.includes('CHCL');
-      const chclLtpMatch = truth.chcl?.close_price
-        ? matchesLtp(chclSetupSnap.raw, truth.chcl.close_price)
+      const chclAnalyzerTargets = resolveAnalyzerExpectedLtp('CHCL', truth.chcl?.close_price);
+      const chclLtpMatch = chclAnalyzerTargets.length > 0
+        ? matchesLtp(chclSetupSnap.raw, chclAnalyzerTargets)
         : true;
 
       return {

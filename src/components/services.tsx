@@ -981,7 +981,7 @@ export function MarketSummaryService({ selectedDate, date }: { selectedDate?: st
         setIndices(validIndices);
       }).catch(() => {});
 
-      await Promise.race([fetchPair, new Promise((r) => setTimeout(r, 4000))]);
+      await Promise.race([fetchPair, new Promise((r) => setTimeout(r, 7500))]);
       if (isCancelled() || loadSeqRef.current !== seq) return;
       setLoading(false);
 
@@ -2364,7 +2364,8 @@ export function SectorHeatmapService({
   const loadData = async (activeTf = timeframe) => {
     const seq = ++heatmapSeqRef.current;
     const scopeKey = `${activeDate}::${activeTf}`;
-    if (!sectors.length || lastFetchedScopeRef.current !== scopeKey) setLoading(true);
+    if (!sectors.length) setLoading(true);
+    else if (lastFetchedScopeRef.current !== scopeKey) setRefreshing(true);
     try {
       const hasMatchingProps = Array.isArray(propStocks) && propStocks.length > 20;
       const cached = activeDate ? null : getCachedStocks();
@@ -2374,7 +2375,7 @@ export function SectorHeatmapService({
       if (!rawStocks) {
         const res = await Promise.race([
           loadNepseData(activeDate),
-          new Promise<any>((resolve) => setTimeout(() => resolve({ stocks: activeDate ? [] : (getCachedStocks() || []), source: 'cached-fallback' }), 10000))
+          new Promise<any>((resolve) => setTimeout(() => resolve({ stocks: activeDate ? [] : (getCachedStocks() || []), source: 'cached-fallback' }), 4800))
         ]);
         rawStocks = res?.stocks;
       }
@@ -2451,7 +2452,10 @@ export function SectorHeatmapService({
       lastFetchedScopeRef.current = scopeKey;
       setSectors(list.sort((a: any, b: any) => (b.pChange ?? -999) - (a.pChange ?? -999)));
     } catch (_) {} finally {
-      if (seq === heatmapSeqRef.current) setLoading(false);
+      if (seq === heatmapSeqRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   };
 

@@ -2805,55 +2805,82 @@ export async function getFullSessionFloorsheet(dateStr = '') {
       getFullSessionFloorsheet._missCache.set(cleanDate, Date.now() + 5 * 60 * 1000);
     }
   } else {
-    // If no specific date was requested, check for the most recent floorsheet-full-*.json on disk
+    // If no specific date was requested, collect candidates across BOTH floorsheet-full-*.json AND daily_floorsheets/floorsheet-*.json(.gz),
+    // and prefer whichever is strictly latest (checking SQLite latest settled session too so stale disk snapshots never shadow newer sessions).
+    const diskCandidates = [];
     for (const dataDir of candidateDirs) {
       if (fs.existsSync(dataDir)) {
         try {
-          const files = fs.readdirSync(dataDir)
-            .filter(f => f.startsWith('floorsheet-full-') && f.endsWith('.json'))
-            .sort((a, b) => b.localeCompare(a));
-          if (files.length > 0) {
-            const latestFile = path.join(dataDir, files[0]);
-            const stat = fs.statSync(latestFile);
-            const ageMs = Date.now() - stat.mtimeMs;
-            const fileDate = files[0].replace('floorsheet-full-', '').replace('.json', '');
-            if (!(fileDate === nptDate && isIntradayWindow && ageMs > 5 * 60 * 1000)) {
-              const parsed = JSON.parse(fs.readFileSync(latestFile, 'utf8'));
-              if (isFullMarketFloorsheet(parsed)) {
-                const recDate = fileDate || parsed[0]?.businessDate;
-                if (recDate && !hasCompleteDbSession(recDate)) {
-                  try {
-                    await ingestDailyFloorsheetAsync(recDate, parsed);
-                    await rebuildHotCache();
-                  } catch (_) {}
-                }
-                return parsed;
-              }
+          for (const f of fs.readdirSync(dataDir)) {
+            const m = f.match(/^floorsheet-full-(\d{4}-\d{2}-\d{2})\.json$/);
+            if (m) diskCandidates.push({ date: m[1], file: path.join(dataDir, f), gz: false });
+          }
+        } catch (_) {}
+      }
+      const dailyDir = path.join(dataDir, 'daily_floorsheets');
+      if (fs.existsSync(dailyDir)) {
+        try {
+          for (const f of fs.readdirSync(dailyDir)) {
+            const m = f.match(/^floorsheet-(\d{4}-\d{2}-\d{2})\.json(\.gz)?$/);
+            if (m) diskCandidates.push({ date: m[1], file: path.join(dailyDir, f), gz: Boolean(m[2]) });
+          }
+        } catch (_) {}
+      }
+    }
+    // Prefer uncompressed .json over .gz when dates match, and strictly sort newest date first
+    diskCandidates.sort((a, b) => {
+      if (a.date !== b.date) return b.date.localeCompare(a.date);
+      return Number(a.gz) - Number(b.gz);
+    });
+
+    let latestDbDate = '';
+    if (db) {
+      try {
+        const latestRow = db.prepare(`SELECT trade_date FROM floorsheet_contracts WHERE COALESCE(is_quarantined, 0) = 0 AND buyer_broker > 0 AND seller_broker > 0 GROUP BY trade_date HAVING COUNT(*) >= 1000 AND COUNT(DISTINCT symbol) >= 100 ORDER BY trade_date DESC LIMIT 1`).get();
+        if (latestRow?.trade_date) latestDbDate = String(latestRow.trade_date);
+      } catch (_) {}
+    }
+
+    const bestDiskDate = diskCandidates[0]?.date || '';
+    if (!latestDbDate || (bestDiskDate && bestDiskDate >= latestDbDate)) {
+      for (const cand of diskCandidates) {
+        if (bestDiskDate && cand.date < bestDiskDate) break;
+        try {
+          const stat = fs.statSync(cand.file);
+          const ageMs = Date.now() - stat.mtimeMs;
+          if (cand.date === nptDate && isIntradayWindow && ageMs > 5 * 60 * 1000) continue;
+          const raw = cand.gz ? zlib.gunzipSync(fs.readFileSync(cand.file)).toString('utf8') : fs.readFileSync(cand.file, 'utf8');
+          const parsed = JSON.parse(raw);
+          if (isFullMarketFloorsheet(parsed)) {
+            const recDate = cand.date || parsed[0]?.businessDate;
+            if (recDate && !hasCompleteDbSession(recDate)) {
+              try {
+                await ingestDailyFloorsheetAsync(recDate, parsed);
+                await rebuildHotCache();
+              } catch (_) {}
             }
+            return parsed;
           }
         } catch (_) {}
       }
     }
 
-    // Direct SQLite SSOT Query for latest date if no file found (exclude quarantined & masked rows)
-    if (db) {
+    // Direct SQLite SSOT Query for latest date if no disk file matches latestDbDate (exclude quarantined & masked rows)
+    if (db && latestDbDate) {
       try {
-        const latestRow = db.prepare(`SELECT trade_date FROM floorsheet_contracts WHERE COALESCE(is_quarantined, 0) = 0 AND buyer_broker > 0 AND seller_broker > 0 GROUP BY trade_date HAVING COUNT(*) >= 1000 AND COUNT(DISTINCT symbol) >= 100 ORDER BY trade_date DESC LIMIT 1`).get();
-        if (latestRow?.trade_date) {
-          const dbContracts = db.prepare(`
-            SELECT contract_no as contractId, symbol as stockSymbol, symbol,
-                   trade_date as businessDate, trade_time as tradeTime,
-                   buyer_broker as buyerMemberId, buyer_broker as buyerBroker,
-                   seller_broker as sellerMemberId, seller_broker as sellerBroker,
-                   kitta as contractQuantity, kitta as quantity, kitta as qty,
-                   rate as contractRate, rate,
-                   amount as contractAmount, amount
-            FROM floorsheet_contracts
-            WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0 AND buyer_broker > 0 AND seller_broker > 0
-          `).all(latestRow.trade_date);
-          if (isFullMarketFloorsheet(dbContracts)) {
-            return dbContracts;
-          }
+        const dbContracts = db.prepare(`
+          SELECT contract_no as contractId, symbol as stockSymbol, symbol,
+                 trade_date as businessDate, trade_time as tradeTime,
+                 buyer_broker as buyerMemberId, buyer_broker as buyerBroker,
+                 seller_broker as sellerMemberId, seller_broker as sellerBroker,
+                 kitta as contractQuantity, kitta as quantity, kitta as qty,
+                 rate as contractRate, rate,
+                 amount as contractAmount, amount
+          FROM floorsheet_contracts
+          WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0 AND buyer_broker > 0 AND seller_broker > 0
+        `).all(latestDbDate);
+        if (isFullMarketFloorsheet(dbContracts)) {
+          return dbContracts;
         }
       } catch (_) {}
     }

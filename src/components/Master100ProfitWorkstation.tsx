@@ -105,7 +105,6 @@ export function Master100ProfitWorkstation({
   }, []);
 
   const handleSaveTelegram = async () => {
-    setTelegramSaving(true);
     setTelegramTestMsg(null);
     const token = cleanBotToken(telegramToken);
     const chat = String(telegramChatId || '').trim();
@@ -114,6 +113,13 @@ export function Master100ProfitWorkstation({
     try {
       if (chat) localStorage.setItem('drabyashree_telegram_chat_id', chat);
     } catch {}
+
+    if (!token && !telegramStatus?.isConfigured) {
+      setTelegramTestMsg({ type: 'error', text: '⚠️ Please enter your Bot Token from @BotFather before saving.' });
+      return;
+    }
+
+    setTelegramSaving(true);
 
     try {
       const base = getProxyBase();

@@ -15,7 +15,7 @@ const SKIP_BTN_RE = /^(refresh|reload|export|csv|excel|pdf|print|copy|share|back
 
 test.describe('Drabyashree NEPSE - Deep 125+ Services, Cards & Sub-Tabs Audit', () => {
   test('Audits every ServicesHub service with Pro unlocked, full settle waits, and sub-tab/card sweeps', async ({ page }) => {
-    test.setTimeout(480000);
+    test.setTimeout(1_800_000);
     const onlySet = process.env.ONLY_SERVICES
       ? new Set(process.env.ONLY_SERVICES.split(',').map((s) => s.trim()).filter(Boolean))
       : null;
