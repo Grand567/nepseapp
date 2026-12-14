@@ -115,10 +115,13 @@ export async function fetchLiveNepseIndexHistory({ timeoutMs = 4000 } = {}) {
       const close = Number(data.c[i] || 0);
       if (close <= 0) continue;
       const date = new Date(Number(data.t[i]) * 1000 + nepalOffsetMs).toISOString().slice(0, 10);
-      const prevClose = i > 0 ? Number(data.c[i - 1] || close) : Number(data.o?.[i] || close);
+      const open = Number(data.o?.[i] || close);
+      const high = Number(data.h?.[i] || close);
+      const low = Number(data.l?.[i] || close);
+      const prevClose = i > 0 ? Number(data.c[i - 1] || close) : open;
       const change = +(close - prevClose).toFixed(2);
       const pChange = prevClose > 0 ? +((change / prevClose) * 100).toFixed(2) : 0;
-      out.push({ date, close, change, pChange });
+      out.push({ date, open, high, low, close, change, pChange });
     }
     return out;
   } catch (_) {
@@ -155,7 +158,11 @@ export function buildNepseIndexSeries({
     if (targetDate && row.date > targetDate) continue;
     byDate.set(row.date, {
       date: row.date,
+      open: Number(row.open) > 0 ? Number(row.open) : Number(row.close),
+      high: Number(row.high) > 0 ? Number(row.high) : Number(row.close),
+      low: Number(row.low) > 0 ? Number(row.low) : Number(row.close),
       close: Number(row.close),
+      turnover: Number(row.turnover) > 0 ? Number(row.turnover) : 0,
       pChange: null,
       source: 'baseline',
     });
@@ -167,6 +174,9 @@ export function buildNepseIndexSeries({
       if (targetDate && row.date > targetDate) continue;
       byDate.set(row.date, {
         date: row.date,
+        open: Number(row.open) > 0 ? Number(row.open) : Number(row.close),
+        high: Number(row.high) > 0 ? Number(row.high) : Number(row.close),
+        low: Number(row.low) > 0 ? Number(row.low) : Number(row.close),
         close: Number(row.close),
         pChange: row.pChange ?? null,
         source: 'live_history',
