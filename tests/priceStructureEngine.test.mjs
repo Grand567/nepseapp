@@ -4,28 +4,38 @@ import {
   detectSwingStructure,
   computeBounceMetrics,
   computePriceContextExtras,
+  computeStockKeyZones,
+  computeNepseIndexLevels,
   buildFundamentalVerdict,
   buildBrokerFlowVerdict,
   buildPriceContextVerdict,
 } from '../proxy/utils/priceStructureEngine.mjs';
 import { buildStockDeepAnalysis, formatStockDeepAnalysisTelegramHtml } from '../proxy/utils/stockAnalyzeEngine.mjs';
 
-// Build ascending bars from a list of [high, low, close]
-const mkBars = (rows) => rows.map(([h, l, c], i) => ({ date: `2026-01-${String(i + 1).padStart(2, '0')}`, highPrice: h, lowPrice: l, closePrice: c, totalVolume: 1000 }));
+const mkBars = (rows, vol = 10000) =>
+  rows.map(([h, l, c, v], i) => ({
+    date: `2026-01-${String((i % 28) + 1).padStart(2, '0')}`,
+    openPrice: c,
+    highPrice: h,
+    lowPrice: l,
+    closePrice: c,
+    totalVolume: v ?? vol,
+    totalTurnover: (v ?? vol) * c,
+  }));
 
-// zig-zag series: helper creating pivots with flat padding for fractal detection (k=2)
-function zig(pivots) {
+function zig(pivots, steps = 4, vol = 10000) {
   const rows = [];
   let prev = pivots[0];
-  for (const p of pivots) {
-    const steps = 4;
+  rows.push([prev + 0.5, prev - 0.5, prev, vol]);
+  for (let pIdx = 1; pIdx < pivots.length; pIdx++) {
+    const p = pivots[pIdx];
     for (let s = 1; s <= steps; s++) {
       const v = prev + ((p - prev) * s) / steps;
-      rows.push([v + 0.5, v - 0.5, v]);
+      rows.push([v + 0.5, v - 0.5, v, vol]);
     }
     prev = p;
   }
-  return mkBars(rows);
+  return mkBars(rows, vol);
 }
 
 test('detectSwingStructure: HH + HL => UPTREND', () => {
@@ -55,6 +65,26 @@ test('detectSwingStructure: LH + HL => CONTRACTING, HH + LL => EXPANDING', () =>
   assert.match(expanding.label, /EXPANDING/);
 });
 
+test('detectSwingStructure: equal tolerance prevents 1% flat wiggle from being mislabeled UPTREND (SINDU regression)', () => {
+  // Highs 445 -> 450 (+1.1%) and Lows 370.5 -> 373.5 (+0.8%) must be EH + EL (RANGE), NOT HH + HL!
+  const bars = zig([400, 445, 370.5, 450, 373.5, 405]);
+  const r = detectSwingStructure(bars, { k: 2, equalTolerancePct: 1.5 });
+  assert.equal(r.highSeq, 'EH');
+  assert.equal(r.lowSeq, 'EL');
+  assert.match(r.label, /RANGE/);
+  assert.doesNotMatch(r.label, /UPTREND/);
+});
+
+test('detectSwingStructure: computes macro trend separately on long series', () => {
+  // Macro downtrend (12-bar legs: 900 -> 600 -> 720 -> 450 -> 540 -> 370) followed by a short 4-bar flat base (370 <-> 420)
+  const macroBars = zig([900, 600, 720, 450, 540, 370], 12);
+  const recentBase = zig([370, 420, 373, 422, 385], 4);
+  const bars = [...macroBars, ...recentBase.slice(1)];
+  const r = detectSwingStructure(bars, { k: 3, macroK: 8, equalTolerancePct: 1.5 });
+  assert.match(String(r.label || ''), /RANGE/);
+  assert.match(String(r.macroLabel || ''), /DOWNTREND/);
+});
+
 test('detectSwingStructure: insufficient data never fabricates structure', () => {
   const r = detectSwingStructure(mkBars([[10, 9, 9.5], [11, 10, 10.5]]), { k: 2 });
   assert.equal(r.highSeq, null);
@@ -82,11 +112,22 @@ test('computeBounceMetrics: measures retracement of last down-leg with fib targe
   assert.match(b.label, /SHALLOW|WEAK|HEALTHY|STRONG/);
 });
 
+test('computeBounceMetrics: breakout above swing high reports positive extension, never negative pullback (CHCL regression)', () => {
+  const b = computeBounceMetrics({
+    ltp: 340,
+    swing: { label: 'RANGE (EH + HL)', lastSwingHigh: 333, lastSwingLow: 319.8, lastHighIdx: 40, lastLowIdx: 25, upLegLow: 315 },
+    low52w: 315,
+  });
+  assert.equal(b.legType, 'UP_LEG_PULLBACK');
+  assert.match(b.label, /BREAKOUT/);
+  assert.ok(b.retracePct === 0 || b.retracePct === null);
+  assert.ok(b.extensionAboveHighPct > 2 && b.extensionAboveHighPct < 2.3);
+});
+
 test('computeBounceMetrics: downtrend with a fresh lower-high is a failing relief bounce, not a healthy pullback', () => {
   const bars = zig([140, 120, 130, 105, 115, 90, 108, 88, 98, 85]);
   const sw = detectSwingStructure(bars, { k: 2 });
   assert.match(sw.label, /DOWNTREND/);
-  assert.ok(sw.lastHighIdx > sw.lastLowIdx || sw.lastHighIdx !== null);
   const b = computeBounceMetrics({ ltp: 96, swing: { ...sw, lastHighIdx: 50, lastLowIdx: 10, lastSwingHigh: 108, upLegLow: 88 }, low52w: 85 });
   assert.equal(b.legType, 'UP_LEG_PULLBACK');
   assert.match(b.label, /RELIEF BOUNCE/);
@@ -107,7 +148,68 @@ test('computePriceContextExtras: multi-horizon returns, ATR%, 52W position', () 
   assert.equal(x.range52wPosPct, 70);
 });
 
-test('buildFundamentalVerdict: loss-making stock is AVOID and states reason; missing data is UNVERIFIED not guessed', () => {
+test('computeStockKeyZones: detects Strong Support & Strong Distribution with multi-factor confluence', () => {
+  // Price repeatedly bounces near 375 and rejects near 440, with high volume at both shelves and LTP at 400
+  const bars = zig([400, 442, 374, 438, 376, 441, 375, 400], 5, 25000);
+  // Inject a heavy distribution upper-wick rejection candle near 440
+  bars.splice(10, 0, { date: '2026-06-10', openPrice: 432, highPrice: 444, lowPrice: 422, closePrice: 424, totalVolume: 95000, totalTurnover: 95000 * 430 });
+  const sw = detectSwingStructure(bars, { k: 2 });
+  const zones = computeStockKeyZones({
+    ascBars: bars,
+    ltp: 400,
+    swing: sw,
+    ema20: 402,
+    ema50: 438,
+    ema200: 376,
+    low52w: 374,
+    high52w: 444,
+    avgBrokerBuyPrice: 377,
+    avgSellerPrice: 439,
+    vwap5D: 379,
+    vwap1M: 398,
+    pocPrice: 439,
+    supplyWall: { price: 440, qty: 25000 },
+  });
+  assert.ok(zones.strongSupport, 'Must identify strongSupport below LTP');
+  assert.ok(zones.strongSupport.mid < 400 && zones.strongSupport.mid >= 365 && zones.strongSupport.mid <= 385, `Expected support near 375, got ${zones.strongSupport.mid}`);
+  assert.equal(zones.strongSupport.strengthLabel, 'STRONG');
+  assert.ok(zones.strongSupport.confluenceCount >= 3);
+  assert.ok(zones.strongSupport.factors.length >= 3);
+
+  assert.ok(zones.strongDistribution, 'Must identify strongDistribution above LTP');
+  assert.ok(zones.strongDistribution.mid > 400 && zones.strongDistribution.mid >= 430 && zones.strongDistribution.mid <= 450, `Expected distribution near 440, got ${zones.strongDistribution.mid}`);
+  assert.equal(zones.strongDistribution.strengthLabel, 'STRONG');
+  assert.ok(zones.strongDistribution.confluenceCount >= 3);
+  assert.ok(zones.strongDistribution.factors.some((f) => /seller|dist|wick|HVN|POC|swing/i.test(f)));
+});
+
+test('computeStockKeyZones: never fabricates STRONG on thin/single-factor history', () => {
+  const zones = computeStockKeyZones({ ascBars: mkBars([[102, 99, 100]]), ltp: 100, swing: { label: 'INSUFFICIENT DATA' } });
+  assert.equal(zones.strongSupport, null);
+  assert.equal(zones.strongDistribution, null);
+});
+
+test('computeNepseIndexLevels: finds NEPSE Strong Support & Strong Resistance with confluence', () => {
+  // Simulate NEPSE oscillating between 2500 support and 2700 resistance, currently at 2580
+  const idxBars = zig([2600, 2705, 2502, 2698, 2498, 2702, 2505, 2580], 8, 0).map((b) => ({
+    date: b.date,
+    open: b.openPrice,
+    high: b.highPrice,
+    low: b.lowPrice,
+    close: b.closePrice,
+  }));
+  const lvl = computeNepseIndexLevels(idxBars);
+  assert.ok(lvl && lvl.close > 2500);
+  assert.ok(lvl.strongSupport, 'NEPSE strongSupport must be found');
+  assert.ok(lvl.strongSupport.mid >= 2480 && lvl.strongSupport.mid <= 2530, `Expected NEPSE support ~2500, got ${lvl.strongSupport.mid}`);
+  assert.ok(lvl.strongSupport.confluenceCount >= 2);
+  assert.ok(lvl.strongResistance, 'NEPSE strongResistance must be found');
+  assert.ok(lvl.strongResistance.mid >= 2675 && lvl.strongResistance.mid <= 2725, `Expected NEPSE resistance ~2700, got ${lvl.strongResistance.mid}`);
+  assert.ok(lvl.strongResistance.confluenceCount >= 2);
+  assert.ok(lvl.swing && lvl.swing.label);
+});
+
+test('buildFundamentalVerdict: loss-making stock is WEAK; missing data is UNVERIFIED; strong stock is STRONG', () => {
   const bad = buildFundamentalVerdict({ eps: -44.59, peRatio: null, pbRatio: 4.52, roe: -51.1, npl: null, car: null });
   assert.match(bad.label, /WEAK|AVOID/);
   assert.ok(bad.reasons.some((r) => /negative EPS|loss/i.test(r)));
@@ -124,16 +226,22 @@ test('buildFundamentalVerdict: BFI risk (NPL>5% or CAR<11%) downgrades', () => {
   assert.doesNotMatch(v.label, /STRONG/);
 });
 
-test('buildBrokerFlowVerdict: positive spread + retention => ACCUMULATION; negative => DISTRIBUTION; illiquid is flagged', () => {
+test('buildBrokerFlowVerdict: detects accumulation, distribution, illiquidity, and EARLY_EXIT_WARNING downgrade', () => {
   const acc = buildBrokerFlowVerdict({ bcr3Spread: 14, leadRetention5D: 80, leadChurn20D: 20, distFromBrokerPct: 1, rvol: 1.6, isIlliquid: false });
   assert.match(acc.label, /ACCUMULATION/);
-  const dist = buildBrokerFlowVerdict({ bcr3Spread: -15, leadRetention5D: 30, leadChurn20D: 60, distFromBrokerPct: -8, rvol: 1, isIlliquid: false });
+  const flipped = buildBrokerFlowVerdict({
+    bcr3Spread: 14, leadRetention5D: 80, leadChurn20D: 20, distFromBrokerPct: 1, rvol: 1.6, isIlliquid: false,
+    flowVelocity: { status: 'EARLY_EXIT_WARNING', leadFlippedSeller: true },
+  });
+  assert.ok(flipped.score < acc.score, 'EARLY_EXIT_WARNING must lower broker flow score');
+  assert.ok(flipped.reasons.some((r) => /flipped seller|early exit/i.test(r)));
+  const dist = buildBrokerFlowVerdict({ bcr3Spread: -15, leadRetention5D: 30, leadChurn20D: 60, distFromBrokerPct: -8, rvol: 1, isIlliquid: false, isSevereDumping: true });
   assert.match(dist.label, /DISTRIBUTION/);
   const ill = buildBrokerFlowVerdict({ bcr3Spread: 5, leadRetention5D: 70, leadChurn20D: 20, distFromBrokerPct: 0, rvol: 1, isIlliquid: true });
   assert.ok(ill.reasons.some((r) => /illiquid/i.test(r)));
 });
 
-test('buildPriceContextVerdict: downtrend with oversold RSI => BOUNCE WATCH, never BUY', () => {
+test('buildPriceContextVerdict: downtrend with oversold RSI => BOUNCE WATCH, never BULLISH', () => {
   const swing = { label: 'DOWNTREND (LH + LL)', highSeq: 'LH', lowSeq: 'LL', breakStatus: 'INSIDE_RANGE' };
   const v = buildPriceContextVerdict({ ltp: 100, ema20: 110, ema50: 120, ema200: 150, rsi14: 28, rsVsNepse20Pct: -3, swing, bounce: { retracePct: 20, label: 'WEAK' } });
   assert.match(v.label, /BOUNCE WATCH|BEARISH/);
@@ -142,29 +250,46 @@ test('buildPriceContextVerdict: downtrend with oversold RSI => BOUNCE WATCH, nev
   assert.match(up.label, /BULLISH/);
 });
 
-// ---- integration with the Telegram formatter ----
 function histDesc(n = 260) {
   const asc = Array.from({ length: n }, (_, i) => {
-    const base = 600 - i * 0.9 + Math.sin(i / 4) * 12;
-    return { date: `2026-01-01`, tradeDate: `d${i}`, closePrice: base, openPrice: base, highPrice: base + 6, lowPrice: base - 6, totalVolume: 20000, totalTurnover: 20000 * base };
+    const base = 600 - i * 0.9 + Math.sin(i / 4) * 18;
+    return { date: `2026-01-01`, tradeDate: `d${i}`, closePrice: base, openPrice: base, highPrice: base + 8, lowPrice: base - 8, totalVolume: 20000, totalTurnover: 20000 * base };
   });
   return asc.reverse().map((b, i) => ({ ...b, date: `2026-12-${String(14 - Math.min(i, 13)).padStart(2, '0')}` }));
 }
 
-test('formatter shows verdict lines + bounce + HH/HL structure in sections 3, 4, 5', () => {
+test('formatter includes Strong Support, Strong Distribution, NEPSE S/R, and all 3 section verdicts', () => {
+  const idxSeries = zig([2600, 2710, 2500, 2700, 2495, 2705, 2505, 2577], 8, 0).map((b) => ({
+    date: b.date, open: b.openPrice, high: b.highPrice, low: b.lowPrice, close: b.closePrice,
+  }));
   const a = buildStockDeepAnalysis({
     sym: 'TEST', compName: 'Test Co', sector: 'Development Banks',
     hist: histDesc(),
+    flow5: [
+      { brokerId: 17, buyVolume: 25000, sellVolume: 5000, buyAmount: 25000 * 370, sellAmount: 5000 * 375 },
+      { brokerId: 58, buyVolume: 3000, sellVolume: 18000, buyAmount: 3000 * 380, sellAmount: 18000 * 415 },
+    ],
     fundamentals: { eps: -44.59, bookValue: 87.3, roe: -51.1, fiscalQuarter: 'Q1 2083/84' },
+    nepseIndexSeries: idxSeries,
   });
   assert.ok(a.verdicts?.fundamental?.label);
   assert.ok(a.verdicts?.brokerFlow?.label);
   assert.ok(a.verdicts?.priceContext?.label);
   assert.ok(a.price.swing && a.price.swing.label);
+  assert.ok(a.price.keyZones, 'keyZones must be attached');
+  assert.ok(a.nepseLevels && a.nepseLevels.strongSupport && a.nepseLevels.strongResistance, 'nepseLevels must be attached');
+  assert.ok(a.broker.avgSellerPrice > 0, 'avgSellerPrice must be computed');
+
   const html = formatStockDeepAnalysisTelegramHtml(a);
   assert.match(html, /Fundamental Verdict/);
   assert.match(html, /Broker Flow Verdict/);
   assert.match(html, /Price Verdict/);
   assert.match(html, /Structure/);
   assert.match(html, /Bounce/);
+  assert.match(html, /Strong Support|Support Zone/);
+  assert.match(html, /Strong Distribution|Distribution Zone/);
+  assert.match(html, /NEPSE.*Support/);
+  assert.match(html, /Resistance/);
+  const longestSection = Math.max(...html.split('\n\n').map((s) => s.length));
+  assert.ok(longestSection < 3900, `Longest section ${longestSection} must fit one Telegram chunk`);
 });

@@ -2321,6 +2321,7 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
     } catch (_) {}
 
     let nepseRet20Pct = null;
+    let nepseIndexSeries = null;
     try {
       const refTargetDate = latestSessionDate || histTradeDate || formatNptDateIso();
       let liveIdxHist = [];
@@ -2336,6 +2337,7 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
         stockUniverseMap,
       });
       if (Array.isArray(idxSeries) && idxSeries.length >= 21) {
+        nepseIndexSeries = idxSeries;
         const lastIdxDate = String(idxSeries[idxSeries.length - 1]?.date || '').slice(0, 10);
         const lagDays = (lastIdxDate && histTradeDate)
           ? Math.abs(Math.round((Date.parse(`${histTradeDate}T00:00:00Z`) - Date.parse(`${lastIdxDate}T00:00:00Z`)) / 86400000))
@@ -2385,6 +2387,7 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
       lockinExpiry,
       corporateActions,
       nepseRet20Pct,
+      nepseIndexSeries,
       userBuyPrice: options?.userBuyPrice ?? null,
       userPositionSource: options?.userPositionSource || 'manual',
       standbyRank,
