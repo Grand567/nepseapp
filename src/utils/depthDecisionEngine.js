@@ -189,11 +189,12 @@ export function analyzeOrderBookMicrostructure({
     }
   }
 
-  // Signed Intraday Aggressor CVD (Quote Rule + Tick Fallback)
+  // Signed Intraday Aggressor CVD (Quote Rule when both Bid & Ask live; explicit aggressor_side or Tick Rule when closed/synthetic)
   let buyAggQty = 0;
   let sellAggQty = 0;
   let totalTapeQty = 0;
   let prevTradeRate = 0;
+  const useQuoteRule = bestBid > 0 && bestAsk > 0 && !marketDepth?.isOffMarket && !marketDepth?.isSynthetic;
   const fsList = Array.isArray(floorsheet) ? floorsheet : [];
   for (let i = fsList.length - 1; i >= 0; i--) {
     const t = fsList[i];
@@ -201,17 +202,22 @@ export function analyzeOrderBookMicrostructure({
     const rate = num(t?.rate ?? t?.price ?? t?.contractRate, 0);
     if (qty <= 0 || rate <= 0) continue;
     totalTapeQty += qty;
-    if (bestAsk > 0 && rate >= bestAsk) {
+    const explicitSide = String(t?.aggressor_side || t?.aggressorSide || '').toUpperCase();
+    if (useQuoteRule && rate >= bestAsk) {
       buyAggQty += qty;
-    } else if (bestBid > 0 && rate <= bestBid) {
+    } else if (useQuoteRule && rate <= bestBid) {
       sellAggQty += qty;
-    } else if (midPrice > 0 && bestBid > 0 && bestAsk > 0) {
+    } else if (useQuoteRule && midPrice > 0) {
       if (rate > midPrice) buyAggQty += qty;
       else if (rate < midPrice) sellAggQty += qty;
       else if (prevTradeRate > 0) {
         if (rate > prevTradeRate) buyAggQty += qty;
         else if (rate < prevTradeRate) sellAggQty += qty;
       }
+    } else if (explicitSide === 'BUY') {
+      buyAggQty += qty;
+    } else if (explicitSide === 'SELL') {
+      sellAggQty += qty;
     } else if (prevTradeRate > 0) {
       if (rate > prevTradeRate) buyAggQty += qty;
       else if (rate < prevTradeRate) sellAggQty += qty;
@@ -609,7 +615,7 @@ export function evaluateMarketDepthDecision({
     slippageWarning = `Your ${pos.kitta.toLocaleString()} kitta is ${ratio}x the entire Top-5 bid queue (${micro.top5BidQty.toLocaleString()} kitta). Split exits into staged limit orders; do not dump at market.`;
   }
 
-  // Exact Net P&L Calculation (Statutory NEPSE Brokerage + SEBON + DP + 5%/7.5% CGT)
+  // Exact Net P&L Calculation (Statutory NEPSE Brokerage + SEBON + DP + 5.0%/3.75% CGT)
   let netPnlSummary = null;
   if (pos.isHolding && pos.kitta > 0 && pos.wacc > 0 && ltp > 0) {
     const exitPx = micro.bestBid > 0 ? micro.bestBid : ltp;
@@ -622,7 +628,7 @@ export function evaluateMarketDepthDecision({
       wacc: round2(pos.wacc),
       kitta: pos.kitta,
       holdingPeriod: pos.holdingPeriod,
-      cgtRatePct: pos.holdingPeriod === 'LONG_TERM' ? 5.0 : 7.5,
+      cgtRatePct: pos.holdingPeriod === 'LONG_TERM' ? 3.75 : 5.0,
       netProfit: round2(netProfit),
       netPct,
       netReceivable: round2(num(sellCalc?.netReceivable, pos.kitta * exitPx)),

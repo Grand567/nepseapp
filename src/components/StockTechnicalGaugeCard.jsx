@@ -13,7 +13,7 @@ export default function StockTechnicalGaugeCard({ stock: rawStock = {}, history:
   const [gaugeMode, setGaugeMode] = useState('summary'); // 'summary' | 'ma' | 'osc'
   const [showIndicatorTable, setShowIndicatorTable] = useState(false);
   const [showAllPatterns, setShowAllPatterns] = useState(false);
-  const [candleViewMode, setCandleViewMode] = useState('patterns'); // 'patterns' | 'all_dates'
+  const [candleViewMode, setCandleViewMode] = useState('all_dates'); // 'all_dates' | 'patterns'
 
   const speedometer = useMemo(() => {
     return calculateTechnicalSpeedometer(stock, history, brokerData);

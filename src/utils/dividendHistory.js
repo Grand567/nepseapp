@@ -74,6 +74,49 @@ export function getVerifiedOfflineFallback(sym) {
  * @param {string} symbol  e.g. "NABIL", "GLBSL"
  * @returns {Promise<DividendHistoryResult>}
  */
+export function normalizeDividendApiPayload(sym, res) {
+  const cleanSym = String(sym || '').trim().toUpperCase();
+  if (!res || typeof res !== 'object') return null;
+  if (res.success === false) return null;
+
+  // _proxyFetch unwraps json.data -> { symbol, dividends, ... }, whereas direct fetches keep { success, data }
+  const payload = (res.data && typeof res.data === 'object' && !Array.isArray(res.data))
+    ? res.data
+    : res;
+
+  const rawDividends = Array.isArray(payload.dividends) ? payload.dividends : null;
+  if (!rawDividends) return null;
+
+  const liveDividends = rawDividends.filter(d =>
+    d && (Number(d.cashDividend || 0) > 0 || Number(d.bonusShare || 0) > 0 || Number(d.rightShare || 0) > 0)
+  );
+
+  if (liveDividends.length > 0) {
+    return {
+      real:         true,
+      source:       res.source || payload.source || 'live-multi-source',
+      dividends:    liveDividends,
+      totalEntries: liveDividends.length,
+      fetchedAt:    payload.fetchedAt || new Date().toISOString(),
+      sources:      payload.sources || ['ShareSansar', 'Merolagani'],
+      error:        null,
+    };
+  }
+
+  const offlineFallback = getVerifiedOfflineFallback(cleanSym);
+  if (offlineFallback) return offlineFallback;
+
+  return {
+    real:         false,
+    source:       'empty',
+    dividends:    [],
+    totalEntries: 0,
+    fetchedAt:    payload.fetchedAt || new Date().toISOString(),
+    sources:      [],
+    error:        `No dividend or bonus records found for ${cleanSym} in ShareSansar or Merolagani.`,
+  };
+}
+
 export async function fetchRealDividendHistory(symbol) {
   const sym = String(symbol || '').trim().toUpperCase();
   if (!sym) {
@@ -82,42 +125,8 @@ export async function fetchRealDividendHistory(symbol) {
 
   try {
     const res = await _fetchRaw(sym);
-
-    // Backend returns { success, data: { symbol, dividends, totalEntries, sources, fetchedAt }, source }
-    if (res && res.success && res.data) {
-      const rawDividends = Array.isArray(res.data.dividends) ? res.data.dividends : [];
-
-      // Sanitize: filter out empty or zero rows
-      const liveDividends = rawDividends.filter(d =>
-        d && (d.cashDividend > 0 || d.bonusShare > 0 || d.rightShare > 0)
-      );
-
-      if (liveDividends.length > 0) {
-        return {
-          real:         true,
-          source:       res.source || 'live-multi-source',
-          dividends:    liveDividends,
-          totalEntries: liveDividends.length,
-          fetchedAt:    res.data.fetchedAt || new Date().toISOString(),
-          sources:      res.data.sources || ['ShareSansar', 'Merolagani'],
-          error:        null,
-        };
-      }
-
-      // Backend responded but found no records — fall back to verified historical registry if available
-      const offlineFallback = getVerifiedOfflineFallback(sym);
-      if (offlineFallback) return offlineFallback;
-
-      return {
-        real:         false,
-        source:       'empty',
-        dividends:    [],
-        totalEntries: 0,
-        fetchedAt:    res.data.fetchedAt || new Date().toISOString(),
-        sources:      [],
-        error:        `No dividend or bonus records found for ${sym} in ShareSansar or Merolagani.`,
-      };
-    }
+    const normalized = normalizeDividendApiPayload(sym, res);
+    if (normalized) return normalized;
   } catch (err) {
     console.warn(`[fetchRealDividendHistory] Live fetch failed for ${sym}:`, err?.message);
     const offlineFallback = getVerifiedOfflineFallback(sym);

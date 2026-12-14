@@ -315,7 +315,7 @@ export default function MarketDepthDecisionDesk({
                   color: holdingPeriod === 'SHORT_TERM' ? '#fda4af' : '#94a3b8'
                 }}
               >
-                7.5% CGT
+                5% CGT
               </button>
               <button
                 type="button"
@@ -327,7 +327,7 @@ export default function MarketDepthDecisionDesk({
                   color: holdingPeriod === 'LONG_TERM' ? '#6ee7b7' : '#94a3b8'
                 }}
               >
-                5% CGT
+                3.75% CGT
               </button>
             </div>
             {decision.netPnlSummary && (

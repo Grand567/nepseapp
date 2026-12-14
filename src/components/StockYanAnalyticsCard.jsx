@@ -106,6 +106,7 @@ export default function StockYanAnalyticsCard({
     // if the list-based calculation would yield 0% (empty list case).
     const precomputedBcr3Buy = Number(brokerData.bcr3BuyPct ?? brokerData.bcr3 ?? 0);
     const precomputedBcr5Net = Number(brokerData.bcr5NetPct ?? brokerData.bcr5 ?? 0);
+    const precomputedScr3Sell = Number(brokerData.scr3SellPct ?? brokerData.bcr3SellPct ?? 0);
 
     const list = Array.isArray(brokerData.brokers)
       ? brokerData.brokers
@@ -120,9 +121,22 @@ export default function StockYanAnalyticsCard({
       .filter(b => b.id && b.id !== '?' && b.buyQty > 0)
       .sort((a, b) => b.buyQty - a.buyQty);
 
+    const sellerSource = Array.isArray(brokerData.brokers) && brokerData.brokers.length > 0
+      ? brokerData.brokers
+      : (Array.isArray(brokerData.topSellers) ? brokerData.topSellers : []);
+    const sellers = [...sellerSource]
+      .map(s => ({
+        id: String(s.brokerId || s.broker || s.brokerNo || s.id || '').trim(),
+        sellQty: Number(s.sellQty ?? s.volume ?? s.kitta ?? 0)
+      }))
+      .filter(s => s.id && s.id !== '?' && s.sellQty > 0)
+      .sort((a, b) => b.sellQty - a.sellQty);
+
     const totalBuy = buyers.reduce((sum, b) => sum + b.buyQty, 0);
+    const totalSell = sellers.reduce((sum, s) => sum + s.sellQty, 0);
     const top3Buy = buyers.slice(0, 3).reduce((sum, b) => sum + b.buyQty, 0);
     const top5Buy = buyers.slice(0, 5).reduce((sum, b) => sum + b.buyQty, 0);
+    const top3Sell = sellers.slice(0, 3).reduce((sum, s) => sum + s.sellQty, 0);
 
     // If list is empty or totalBuy is 0, fall back to pre-computed values from realBrokerAnalysis
     const bcr3 = totalBuy > 0
@@ -131,12 +145,25 @@ export default function StockYanAnalyticsCard({
     const bcr5 = totalBuy > 0
       ? Math.min(100, +((top5Buy / totalBuy) * 100).toFixed(1))
       : precomputedBcr5Net;
+    const scr3 = totalSell > 0
+      ? Math.min(100, +((top3Sell / totalSell) * 100).toFixed(1))
+      : precomputedScr3Sell;
+
+    const isSellerDominant = Boolean(
+      brokerData.isInstitutionalDumping ||
+      (scr3 >= 48 && scr3 > bcr3 + 4) ||
+      (scr3 >= 55 && scr3 >= bcr3)
+    );
 
     let tier = 'Moderate';
     let label = 'Balanced Market Participation';
     let color = '#38bdf8';
 
-    if (bcr3 >= 48) {
+    if (isSellerDominant) {
+      tier = 'Heavy Seller Concentration';
+      label = 'Supply Offload / Distribution Risk';
+      color = '#f43f5e';
+    } else if (bcr3 >= 48 && bcr3 >= scr3) {
       tier = 'High Institutional Dominance';
       label = 'Smart Money Float Cornering';
       color = '#10b981';

@@ -671,13 +671,22 @@ function StockBrokerAnalysisTabInner({
     // Retain internalBrokerData during fetch to eliminate transient empty / 0-shares jitter
     if (onDateChange) onDateChange('');
     if (onDaysChange) {
+      setInternalLoading(false);
       onDaysChange(d);
+      return;
     }
     setInternalLoading(true);
-    fetchRealBrokerAnalysis(reqSym, d, { date: '', refresh: isMarketOpen() && Number(d) === 1 })
+    let timeoutId;
+    Promise.race([
+      fetchRealBrokerAnalysis(reqSym, d, { date: '', refresh: isMarketOpen() && Number(d) === 1 }),
+      new Promise((_, reject) => { timeoutId = setTimeout(() => reject(new Error('Broker fetch timeout')), 5000); })
+    ])
       .then(res => { if (res && seq === fetchSeqRef.current && activeSymbolRef.current === reqSym) setInternalBrokerData(res); })
       .catch(() => {})
-      .finally(() => { if (seq === fetchSeqRef.current && activeSymbolRef.current === reqSym) setInternalLoading(false); });
+      .finally(() => {
+        if (timeoutId) clearTimeout(timeoutId);
+        if (seq === fetchSeqRef.current && activeSymbolRef.current === reqSym) setInternalLoading(false);
+      });
   };
 
   const handleDateSelect = (dt) => {
@@ -2162,7 +2171,7 @@ function StockBrokerAnalysisTabInner({
                 );
                 const totalHeld = safeNum(b?.cumHoldQty || b?.holdQty, 0);
                 const poolTotal = isSessionCardView
-                  ? safeNum(brokerHoldingTotals?.sessionHold || brokerHoldingTotals?.sessionBuy, 1)
+                  ? safeNum(totalVolume || brokerHoldingTotals?.sessionBuy || brokerHoldingTotals?.sessionHold, 1)
                   : safeNum(brokerHoldingTotals?.cumHold || totalCumulativeHoldingKitta, 1);
                 const sharePct = poolTotal > 0 ? Math.min(100, Math.max(0, (totalHeld / poolTotal) * 100)).toFixed(1) : '0.0';
                 const shareLabel = isSessionCardView ? '% of session' : '% of pool';

@@ -11,7 +11,22 @@ export function calculateStockMetrics(stock = {}, priceHistory = []) {
   const ltp = Number(s.ltp || s.marketPrice || s.close || 0);
   const cachedFund = s.symbol ? getCachedStockFundamentals(s.symbol) : null;
   const rawListed = s.listedShares || s.sharesOutstanding || cachedFund?.listedShares || 0;
-  const listedShares = Number(typeof rawListed === 'string' ? rawListed.replace(/,/g, '').trim() : rawListed) || 0;
+  const parsedListed = Number(typeof rawListed === 'string' ? rawListed.replace(/,/g, '').trim() : rawListed) || 0;
+  const explicitPubRaw = Number(s.publicShares || cachedFund?.publicShares || 0);
+  const explicitPromRaw = Number(s.promoterShares || cachedFund?.promoterShares || 0);
+  const rawPaidUp = Number(s.paidUpCapital || cachedFund?.paidUpCapital || 0);
+  const sumSplitShares = (explicitPubRaw > 0 && explicitPromRaw > 0) ? Math.round(explicitPubRaw + explicitPromRaw) : 0;
+  const paidUpShares = rawPaidUp > 0 ? Math.round(rawPaidUp / 100) : 0;
+  // Equity shares are whole kitta units; fix fractional API ratios (e.g. marketCap/LTP float math)
+  const listedShares = parsedListed > 0
+    ? (Number.isInteger(parsedListed)
+        ? parsedListed
+        : (sumSplitShares > 0 && Math.abs(sumSplitShares - parsedListed) / sumSplitShares < 0.01
+            ? sumSplitShares
+            : (paidUpShares > 0 && Math.abs(paidUpShares - parsedListed) / paidUpShares < 0.01
+                ? paidUpShares
+                : Math.round(parsedListed))))
+    : (sumSplitShares || paidUpShares || 0);
 
   // Cascade through all variants of promoter & public float percentages.
   // Never fabricate 0% promoter / 100% public float when promoter filings are missing (null).

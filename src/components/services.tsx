@@ -6444,7 +6444,7 @@ export function MarketDepthService({ initialSymbol = 'NABIL', stocks = [] }: { i
               {totalBrokerSellVol.toLocaleString()} sh
             </div>
             <div className="text-[10px] text-rose-300 font-mono mt-0.5">
-              BCR3 Sell: <strong>{bcr3Sell.toFixed(1)}%</strong>
+              SCR3 Sell: <strong>{bcr3Sell.toFixed(1)}%</strong>
             </div>
           </div>
 
@@ -6562,7 +6562,8 @@ export function MarketDepthService({ initialSymbol = 'NABIL', stocks = [] }: { i
                   const amt = Math.abs(Number(s.netAmt !== undefined ? s.netAmt : (s.sellAmt !== undefined ? (s.sellAmt - (s.buyAmt || 0)) : (s.amount || (qty * ltp)))));
                   const avgRate = Number(s.avgSellRate || (s.sellAmt && s.sellQty ? (s.sellAmt / s.sellQty) : ltp));
                   const barW = maxDistQty > 0 ? Math.min(100, Math.round((qty / maxDistQty) * 100)) : 0;
-                  const sellShare = totalBrokerSellVol > 0 ? Math.round((sellQty / totalBrokerSellVol) * 100) : Number(s.sellMktShare || s.pct || 0);
+                  const netShare = totalBrokerSellVol > 0 ? Math.round((qty / totalBrokerSellVol) * 100) : Number(s.sellMktShare || s.pct || 0);
+                  const sellShare = netShare;
 
                   return (
                     <div key={idx} className="space-y-1 pb-1.5 border-b border-slate-800/50 last:border-b-0">

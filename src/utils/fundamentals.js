@@ -353,14 +353,18 @@ export function calculateFundamentalSummary(stock) {
 
   const ltp = Number(stock.ltp || 0);
   const rawEps = toNullableNum(stock.eps);
-  const rawBvps = toNullableNum(stock.bvps ?? stock.bookValue);
+  const rawBvps = toNullableNum(stock.bookValue ?? stock.bvps);
   const eps = rawEps ?? 0;
   const bvps = rawBvps ?? 0;
   const pe = rawEps !== null && rawEps > 0 ? +(ltp / rawEps).toFixed(2) : Number(stock.pe || 0);
   const pbv = rawBvps !== null && rawBvps > 0 ? +(ltp / rawBvps).toFixed(2) : Number(stock.pbv || stock.pb || 0);
   const derivedRoe = rawEps !== null && rawEps > 0 && rawBvps !== null && rawBvps > 0 ? +(rawEps / rawBvps * 100).toFixed(2) : toNullableNum(stock.roe);
   const roe = derivedRoe;
-  const divYield = Number(stock.dividendYield || 0);
+  const explicitYield = Number(stock.dividendYield || 0);
+  const cashDivPct = Number(stock.cashDiv ?? stock.cashDividend ?? stock.dividend ?? 0);
+  const divYield = explicitYield > 0
+    ? explicitYield
+    : (ltp > 0 && cashDivPct > 0 ? +((cashDivPct / ltp) * 100).toFixed(2) : 0);
   const npl = toNullableNum(stock.npl);
   const car = toNullableNum(stock.car);
   const sharesOut = Number(stock.sharesOut || 0);
