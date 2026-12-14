@@ -784,19 +784,29 @@ export async function runPostMarketCloseAnalysis(force = false) {
 
     if (brokerLedgerVerifiedCount > 0 && validContractVerifiedCount >= 1000) {
       lastPostMarketSessionAnalyzed = targetDate;
-      if (!IS_RENDER_CONSTRAINED) {
+      if (!IS_RENDER_CONSTRAINED && process.env.NODE_ENV !== 'test') {
         try {
-          const [{ exportLedgerSnapshotGzAsync }, { isR2Configured, uploadLedgerSnapshotToR2 }] = await Promise.all([
-            import('./db/ledgerStore.js'),
+          const [{ isR2Configured, listAvailableCloudFloorsheetDates }, { shouldUploadR2Snapshot }] = await Promise.all([
             import('./utils/cloudFloorsheetVault.mjs'),
+            import('./utils/r2SyncGuard.mjs'),
           ]);
           if (isR2Configured()) {
-            const exportedPath = await exportLedgerSnapshotGzAsync();
-            const gzCandidate = typeof exportedPath === 'string' && exportedPath.endsWith('.gz')
-              ? exportedPath
-              : path.join(__dirname, 'data', 'drabyashree_ledger.db.gz');
-            if (fs.existsSync(gzCandidate)) {
-              await uploadLedgerSnapshotToR2(gzCandidate).catch(() => {});
+            const sqlLatestRow = db
+              ? db.prepare(`SELECT MAX(trade_date) as dt FROM daily_broker_ledger WHERE COALESCE(is_quarantined, 0) = 0`).get()
+              : null;
+            const cloudDates = await listAvailableCloudFloorsheetDates().catch(() => []);
+            const guard = shouldUploadR2Snapshot({
+              sqlLatestDate: sqlLatestRow?.dt || targetDate,
+              targetDate,
+              latestCloudDate: Array.isArray(cloudDates) && cloudDates.length > 0 ? cloudDates[0] : null,
+              isRenderConstrained: IS_RENDER_CONSTRAINED,
+              nodeEnv: process.env.NODE_ENV,
+            });
+            if (guard.allowed) {
+              const { runPackLedgerGz } = await import('../scripts/pack_ledger_gz.mjs');
+              await runPackLedgerGz();
+            } else {
+              console.log(`[Post-Market Worker] Skipping R2 SQLite snapshot upload (${guard.reason}).`);
             }
           }
         } catch (r2UpErr) {

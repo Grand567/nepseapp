@@ -41,15 +41,20 @@ export function pruneSnapshotDbForCloud(snapDb, maxContractSessions = 5) {
   };
 }
 
+const __packScriptDir = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT_DIR = path.resolve(__packScriptDir, '..');
+
 export async function runPackLedgerGz() {
   console.log('Packing live SQLite ledger into proxy/data/drabyashree_ledger.db.gz ...');
   const candidateSrcs = [
+    path.join(REPO_ROOT_DIR, 'proxy', 'data', 'drabyashree_ledger.db'),
+    path.join(REPO_ROOT_DIR, 'proxy', 'proxy', 'data', 'drabyashree_ledger.db'),
     'proxy/data/drabyashree_ledger.db',
-    'proxy/proxy/data/drabyashree_ledger.db'
+    'proxy/proxy/data/drabyashree_ledger.db',
   ];
-  const src = candidateSrcs.find(p => fs.existsSync(p)) || 'proxy/data/drabyashree_ledger.db';
-  const destGz = 'proxy/data/drabyashree_ledger.db.gz';
-  const destDb = 'proxy/data/drabyashree_ledger.db';
+  const destDb = path.join(REPO_ROOT_DIR, 'proxy', 'data', 'drabyashree_ledger.db');
+  const destGz = path.join(REPO_ROOT_DIR, 'proxy', 'data', 'drabyashree_ledger.db.gz');
+  const src = candidateSrcs.find(p => fs.existsSync(p)) || destDb;
   const tmpSnap = `${destDb}.pack.${process.pid}.tmp`;
   const tmpGz = `${destGz}.pack.${process.pid}.tmp`;
 
