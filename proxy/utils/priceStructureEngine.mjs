@@ -1,9 +1,10 @@
 // proxy/utils/priceStructureEngine.mjs
 /**
  * Pure, data-only helpers for the /analyze deep stock audit:
+ *   - Corporate-action back-adjustment + un-dated ex-right/bonus gap guard
  *   - Dual-timeframe swing structure (HH / HL / LH / LL / EH / EL) with equal-band tolerance
  *   - Bounce / pullback / breakout-extension metrics + Fibonacci retracement levels
- *   - Multi-month Volume Profile HVN detection
+ *   - Multi-month Volume Profile HVN detection (share volume OR market turnover)
  *   - Confluence-scored Stock Strong Support & Strong Distribution (Supply) Zones
  *   - Confluence-scored NEPSE Index Strong Support & Strong Resistance Levels
  *   - Multi-horizon price context (5D/20D/60D returns, ATR%, 52W position)
@@ -11,6 +12,8 @@
  * Zero-hallucination rule: absent inputs yield null / "UNVERIFIED" / "INSUFFICIENT",
  * and 1-factor levels are explicitly labeled WEAK rather than STRONG.
  */
+
+import { adjustPricesForCorporateActions } from '../../src/utils/priceAdjustment.js';
 
 const num = (v) => {
   if (v === null || v === undefined || v === '' || typeof v === 'boolean') return null;
@@ -24,7 +27,125 @@ const hi = (b) => num(b?.highPrice ?? b?.high ?? b?.closePrice ?? b?.close);
 const lo = (b) => num(b?.lowPrice ?? b?.low ?? b?.closePrice ?? b?.close);
 const op = (b) => num(b?.openPrice ?? b?.open ?? b?.closePrice ?? b?.close);
 const cl = (b) => num(b?.closePrice ?? b?.close ?? b?.ltp);
-const vl = (b) => num(b?.totalVolume ?? b?.volume) ?? 0;
+const vl = (b) => {
+  const v = num(b?.totalVolume ?? b?.volume);
+  if (v !== null && v > 0) return v;
+  const tv = num(b?.turnover ?? b?.totalTurnover);
+  return tv !== null && tv > 0 ? tv : 0;
+};
+
+/**
+ * Back-adjusts DESCENDING history for verified historical corporate actions (bonus/right/large cash)
+ * and guards against un-dated ex-right/bonus drops exceeding NEPSE's -15% daily circuit limit.
+ * Never alters raw data for future book-close dates; returns both full adjusted series and safe zone series.
+ */
+export function prepareAdjustedAnalysisBars(descHist = [], corporateActions = []) {
+  const empty = {
+    descBars: [],
+    ascBars: [],
+    zoneAscBars: [],
+    zoneDescBars: [],
+    wasCorporateAdjusted: false,
+    unadjustedGap: null,
+  };
+  if (!Array.isArray(descHist) || descHist.length === 0) return empty;
+
+  const rawAsc = [...descHist].reverse();
+  const normalized = rawAsc
+    .map((b) => {
+      const c = cl(b);
+      if (c === null || c <= 0) return null;
+      return {
+        ...b,
+        date: String(b?.date || b?.tradeDate || '').slice(0, 10),
+        open: op(b) ?? c,
+        high: hi(b) ?? c,
+        low: lo(b) ?? c,
+        close: c,
+        volume: num(b?.totalVolume ?? b?.volume) ?? 0,
+      };
+    })
+    .filter(Boolean);
+
+  if (normalized.length === 0) return empty;
+
+  const adjusted = adjustPricesForCorporateActions(normalized, Array.isArray(corporateActions) ? corporateActions : [], {
+    adjustVolume: false,
+  });
+  const wasCorporateAdjusted = adjusted.some((b) => Boolean(b.isAdjusted));
+
+  const ascBars = adjusted.map((b) => ({
+    ...b,
+    openPrice: b.open,
+    highPrice: b.high,
+    lowPrice: b.low,
+    closePrice: b.close,
+    totalVolume: num(b.totalVolume ?? b.volume) ?? 0,
+  }));
+
+  // Detect the latest single-session close drop > 15.5% (impossible naturally under NEPSE's -15% circuit)
+  let unadjustedGap = null;
+  let gapIdx = -1;
+  if (ascBars.length >= 15) {
+    for (let i = 1; i < ascBars.length; i++) {
+      const prevC = ascBars[i - 1].closePrice;
+      const curC = ascBars[i].closePrice;
+      if (prevC > 0 && curC > 0) {
+        const drop = (curC - prevC) / prevC;
+        if (drop < -0.155) {
+          gapIdx = i;
+          unadjustedGap = {
+            date: ascBars[i].date || null,
+            prevClose: r2(prevC),
+            close: r2(curC),
+            dropPct: r1(drop * 100),
+          };
+        }
+      }
+    }
+  }
+
+  // Only trim pre-gap bars out of S/R zone detection if enough post-gap sessions exist (>= 5)
+  const usePostGap = gapIdx > 0 && (ascBars.length - gapIdx) >= 5;
+  const zoneAscBars = usePostGap ? ascBars.slice(gapIdx) : ascBars;
+
+  return {
+    descBars: [...ascBars].reverse(),
+    ascBars,
+    zoneAscBars,
+    zoneDescBars: [...zoneAscBars].reverse(),
+    wasCorporateAdjusted,
+    unadjustedGap,
+  };
+}
+
+/**
+ * Checks whether live intraday LTP is inside or breaking Strong Support / Strong Distribution.
+ */
+export function evaluateLiveZoneStatus({ liveLtp = null, keyZones = null } = {}) {
+  const px = num(liveLtp);
+  if (!px || px <= 0 || !keyZones) return null;
+  const dist = keyZones.strongDistribution;
+  const sup = keyZones.strongSupport;
+
+  if (dist && dist.strengthLabel !== 'WEAK') {
+    if (px > dist.high) {
+      return `🚀 Live Rs. ${px.toFixed(1)} broke ABOVE ${dist.strengthLabel.toLowerCase()} distribution (Rs. ${dist.high})`;
+    }
+    if (px >= dist.low) {
+      return `⚡ Live Rs. ${px.toFixed(1)} testing ${dist.strengthLabel.toLowerCase()} distribution (Rs. ${dist.low}–${dist.high})`;
+    }
+  }
+  if (sup && sup.strengthLabel !== 'WEAK') {
+    if (px < sup.low) {
+      return `⚠️ Live Rs. ${px.toFixed(1)} broke BELOW ${sup.strengthLabel.toLowerCase()} support (Rs. ${sup.low})`;
+    }
+    if (px <= sup.high) {
+      return `⚡ Live Rs. ${px.toFixed(1)} testing ${sup.strengthLabel.toLowerCase()} support (Rs. ${sup.low}–${sup.high})`;
+    }
+  }
+  return null;
+}
 
 function computeSimpleEma(ascCloses = [], period = 20) {
   const valid = ascCloses.map(num).filter((v) => v !== null && v > 0);
@@ -258,7 +379,7 @@ export function computeBounceMetrics({ ltp, swing = {}, low52w = null } = {}) {
  */
 export function computeVolumeProfileZones(ascBars = [], ltp = 0, { binPct = 0.015 } = {}) {
   const px = num(ltp);
-  if (!Array.isArray(ascBars) || ascBars.length < 15 || !px || px <= 0) {
+  if (!Array.isArray(ascBars) || ascBars.length < 8 || !px || px <= 0) {
     return { supportHvns: [], resistanceHvns: [] };
   }
   const tail = ascBars.slice(-250);
@@ -430,7 +551,7 @@ export function computeStockKeyZones({
   topSellers = [],
 } = {}) {
   const px = num(ltp);
-  if (!px || px <= 0 || !Array.isArray(ascBars) || ascBars.length < 10) {
+  if (!px || px <= 0 || !Array.isArray(ascBars) || ascBars.length < 5) {
     return { strongSupport: null, secondarySupport: null, strongDistribution: null, secondaryDistribution: null };
   }
 
@@ -548,6 +669,7 @@ export function computeNepseIndexLevels(idxSeries = []) {
         highPrice: num(b?.high ?? b?.highPrice) ?? c,
         lowPrice: num(b?.low ?? b?.lowPrice) ?? c,
         closePrice: c,
+        turnover: num(b?.turnover ?? b?.totalTurnover) ?? 0,
       };
     })
     .filter(Boolean);
@@ -565,9 +687,17 @@ export function computeNepseIndexLevels(idxSeries = []) {
   const low52w = r2(Math.min(...slice250.map((b) => b.lowPrice)));
 
   const swing = detectSwingStructure(tail.slice(-300), { k: 5, equalTolerancePct: 1.0, macroK: 10 });
+  const { supportHvns: idxSupHvns, resistanceHvns: idxResHvns } = computeVolumeProfileZones(slice250, close, { binPct: 0.01 });
 
   const supEv = [];
   const resEv = [];
+
+  for (const hvn of idxSupHvns) {
+    supEv.push({ price: hvn.price, family: 'hvn', label: 'Turnover HVN', weight: 1.4, isTouch: false });
+  }
+  for (const hvn of idxResHvns) {
+    resEv.push({ price: hvn.price, family: 'hvn', label: 'Turnover HVN', weight: 1.4, isTouch: false });
+  }
 
   for (const sl of swing.swingLows || []) {
     if (sl.price < close) supEv.push({ price: sl.price, family: 'swing_pivot', label: 'index swing low', weight: 1.5, isTouch: true });
