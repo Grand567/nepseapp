@@ -56,7 +56,7 @@ export function evaluateValuationMultiples({
   let valuationStatus = 'FAIRLY_VALUED';
   const weaknesses = [];
 
-  if (currentEps <= 0) {
+  if (currentEps !== null && currentEps <= 0) {
     valuationStatus = 'LOSS_MAKING';
     weaknesses.push('Company has negative or zero EPS (loss-making); earnings-based valuation invalid.');
   } else if (

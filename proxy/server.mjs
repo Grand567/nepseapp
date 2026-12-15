@@ -15678,14 +15678,14 @@ app.get('/api/portfolio/tracked-holdings', requirePortfolioAuth, (req, res) => {
   }
 });
 
-app.post('/api/portfolio/track-holding', requirePortfolioAuth, (req, res) => {
+app.post('/api/portfolio/track-holding', requirePortfolioAuth, async (req, res) => {
   try {
-    const { symbol, buyPrice, stopLoss, target1, target2, kitta } = req.body || {};
+    const { symbol, buyPrice, currentPrice, stopLoss, target1, target2, kitta, buyDate, isSettled } = req.body || {};
     if (!symbol) return res.status(400).json({ success: false, error: 'Symbol required' });
 
     const sym = String(symbol).toUpperCase().trim();
-    // Retrieve verified live or closing price from cache
-    let realLtp = Number(buyPrice || 0);
+    // Retrieve verified live or closing price from cache or settled SQLite
+    let realLtp = Number(currentPrice || 0);
     if (!realLtp || realLtp <= 0) {
       const stockData = getCache('today-prices') || getCache('market-summary');
       const list = Array.isArray(stockData) ? stockData : (stockData?.data || stockData?.stocks || []);
@@ -15694,12 +15694,21 @@ app.post('/api/portfolio/track-holding', requirePortfolioAuth, (req, res) => {
         realLtp = Number(found.ltp || found.lastTradedPrice || found.closePrice || 0);
       }
     }
+    if ((!realLtp || realLtp <= 0) && db) {
+      try {
+        const row = db.prepare('SELECT close_price FROM daily_stock_summary WHERE symbol = ? AND COALESCE(is_quarantined, 0) = 0 ORDER BY trade_date DESC LIMIT 1').get(sym);
+        if (row?.close_price) realLtp = Number(row.close_price);
+      } catch (_) {}
+    }
 
     const userBuy = Number(buyPrice) > 0 ? Number(buyPrice) : (realLtp > 0 ? realLtp : 0);
+    if (!(userBuy > 0)) {
+      return res.status(400).json({ success: false, error: `Could not verify a valid price or WACC for ${sym}.` });
+    }
     const curPrice = realLtp > 0 ? realLtp : userBuy;
-    const effectiveSl = Number(stopLoss) > 0 ? Number(stopLoss) : (userBuy > 0 ? Math.round(userBuy * 0.95 * 10) / 10 : 0);
-    const effectiveT1 = Number(target1) > 0 ? Number(target1) : (userBuy > 0 ? Math.round(userBuy * 1.08 * 10) / 10 : 0);
-    const effectiveT2 = Number(target2) > 0 ? Number(target2) : (userBuy > 0 ? Math.round(userBuy * 1.145 * 10) / 10 : 0);
+    const effectiveSl = Number(stopLoss) > 0 ? Number(stopLoss) : Math.round(userBuy * 0.95 * 10) / 10;
+    const effectiveT1 = Number(target1) > 0 ? Number(target1) : Math.round(userBuy * 1.08 * 10) / 10;
+    const effectiveT2 = Number(target2) > 0 ? Number(target2) : Math.round(userBuy * 1.145 * 10) / 10;
     const effectiveKitta = Number(kitta || 100);
 
     const item = trackCustomHolding({ 
@@ -15710,6 +15719,8 @@ app.post('/api/portfolio/track-holding', requirePortfolioAuth, (req, res) => {
       target1: effectiveT1, 
       target2: effectiveT2, 
       kitta: effectiveKitta,
+      buyDate: buyDate || null,
+      isSettled,
       ownerId: req.portfolioOwnerId || 'admin'
     });
 
@@ -15731,37 +15742,56 @@ app.post('/api/portfolio/track-holding', requirePortfolioAuth, (req, res) => {
       `──────────────────────────`,
       `<i>Armed directly from your Drabyashree Portfolio (Live NEPSE Anchored).</i>`
     ].filter(Boolean).join('\n');
-    sendTelegramMessage(confirmMsg).catch(() => {});
+    const tgRes = await sendTelegramMessage(confirmMsg).catch((e) => ({ success: false, reason: e?.message || 'Telegram dispatch error' }));
+    const telegramSent = Boolean(tgRes?.success);
+    const telegramError = telegramSent ? null : (tgRes?.reason || tgRes?.error || 'Telegram notification not configured or failed');
 
-    res.json({ success: true, message: `Active Telegram monitoring armed for ${sym}`, item });
+    res.json({
+      success: true,
+      telegramSent,
+      telegramError,
+      message: telegramSent
+        ? `Active Telegram monitoring armed for ${sym}`
+        : `Exit Guard armed for ${sym}, but Telegram delivery failed (${telegramError})`,
+      item
+    });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
 });
 
-app.post('/api/portfolio/untrack-holding', requirePortfolioAuth, (req, res) => {
+app.post('/api/portfolio/untrack-holding', requirePortfolioAuth, async (req, res) => {
   try {
     const { symbol } = req.body || {};
     if (!symbol) return res.status(400).json({ success: false, error: 'Symbol required' });
     const removed = untrackCustomHolding(symbol, req.portfolioOwnerId || 'admin');
 
+    let tgRes = null;
     if (removed) {
-      sendTelegramMessage(`🗑️ <b>Exit Guard Removed:</b> Stopped monitoring <code>${symbol}</code>.`).catch(() => {});
+      tgRes = await sendTelegramMessage(`🗑️ <b>Exit Guard Removed:</b> Stopped monitoring <code>${symbol}</code>.`).catch((e) => ({ success: false, reason: e?.message || 'Telegram dispatch error' }));
     }
+    const telegramSent = removed ? Boolean(tgRes?.success) : false;
+    const telegramError = (removed && !telegramSent) ? (tgRes?.reason || tgRes?.error || 'Telegram delivery failed') : null;
 
-    res.json({ success: removed, message: removed ? `Untracked ${symbol}` : `Holding ${symbol} not found in active list` });
+    res.json({
+      success: removed,
+      telegramSent,
+      telegramError,
+      message: removed ? `Untracked ${symbol}` : `Holding ${symbol} not found in active list`
+    });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
 });
 
-app.post('/api/portfolio/sync-holdings', requirePortfolioAuth, (req, res) => {
+app.post('/api/portfolio/sync-holdings', requirePortfolioAuth, async (req, res) => {
   try {
     const { holdings } = req.body || {};
     if (!Array.isArray(holdings)) return res.status(400).json({ success: false, error: 'Holdings array required' });
     const ownerId = req.portfolioOwnerId || 'admin';
     const items = holdings.map(h => trackCustomHolding({ ...h, ownerId })).filter(Boolean);
 
+    let tgRes = null;
     if (items.length > 0) {
       const lines = items.slice(0, 8).map(it => {
         const buy = Number(it.buyPrice || it.ltp || 0);
@@ -15781,10 +15811,20 @@ app.post('/api/portfolio/sync-holdings', requirePortfolioAuth, (req, res) => {
         `──────────────────────────`,
         `⚡ <i>Live monitoring armed (11:00 AM – 3:00 PM). Stop-Loss and Target alerts will fire to your phone automatically!</i>`
       ].filter(Boolean).join('\n');
-      sendTelegramMessage(confirmMsg).catch(() => {});
+      tgRes = await sendTelegramMessage(confirmMsg).catch((e) => ({ success: false, reason: e?.message || 'Telegram dispatch error' }));
     }
+    const telegramSent = items.length > 0 ? Boolean(tgRes?.success) : true;
+    const telegramError = (items.length > 0 && !telegramSent) ? (tgRes?.reason || tgRes?.error || 'Telegram delivery failed') : null;
 
-    res.json({ success: true, message: `Armed Telegram Stop-Loss alerts for ${items.length} portfolio stocks`, count: items.length });
+    res.json({
+      success: true,
+      telegramSent,
+      telegramError,
+      message: telegramSent
+        ? `Armed Telegram Stop-Loss alerts for ${items.length} portfolio stocks`
+        : `Armed Exit Guards for ${items.length} stocks in app, but Telegram delivery failed (${telegramError})`,
+      count: items.length
+    });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }

@@ -8,7 +8,13 @@ import {
 } from 'lucide-react';
 import { calculateBuyDetails, calculateSellDetails, sanitizeMeroShareHoldings, guessScripBasePrice, getCustomWaccMap, setScripCustomWacc, saveCustomWaccMap, applyDiscoveredWaccMap, classifyHoldingActionSignal, stripHoldingForStorage, safeStorageSetItem, parseBrokerTradeBook } from '../utils/calculations';
 import { getProxyBase, fetchAvailableTradingDates } from '../utils/liveData';
-import { syncUserDataToCloud, getCurrentAuthToken } from '../utils/firebase';
+import { syncUserDataToCloud, getCurrentAuthToken, ensureSyncSessionToken } from '../utils/firebase';
+import {
+  buildPortfolioAuthHeaders,
+  fetchTrackedHoldings,
+  toggleHoldingTelegramTracking,
+  syncAllHoldingsToTelegram
+} from '../utils/portfolioTrackingApi';
 import { loadEncryptedUserProfiles, saveEncryptedUserProfiles } from '../utils/profileVaultStorage';
 import { pullMeroShareLivePortfolio, authenticateMeroShare, MEROSHARE_DP_LIST, pullMeroShareWaccBatch, classifyWaccSyncFailure, normalizeScripSymbol, parseMeroShareCsv } from '../services/meroShareService';
 import { Capacitor } from '@capacitor/core';
@@ -179,35 +185,28 @@ export default function Portfolio({ marketStocks: rawMarketStocks, stocks: altSt
 
   const [syncingTelegram, setSyncingTelegram] = useState(false);
   const [telegramSyncMsg, setTelegramSyncMsg] = useState(null);
+  const [telegramSyncTone, setTelegramSyncTone] = useState('info');
+  const [telegramSyncNeedsAuth, setTelegramSyncNeedsAuth] = useState(false);
+  const [togglingSymbol, setTogglingSymbol] = useState(null);
   const [trackedSymbols, setTrackedSymbols] = useState(new Set());
+  const [trackedMap, setTrackedMap] = useState({});
+  const telegramToastTimerRef = useRef(null);
+
+  const showTelegramToast = useCallback((message, { tone = 'info', needsAuth = false, durationMs = 5000 } = {}) => {
+    setTelegramSyncMsg(message);
+    setTelegramSyncTone(tone);
+    setTelegramSyncNeedsAuth(Boolean(needsAuth));
+    if (telegramToastTimerRef.current) clearTimeout(telegramToastTimerRef.current);
+    if (durationMs > 0) {
+      telegramToastTimerRef.current = setTimeout(() => {
+        setTelegramSyncMsg(null);
+        setTelegramSyncNeedsAuth(false);
+      }, durationMs);
+    }
+  }, []);
 
   // Helper to attach per-user or configured portfolio authorization headers
-  const getPortfolioAuthHeaders = async () => {
-    const headers = {};
-    try {
-      if (typeof getCurrentAuthToken === 'function') {
-        const authToken = await getCurrentAuthToken();
-        if (authToken) {
-          headers['Authorization'] = `Bearer ${authToken}`;
-          return headers;
-        }
-      }
-
-      const customKey =
-        (typeof localStorage !== 'undefined' && (
-          localStorage.getItem('nepse_portfolio_key') ||
-          localStorage.getItem('portfolio_api_key')
-        )) ||
-        import.meta?.env?.VITE_PORTFOLIO_AUTH_KEY ||
-        '';
-
-      if (customKey) {
-        headers['x-portfolio-key'] = customKey;
-        headers['Authorization'] = `Bearer ${customKey}`;
-      }
-    } catch (_) {}
-    return headers;
-  };
+  const getPortfolioAuthHeaders = () => buildPortfolioAuthHeaders({ getCurrentAuthToken, ensureSyncSessionToken });
 
   // Fetch currently tracked holdings / available valuation dates on mount
   useEffect(() => {
@@ -248,71 +247,40 @@ export default function Portfolio({ marketStocks: rawMarketStocks, stocks: altSt
     return () => { active = false; };
   }, [valuationDate]);
 
+  // Hydrate currently tracked Exit Guard holdings (/api/portfolio/tracked-holdings) whenever auth changes
   useEffect(() => {
-    const fetchTracked = async () => {
-      try {
-        const proxyBase = getProxyBase();
-        const authHeaders = await getPortfolioAuthHeaders();
-        const res = await fetch(`${proxyBase}/api/portfolio/tracked-holdings`, {
-          headers: authHeaders
-        });
-        const json = await res.json();
-        if (json.success && Array.isArray(json.data)) {
-          setTrackedSymbols(new Set(json.data.map(h => (h.symbol || '').toUpperCase())));
-        }
-      } catch (_) {}
+    let active = true;
+    const loadTracked = async () => {
+      const proxyBase = getProxyBase();
+      const authHeaders = await getPortfolioAuthHeaders();
+      const res = await fetchTrackedHoldings({ proxyBase, authHeaders });
+      if (active && res.ok) {
+        setTrackedSymbols(res.symbols);
+        setTrackedMap(res.trackedMap || {});
+      }
     };
-    fetchTracked();
-  }, []);
+    loadTracked();
+    return () => { active = false; };
+  }, [userId]);
 
   const handleSyncAllToTelegram = async () => {
     try {
       setSyncingTelegram(true);
       const processed = getProcessedHoldings(holdings, '', false);
       if (!processed || processed.length === 0) {
-        alert("No active holdings found in your portfolio to sync.");
-        setSyncingTelegram(false);
+        showTelegramToast('No active holdings found in your portfolio to sync.', { tone: 'warning' });
         return;
       }
 
-      const syncPayload = processed.map(h => {
-        const buy = Number(h.wacc || h.effectiveWacc || h.currentPrice || 0);
-        const ltp = Number(h.currentPrice || buy);
-        const base = buy > 0 ? buy : ltp;
-        const sl = Math.round(base * 0.95 * 10) / 10;
-        const t1 = Math.round(base * 1.08 * 10) / 10;
-        const t2 = Math.round(base * 1.145 * 10) / 10;
-        return {
-          symbol: h.symbol,
-          buyPrice: buy,
-          currentPrice: ltp,
-          kitta: Number(h.units || 100),
-          stopLoss: sl,
-          target1: t1,
-          target2: t2
-        };
-      });
-
       const proxyBase = getProxyBase();
       const authHeaders = await getPortfolioAuthHeaders();
-      const res = await fetch(`${proxyBase}/api/portfolio/sync-holdings`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...authHeaders
-        },
-        body: JSON.stringify({ holdings: syncPayload })
-      });
-      const data = await res.json();
-      if (data.success) {
-        setTrackedSymbols(new Set(syncPayload.map(s => s.symbol.toUpperCase())));
-        setTelegramSyncMsg(`✅ Synced ${syncPayload.length} holdings to Telegram!`);
-        setTimeout(() => setTelegramSyncMsg(null), 6000);
+      const res = await syncAllHoldingsToTelegram({ holdings: processed, proxyBase, authHeaders });
+      if (res.ok) {
+        setTrackedSymbols(res.symbols);
+        showTelegramToast(res.message, { tone: res.telegramSent ? 'success' : 'warning', durationMs: 6500 });
       } else {
-        alert(data.error || 'Failed to sync to Telegram.');
+        showTelegramToast(res.message, { tone: 'error', needsAuth: res.authError, durationMs: 7000 });
       }
-    } catch (err) {
-      alert('Could not sync to Telegram: ' + err.message);
     } finally {
       setSyncingTelegram(false);
     }
@@ -321,63 +289,46 @@ export default function Portfolio({ marketStocks: rawMarketStocks, stocks: altSt
   const handleToggleStockTelegram = async (e, holding) => {
     e.stopPropagation();
     const sym = (holding.symbol || '').toUpperCase().trim();
-    if (!sym) return;
+    if (!sym || togglingSymbol === sym) return;
     const isCurrentlyTracked = trackedSymbols.has(sym);
-    const proxyBase = getProxyBase();
-    const authHeaders = await getPortfolioAuthHeaders();
+    setTogglingSymbol(sym);
 
     try {
-      if (isCurrentlyTracked) {
-        const res = await fetch(`${proxyBase}/api/portfolio/untrack-holding`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...authHeaders
-          },
-          body: JSON.stringify({ symbol: sym })
+      const proxyBase = getProxyBase();
+      const authHeaders = await getPortfolioAuthHeaders();
+      const res = await toggleHoldingTelegramTracking({
+        holding,
+        isCurrentlyTracked,
+        proxyBase,
+        authHeaders,
+      });
+
+      if (res.ok) {
+        setTrackedSymbols((prev) => {
+          const next = new Set(prev);
+          if (res.tracked) next.add(sym);
+          else next.delete(sym);
+          return next;
         });
-        const data = await res.json();
-        if (data.success) {
-          setTrackedSymbols(prev => {
-            const next = new Set(prev);
-            next.delete(sym);
-            return next;
-          });
-          setTelegramSyncMsg(`Disarmed Telegram alert for ${sym}`);
-          setTimeout(() => setTelegramSyncMsg(null), 3000);
-        }
+        setTrackedMap((prev) => {
+          const next = { ...prev };
+          if (res.tracked && res.item) next[sym] = res.item;
+          else delete next[sym];
+          return next;
+        });
+        showTelegramToast(res.message, {
+          tone: res.tracked ? (res.telegramSent ? 'success' : 'warning') : 'info',
+          durationMs: 5500,
+        });
       } else {
-        const buy = Number(holding.wacc || holding.effectiveWacc || holding.currentPrice || 0);
-        const ltp = Number(holding.currentPrice || buy);
-        const base = buy > 0 ? buy : ltp;
-        const sl = Math.round(base * 0.95 * 10) / 10;
-        const t1 = Math.round(base * 1.08 * 10) / 10;
-        const t2 = Math.round(base * 1.145 * 10) / 10;
-        const res = await fetch(`${proxyBase}/api/portfolio/track-holding`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...authHeaders
-          },
-          body: JSON.stringify({
-            symbol: sym,
-            buyPrice: buy,
-            currentPrice: ltp,
-            kitta: Number(holding.units || 100),
-            stopLoss: sl,
-            target1: t1,
-            target2: t2
-          })
+        showTelegramToast(res.message, {
+          tone: 'error',
+          needsAuth: res.authError,
+          durationMs: 7000,
         });
-        const data = await res.json();
-        if (data.success) {
-          setTrackedSymbols(prev => new Set(prev).add(sym));
-          setTelegramSyncMsg(`✅ Armed Telegram alert for ${sym} (SL: Rs. ${sl})`);
-          setTimeout(() => setTelegramSyncMsg(null), 4000);
-        }
       }
-    } catch (err) {
-      console.warn('Error toggling Telegram tracking:', err.message);
+    } finally {
+      setTogglingSymbol(null);
     }
   };
   const [filterPnl, setFilterPnl] = useState('all'); // 'all', 'profit', 'loss'
@@ -2009,6 +1960,7 @@ Based on this data, provide a robust analysis using this exact markdown structur
             <button
               type="button"
               onClick={(e) => handleToggleStockTelegram(e, h)}
+              disabled={togglingSymbol === (h.symbol || '').toUpperCase()}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -2020,12 +1972,17 @@ Based on this data, provide a robust analysis using this exact markdown structur
                 borderRadius: 6,
                 fontSize: 11,
                 fontWeight: 800,
-                cursor: 'pointer'
+                cursor: togglingSymbol === (h.symbol || '').toUpperCase() ? 'wait' : 'pointer',
+                opacity: togglingSymbol === (h.symbol || '').toUpperCase() ? 0.7 : 1
               }}
               title={trackedSymbols.has((h.symbol || '').toUpperCase()) ? "Armed on Telegram! Click to disable" : "Arm Stop-Loss & Target exit alert on Telegram"}
             >
               <Bell style={{ width: 11, height: 11 }} />
-              {trackedSymbols.has((h.symbol || '').toUpperCase()) ? '🛡️ Guard Armed' : '🔔 Alert'}
+              {togglingSymbol === (h.symbol || '').toUpperCase()
+                ? 'Saving...'
+                : trackedSymbols.has((h.symbol || '').toUpperCase())
+                  ? `🛡️ Guard Armed${trackedMap[(h.symbol || '').toUpperCase()]?.stopLoss ? ` (SL ${trackedMap[(h.symbol || '').toUpperCase()].stopLoss})` : ''}`
+                  : '🔔 Alert'}
             </button>
             <span style={{
               display: 'inline-flex', alignItems: 'center', gap: 3,
@@ -4505,6 +4462,73 @@ Based on this data, provide a robust analysis using this exact markdown structur
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* ── Fixed Viewport Toast for Bell Tracking & Sync Feedback (Always visible even when scrolled) ── */}
+      {telegramSyncMsg && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            position: 'fixed',
+            bottom: 76,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 950,
+            maxWidth: '92vw',
+            width: 'max-content',
+            background: telegramSyncTone === 'error'
+              ? 'rgba(127, 29, 29, 0.96)'
+              : telegramSyncTone === 'warning'
+                ? 'rgba(120, 53, 15, 0.96)'
+                : 'rgba(12, 74, 110, 0.96)',
+            border: `1px solid ${telegramSyncTone === 'error'
+              ? 'rgba(248, 113, 113, 0.65)'
+              : telegramSyncTone === 'warning'
+                ? 'rgba(251, 191, 36, 0.65)'
+                : 'rgba(56, 189, 248, 0.65)'}`,
+            color: '#f8fafc',
+            padding: '10px 14px',
+            borderRadius: 12,
+            fontSize: 12,
+            fontWeight: 700,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            boxShadow: '0 10px 30px rgba(0,0,0,0.55)',
+            backdropFilter: 'blur(8px)'
+          }}
+        >
+          <Bell style={{ width: 14, height: 14, flexShrink: 0 }} />
+          <span>{telegramSyncMsg}</span>
+          {telegramSyncNeedsAuth && (
+            <button
+              type="button"
+              onClick={() => setShowKeyModal(true)}
+              style={{
+                background: 'rgba(16, 185, 129, 0.25)',
+                border: '1px solid rgba(52, 211, 153, 0.6)',
+                color: '#6ee7b7',
+                borderRadius: 6,
+                padding: '3px 8px',
+                fontSize: 11,
+                fontWeight: 800,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap'
+              }}
+            >
+              🔑 Set Key
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => { setTelegramSyncMsg(null); setTelegramSyncNeedsAuth(false); }}
+            style={{ background: 'none', border: 'none', color: '#cbd5e1', cursor: 'pointer', fontSize: 13, padding: '0 2px' }}
+            aria-label="Dismiss notification"
+          >
+            ✕
+          </button>
         </div>
       )}
 

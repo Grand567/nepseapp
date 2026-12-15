@@ -1,12 +1,61 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Calculator, ChevronRight, PieChart } from 'lucide-react';
+import { Bell, Calculator, ChevronRight, PieChart } from 'lucide-react';
 import { loadEncryptedUserProfiles, resolveActiveUserId } from '../utils/profileVaultStorage';
+import { getProxyBase } from '../utils/liveData';
+import { getCurrentAuthToken, ensureSyncSessionToken } from '../utils/firebase';
+import {
+  buildPortfolioAuthHeaders,
+  fetchTrackedHoldings,
+  toggleHoldingTelegramTracking,
+} from '../utils/portfolioTrackingApi';
 
 export function PortfolioAnalytics({ onOpenWacc, onSelectScrip, lang = 'ne', stocks: rawStocks = [] }) {
   const isNe = lang === 'ne';
   const stocks = Array.isArray(rawStocks) ? rawStocks : [];
   const [userHoldings, setUserHoldings] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [trackedSymbols, setTrackedSymbols] = useState(new Set());
+  const [togglingSymbol, setTogglingSymbol] = useState(null);
+  const [trackingNotice, setTrackingNotice] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    const loadTracked = async () => {
+      const authHeaders = await buildPortfolioAuthHeaders({ getCurrentAuthToken, ensureSyncSessionToken });
+      const res = await fetchTrackedHoldings({ proxyBase: getProxyBase(), authHeaders });
+      if (active && res.ok) setTrackedSymbols(res.symbols);
+    };
+    loadTracked();
+    return () => { active = false; };
+  }, []);
+
+  const handleToggleTracking = async (e, h) => {
+    e.stopPropagation();
+    const sym = String(h?.symbol || '').toUpperCase().trim();
+    if (!sym || togglingSymbol === sym) return;
+    setTogglingSymbol(sym);
+    try {
+      const authHeaders = await buildPortfolioAuthHeaders({ getCurrentAuthToken, ensureSyncSessionToken });
+      const res = await toggleHoldingTelegramTracking({
+        holding: { symbol: sym, wacc: h.wacc, currentPrice: h.ltp, units: h.units },
+        isCurrentlyTracked: trackedSymbols.has(sym),
+        proxyBase: getProxyBase(),
+        authHeaders,
+      });
+      if (res.ok) {
+        setTrackedSymbols((prev) => {
+          const next = new Set(prev);
+          if (res.tracked) next.add(sym);
+          else next.delete(sym);
+          return next;
+        });
+      }
+      setTrackingNotice({ message: res.message, tone: res.ok ? (res.telegramSent === false ? 'warning' : 'success') : 'error' });
+      setTimeout(() => setTrackingNotice(null), 5500);
+    } finally {
+      setTogglingSymbol(null);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -201,6 +250,20 @@ export function PortfolioAnalytics({ onOpenWacc, onSelectScrip, lang = 'ne', sto
                     <div className="flex items-center gap-2">
                       <span className="font-mono text-sm font-extrabold text-white">{h.symbol}</span>
                       <span className="rounded bg-white/[0.05] px-1.5 py-0.5 text-[9px] text-slate-300 uppercase font-mono">{h.sector}</span>
+                      <button
+                        type="button"
+                        onClick={(e) => handleToggleTracking(e, h)}
+                        disabled={togglingSymbol === h.symbol}
+                        className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-bold border transition-all ${
+                          trackedSymbols.has(h.symbol)
+                            ? 'bg-sky-500/20 border-sky-400/50 text-sky-300'
+                            : 'bg-white/[0.05] border-white/15 text-slate-300 hover:text-white'
+                        }`}
+                        title={trackedSymbols.has(h.symbol) ? 'Armed on Telegram! Click to disable' : 'Arm Telegram Stop-Loss & Target alert'}
+                      >
+                        <Bell size={11} />
+                        {togglingSymbol === h.symbol ? 'Saving...' : trackedSymbols.has(h.symbol) ? 'Guard Armed' : 'Alert'}
+                      </button>
                     </div>
                     <div className="text-xs font-mono text-slate-400 mt-0.5">
                       {isNe ? `${h.units.toLocaleString()} कित्ता • WACC रु ${h.wacc.toFixed(2)}` : `${h.units.toLocaleString()} Kitta • WACC Rs ${h.wacc.toFixed(2)}`}
@@ -222,6 +285,18 @@ export function PortfolioAnalytics({ onOpenWacc, onSelectScrip, lang = 'ne', sto
           </div>
         )}
       </div>
+      {trackingNotice && (
+        <div className={`fixed bottom-20 left-1/2 -translate-x-1/2 z-50 rounded-xl border px-3.5 py-2 text-xs font-bold shadow-xl backdrop-blur-md flex items-center gap-2 ${
+          trackingNotice.tone === 'error'
+            ? 'bg-rose-950/95 border-rose-500/60 text-rose-100'
+            : trackingNotice.tone === 'warning'
+              ? 'bg-amber-950/95 border-amber-500/60 text-amber-100'
+              : 'bg-sky-950/95 border-sky-400/60 text-sky-100'
+        }`}>
+          <Bell size={13} />
+          <span>{trackingNotice.message}</span>
+        </div>
+      )}
     </div>
   );
 }

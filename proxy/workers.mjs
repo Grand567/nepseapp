@@ -31,6 +31,7 @@ import {
   dispatchUnifiedEodStrategy,
   hasUnifiedEodDispatchedForDate,
 } from './utils/unifiedEodStrategy.mjs';
+import { getEmpiricalDotsSnapshotWithFallback } from './utils/empiricalDotsService.mjs';
 import { sendDiscordPrimePickAlert } from './discordNotifier.mjs';
 import { getOrFetchSymbolFloorsheet, getFullSessionFloorsheet, aggregateMarketFloorsheet, getBrokerName } from './brokerVault.mjs';
 import { ingestDailyStockPrices, ingestFloorsheetContracts, getDailyCompletenessStatus, db } from './db/ledgerStore.js';
@@ -573,6 +574,17 @@ export async function dispatchScheduledMarketHourPulse({
 
   const nepseVal = Number(idx?.nepse?.value || idx?.nepse?.currentValue || 0);
   const nepseChg = Number(idx?.nepse?.pChange || idx?.nepse?.percentageChange || 0);
+  let fastGatePulseLine = null;
+  try {
+    const dotSnap = getEmpiricalDotsSnapshotWithFallback({
+      staticFallbackPath: path.resolve(__dirname, '../public/data/empirical_dots_latest.json'),
+    });
+    const fg = dotSnap?.fastGate;
+    if (fg && typeof fg.exposure === 'number') {
+      const fgBadge = fg.exposure === 0 ? '🛡️ DEFENSIVE CASH (0%)' : (fg.exposure >= 1 ? '🟢 RISK-ON (100%)' : '⚖️ SELECTIVE (50%)');
+      fastGatePulseLine = `🚦 <b>FastGate_MA20:</b> ${fgBadge}${fg.breadthMa20Pct != null ? ` (Breadth ${Number(fg.breadthMa20Pct).toFixed(1)}%)` : ''}`;
+    }
+  } catch (_) {}
   const holdings = Array.isArray(trackedHoldings) ? trackedHoldings : (typeof getUserTrackedHoldings === 'function' ? getUserTrackedHoldings() : []);
   const holdingsSummary = holdings.slice(0, 5).map(h => {
     const sym = String(h.symbol || '').toUpperCase();
@@ -585,9 +597,10 @@ export async function dispatchScheduledMarketHourPulse({
     `📡 <b>DRAVYASHREE LIVE MARKET PULSE (${win.label})</b>`,
     `📅 <b>Session: ${dateIso}</b>`,
     nepseVal > 0 ? `📊 <b>NEPSE:</b> ${nepseVal.toFixed(2)} (${nepseChg >= 0 ? '+' : ''}${nepseChg.toFixed(2)}%)` : `📊 <b>Market Breadth:</b> Active`,
+    fastGatePulseLine,
     `⚖️ <b>Breadth:</b> ${adv} Adv / ${dec} Dec`,
     topTurn ? `🔥 <b>Turnover Leaders:</b> ${topTurn}` : null,
-    holdingsSummary.length > 0 ? `\n🛡️ <b>Tracked Holdings:</b>\n${holdingsSummary.join('\n')}` : `\n💡 <i>Send /analyze SYMBOL or /sniper for live institutional scans.</i>`,
+    holdingsSummary.length > 0 ? `\n🛡️ <b>Tracked Holdings:</b>\n${holdingsSummary.join('\n')}` : `\n💡 <i>Send /analyze SYMBOL, /sniper, or /nepse for live market checks.</i>`,
   ].filter(Boolean);
 
   const html = msgLines.join('\n');
@@ -1045,13 +1058,13 @@ export async function runScheduledTelegramCronTick({
   const dispatched = [];
   const skipped = [];
 
-  // 1. 10:30 AM & 8:00 PM NPT General News & Corporate Actions Digest (lightweight)
+  // 1. 10:30 AM & 8:00 PM NPT General News & Corporate Actions Digest (in-app/push only; Telegram uses /news)
   if (!dryRun) {
     try {
       const newsSent = await checkAndDispatchScheduledNonHoldingDigest(now);
       if (newsSent) {
         const winId = nptMins >= 1200 ? '8pm' : '1030am';
-        dispatched.push({ window: `general_news:${dateIso}_${winId}` });
+        dispatched.push({ window: `general_news:${dateIso}_${winId}`, telegramSuppressed: true });
       }
     } catch (e) {
       skipped.push({ window: 'general_news', reason: e?.message || 'error' });
@@ -1157,10 +1170,10 @@ export function startWorkers() {
     }, 60 * 60 * 1000);
   }
 
-  // 0. Pre-Market Scan (10:15 AM NPT), Morning Digest (10:45 AM), Non-Holding Digest (11:00 AM & 6:00 PM NPT)
+  // 0. Morning Digest (10:45 AM NPT), Non-Holding Push Digest (10:30 AM & 8:00 PM NPT)
   setInterval(() => {
     try {
-      // Check for scheduled 11:00 AM & 6:00 PM non-holding corporate action digest
+      // Check for scheduled 10:30 AM & 8:00 PM non-holding corporate action digest (in-app/push)
       checkAndDispatchScheduledNonHoldingDigest().catch(() => {});
 
       const status = getDetailedMarketStatus();
@@ -1198,14 +1211,17 @@ export function startWorkers() {
               if (digestRes && digestRes.dispatched) {
                 lastMorningDigestDispatchedDate = latestClosedSession;
               }
-              // Option 1: Full Flowchart v2.0 ticket was dispatched at 3:45 PM EOD for overnight study.
-              // Fallback to morning full ticket dispatch ONLY if server was restarted and no post-market pick is cached.
-              if (!cachedPostMarketPrimePick) {
-                const res = await run5StepSwingSelectionAndDispatch({ onTrackHolding: trackCustomHolding }).catch(err => {
-                  console.warn('[PremarketWorker] Morning swing fallback dispatch notice:', err.message);
+              // Recovery Fallback: if overnight Render restart wiped memory AND Unified EOD has not yet dispatched in DB,
+              // dispatch Unified EOD cleanly without silently auto-tracking unbought legacy picks.
+              const unifiedDbKey = `unified_eod:${latestClosedSession}`;
+              if (!hasUnifiedEodDispatchedForDate(latestClosedSession) && !(await hasTelegramWindowDispatchedInDb(unifiedDbKey))) {
+                const uRes = await dispatchUnifiedEodStrategy({ db, targetDate: latestClosedSession }).catch(err => {
+                  console.warn('[PremarketWorker] Morning Unified EOD fallback notice:', err?.message || err);
                   return null;
                 });
-                if (res?.topPick) cachedPostMarketPrimePick = res.topPick;
+                if (uRes?.dispatched || uRes?.telegramResult?.success) {
+                  await markTelegramWindowDispatchedInDb(unifiedDbKey, { windowType: 'unified_eod', sessionDate: latestClosedSession }).catch(() => {});
+                }
               }
             } finally {
               isMorningDigestRunning = false;

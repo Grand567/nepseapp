@@ -34,11 +34,26 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const STATE_FILE = path.resolve(__dirname, '../proxy/data/paper_trading_state.json');
 
-// Load stockmap for sector & fundamentals
+// Load stockmap + verified fundamentals + NEPSE index baseline for zero-fabrication scoring
 let stockMap = {};
+let baselineFundamentals = {};
+let liveFundamentalsCache = {};
+let nepseIndexBaseline = [];
 try {
   const stockmapRaw = fs.readFileSync(path.resolve(__dirname, '../src/utils/stockmap.json'), 'utf8');
   stockMap = JSON.parse(stockmapRaw);
+} catch (_) {}
+try {
+  const baseFundRaw = fs.readFileSync(path.resolve(__dirname, '../src/data/nepse_fundamentals_latest.json'), 'utf8');
+  baselineFundamentals = JSON.parse(baseFundRaw) || {};
+} catch (_) {}
+try {
+  const cachePath = path.resolve(__dirname, '../proxy/data/live_fundamentals_cache.json');
+  if (fs.existsSync(cachePath)) liveFundamentalsCache = JSON.parse(fs.readFileSync(cachePath, 'utf8')) || {};
+} catch (_) {}
+try {
+  const idxPath = path.resolve(__dirname, '../src/data/nepse_index_baseline.json');
+  if (fs.existsSync(idxPath)) nepseIndexBaseline = JSON.parse(fs.readFileSync(idxPath, 'utf8')) || [];
 } catch (_) {}
 
 export async function runDailyPaperRun(targetDate = null) {
@@ -52,11 +67,11 @@ export async function runDailyPaperRun(targetDate = null) {
   console.log(`[1/6] Target Market Session: ${selectedDate}`);
   console.log(`      Historical Context: ${storedDates.length} trading dates stored in SQLite.\n`);
 
-  // 2. Fetch all daily stock summaries for selected date
+  // 2. Fetch all settled daily stock summaries for selected date
   const stockRows = db.prepare(`
     SELECT symbol, open_price, high_price, low_price, close_price, total_volume, total_turnover
     FROM daily_stock_summary
-    WHERE trade_date = ?
+    WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0
     ORDER BY total_turnover DESC
   `).all(selectedDate);
 
@@ -89,19 +104,35 @@ export async function runDailyPaperRun(targetDate = null) {
   const evaluatedUniverse = [];
   const hardFilterRejections = [];
 
+  // Preload SQLite scrip_fundamentals & actual NEPSE index close for selectedDate
+  const dbFundBySym = new Map();
+  try {
+    const fRows = db.prepare('SELECT * FROM scrip_fundamentals').all();
+    for (const r of fRows || []) {
+      if (r?.symbol) dbFundBySym.set(String(r.symbol).toUpperCase().trim(), r);
+    }
+  } catch (_) {}
+  const idxMatch = (Array.isArray(nepseIndexBaseline) ? nepseIndexBaseline : [])
+    .filter((r) => r?.date && String(r.date).slice(0, 10) <= selectedDate && Number(r.close ?? r.value) > 0)
+    .pop();
+  const realNepseLtp = idxMatch ? Number(idxMatch.close ?? idxMatch.value) : null;
+
   for (const row of stockRows) {
     const symbol = row.symbol;
     const meta = stockMap[symbol] || {};
-    const sector = meta.sector || 'Others';
+    const dbF = dbFundBySym.get(symbol) || {};
+    const liveF = liveFundamentalsCache[symbol] || {};
+    const baseF = baselineFundamentals[symbol] || {};
+    const sector = dbF.sector || baseF.sector || meta.sector || 'Others';
 
-    // A. Historical Candles for Technicals
+    // A. Latest 30 Settled Historical Candles for Technicals (DESC then reversed chronological ASC)
     const historyRows = db.prepare(`
       SELECT trade_date as date, open_price as open, high_price as high, low_price as low, close_price as close, total_volume as volume
       FROM daily_stock_summary
-      WHERE symbol = ? AND trade_date <= ?
-      ORDER BY trade_date ASC
+      WHERE symbol = ? AND trade_date <= ? AND COALESCE(is_quarantined, 0) = 0
+      ORDER BY trade_date DESC
       LIMIT 30
-    `).all(symbol, selectedDate);
+    `).all(symbol, selectedDate).reverse();
 
     const candles = historyRows.map(r => ({
       date: r.date,
@@ -120,11 +151,11 @@ export async function runDailyPaperRun(targetDate = null) {
       volumeHistory20
     });
 
-    // B. Granular Broker Ledgers for Floorsheet Flow
+    // B. Granular Settled Broker Ledgers for Floorsheet Flow
     const brokerRows = db.prepare(`
       SELECT broker_id as broker, buy_vol as buyQty, sell_vol as sellQty, buy_amt as buyAmount, sell_amt as sellAmount
       FROM daily_broker_ledger
-      WHERE symbol = ? AND trade_date = ?
+      WHERE symbol = ? AND trade_date = ? AND COALESCE(is_quarantined, 0) = 0
     `).all(symbol, selectedDate);
 
     const brokerSignals = evaluateBrokerFloorsheetConfluence({
@@ -134,12 +165,18 @@ export async function runDailyPaperRun(targetDate = null) {
       volumeHistory20
     });
 
-    // C. Fundamental Signals
-    const eps = Number(meta.eps || (sector === 'Commercial Banks' ? 22 : 18));
-    const bookValue = Number(meta.bookValue || (sector === 'Commercial Banks' ? 190 : 160));
-    const npl = sector === 'Commercial Banks' ? Number(meta.npl ?? 2.8) : null;
-    const listedShares = Number(meta.sharesOut || 20) * 1000000;
-    const publicPercentage = Number(meta.publicPercentage || 45);
+    // C. Verified Fundamental Signals (No fake EPS/BVPS/CAR/NPL fallbacks)
+    const rawEps = liveF.eps ?? dbF.eps_ttm ?? baseF.eps ?? meta.eps ?? null;
+    const rawBv = liveF.bookValue ?? dbF.book_value ?? baseF.bookValue ?? meta.bookValue ?? null;
+    const eps = rawEps !== null && rawEps !== undefined && Number.isFinite(Number(rawEps)) ? Number(rawEps) : null;
+    const bookValue = rawBv !== null && rawBv !== undefined && Number.isFinite(Number(rawBv)) ? Number(rawBv) : null;
+    const rawNpl = liveF.npl ?? dbF.npl_pct ?? baseF.npl ?? meta.npl ?? null;
+    const npl = rawNpl !== null && rawNpl !== undefined && Number.isFinite(Number(rawNpl)) ? Number(rawNpl) : null;
+    const rawCar = liveF.car ?? dbF.car_pct ?? baseF.car ?? meta.car ?? null;
+    const car = rawCar !== null && rawCar !== undefined && Number.isFinite(Number(rawCar)) ? Number(rawCar) : null;
+    const listedShares = Number(dbF.listed_shares || baseF.listedShares || ((meta.sharesOut || 0) * 1000000)) || null;
+    const publicPercentage = Number(meta.publicPercentage || baseF.publicPercentage || 45);
+    const roe = (eps !== null && bookValue !== null && bookValue > 0) ? (eps / bookValue) * 100 : null;
 
     const fundSignals = evaluateFundamentalConfluence({
       symbol,
@@ -147,18 +184,18 @@ export async function runDailyPaperRun(targetDate = null) {
       ltp: row.close_price,
       eps,
       bookValue,
-      roe: eps > 0 && bookValue > 0 ? (eps / bookValue) * 100 : 12,
+      roe,
       npl,
-      car: 12.5,
+      car,
       listedShares,
       publicPercentage
     });
 
-    // D. Market Context Signals
+    // D. Market Context Signals (actual NEPSE index close, never hardcoded 2450)
     const marketSignals = evaluateMarketContextConfluence({
       symbol,
       sector,
-      nepseLtp: 2450,
+      nepseLtp: realNepseLtp,
       totalTurnover: totalMarketTurnover,
       advances: gainers,
       declines: losers,

@@ -86,7 +86,9 @@ const testFiles = [
   'phase4Standardization.test.mjs',
   'phase5DashboardStockAndServices.test.mjs',
   'sniper7to10dConsolidation.test.mjs',
-  'adaptive3TierSizingLadder.test.mjs'
+  'adaptive3TierSizingLadder.test.mjs',
+  'telegramReliabilityAndCommands.test.mjs',
+  'portfolioBellTracking.test.mjs'
 ];
 
 console.log('====================================================');

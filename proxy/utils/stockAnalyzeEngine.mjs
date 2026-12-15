@@ -17,6 +17,7 @@
  */
 
 import { resolveLatestDividendSummary, evaluateFundamentalFreshness } from './liveFundamentalsFetcher.mjs';
+import { calculateNepseNetReturn } from '../db/signalTrackerStore.js';
 import {
   detectSwingStructure,
   computeBounceMetrics,
@@ -750,9 +751,8 @@ export function buildStockDeepAnalysis({
   const buyPx = Number(userBuyPrice);
   if (Number.isFinite(buyPx) && buyPx > 0 && ltp > 0) {
     const grossPnlPct = +(((ltp - buyPx) / buyPx) * 100).toFixed(2);
-    const feePct = 0.90; // ~0.4% buy + 0.4% sell + SEBON + DP
-    const afterFeePct = grossPnlPct - feePct;
-    const netPnlPct = +(afterFeePct > 0 ? afterFeePct * (1 - 0.075) : afterFeePct).toFixed(2);
+    const { netReturnPct } = calculateNepseNetReturn(buyPx, ltp, Math.max(buyPx * 100, 100_000), 0.05);
+    const netPnlPct = Number.isFinite(netReturnPct) ? netReturnPct : grossPnlPct;
     let positionCall = `🟡 HOLD (Hard SL Rs. ${fmt(stopPrice, 1)})`;
     if (verdictCode === 'AVOID_DUMP_TRAP') {
       positionCall = '🔴 EXIT NOW — Institutional Distribution / Trap Active';
@@ -983,7 +983,7 @@ export function formatStockDeepAnalysisTelegramHtml(a) {
     const netSign = up.netPnlPct >= 0 ? '+' : '';
     const srcTag = up.source === 'tracked' ? 'Tracked @ ' : 'Buy ';
     lines.push(
-      `💼 <b>YOUR POSITION (${srcTag}Rs. ${fmt(up.buyPrice, 1)}):</b> Net P&amp;L <b>${netSign}${fmt(up.netPnlPct, 2)}%</b> <i>(after fees + 7.5% CGT)</i>`,
+      `💼 <b>YOUR POSITION (${srcTag}Rs. ${fmt(up.buyPrice, 1)}):</b> Net P&amp;L <b>${netSign}${fmt(up.netPnlPct, 2)}%</b> <i>(after fees + 5% CGT)</i>`,
       `• <b>Call:</b> ${escapeAnalyzeHtml(up.positionCall)}`,
     );
   }
