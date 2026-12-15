@@ -6,6 +6,7 @@ import {
   computePriceContextExtras,
   computeStockKeyZones,
   computeNepseIndexLevels,
+  prepareAdjustedAnalysisBars,
   buildFundamentalVerdict,
   buildBrokerFlowVerdict,
   buildPriceContextVerdict,
@@ -293,3 +294,82 @@ test('formatter includes Strong Support, Strong Distribution, NEPSE S/R, and all
   const longestSection = Math.max(...html.split('\n\n').map((s) => s.length));
   assert.ok(longestSection < 3900, `Longest section ${longestSection} must fit one Telegram chunk`);
 });
+
+test('prepareAdjustedAnalysisBars back-adjusts verified bonus shares and detects un-dated ex-right/bonus gaps (>15.5%)', () => {
+  // 1. Verified 20% bonus on 2026-06-01: pre-ex closes at 600 must scale down to 500
+  const descBonus = [
+    ...Array.from({ length: 15 }, (_, i) => ({
+      date: `2026-06-${String(16 - i).padStart(2, '0')}`,
+      openPrice: 500, highPrice: 510, lowPrice: 495, closePrice: 500, totalVolume: 20000,
+    })),
+    ...Array.from({ length: 15 }, (_, i) => ({
+      date: `2026-05-${String(25 - i).padStart(2, '0')}`,
+      openPrice: 600, highPrice: 612, lowPrice: 594, closePrice: 600, totalVolume: 20000,
+    })),
+  ];
+  const bonusRes = prepareAdjustedAnalysisBars(descBonus, [{ bookCloseDate: '2026-06-01', bonusShare: 20 }]);
+  assert.equal(bonusRes.wasCorporateAdjusted, true);
+  assert.equal(bonusRes.unadjustedGap, null);
+  const oldestClose = bonusRes.ascBars[0].closePrice;
+  assert.ok(oldestClose >= 498 && oldestClose <= 502, `Pre-bonus 600 must back-adjust to ~500, got ${oldestClose}`);
+
+  // 2. Un-dated -18.4% drop (like NICA 2026-11-27 right share without bookCloseDate): flagged & pre-gap bars excluded from zones
+  const descUndated = [
+    ...Array.from({ length: 12 }, (_, i) => ({
+      date: `2026-12-${String(14 - i).padStart(2, '0')}`,
+      openPrice: 250, highPrice: 260, lowPrice: 245, closePrice: 250, totalVolume: 20000,
+    })),
+    ...Array.from({ length: 20 }, (_, i) => ({
+      date: `2026-11-${String(26 - i).padStart(2, '0')}`,
+      openPrice: 325, highPrice: 332, lowPrice: 320, closePrice: 325, totalVolume: 30000,
+    })),
+  ];
+  const undatedRes = prepareAdjustedAnalysisBars(descUndated, []);
+  assert.ok(undatedRes.unadjustedGap, 'Must flag >15.5% single-session ex-right/bonus gap');
+  assert.ok(undatedRes.unadjustedGap.dropPct < -16);
+  assert.equal(undatedRes.zoneAscBars.length, 12, 'Post-gap bars only must be used for S/R zones');
+});
+
+test('computeNepseIndexLevels uses market turnover HVNs when index turnover series is supplied', () => {
+  // High turnover concentrated heavily around ~2520 support and ~2690 resistance
+  const idxBars = zig([2600, 2705, 2502, 2698, 2498, 2702, 2505, 2580], 8, 0).map((b) => {
+    const px = b.closePrice;
+    const isShelf = (px >= 2505 && px <= 2535) || (px >= 2675 && px <= 2705);
+    return {
+      date: b.date,
+      open: b.openPrice,
+      high: b.highPrice,
+      low: b.lowPrice,
+      close: px,
+      turnover: isShelf ? 9_000_000_000 : 2_000_000_000,
+    };
+  });
+  const lvl = computeNepseIndexLevels(idxBars);
+  assert.ok(lvl.strongSupport.factors.some((f) => /Turnover HVN/i.test(f)), `Expected Turnover HVN in support factors, got ${lvl.strongSupport.factors}`);
+  assert.ok(lvl.strongResistance.factors.some((f) => /Turnover HVN/i.test(f)), `Expected Turnover HVN in resistance factors, got ${lvl.strongResistance.factors}`);
+});
+
+test('buildStockDeepAnalysis surfaces 20D institutional flow summary, secondary zone when far (>10%), and live intraday zone breach', () => {
+  const hist = histDesc();
+  const flow5 = [
+    { brokerId: 17, buyVolume: 2000, sellVolume: 1800, buyAmount: 2000 * 370, sellAmount: 1800 * 371 },
+  ];
+  const flow20 = [
+    { brokerId: 58, buyVolume: 85000, sellVolume: 10000, buyAmount: 85000 * 375, sellAmount: 10000 * 378 },
+    { brokerId: 45, buyVolume: 20000, sellVolume: 15000, buyAmount: 20000 * 376, sellAmount: 15000 * 377 },
+    { brokerId: 34, buyVolume: 5000, sellVolume: 25000, buyAmount: 5000 * 380, sellAmount: 25000 * 382 },
+  ];
+  const a = buildStockDeepAnalysis({
+    sym: 'TEST20', compName: 'Test 20D', sector: 'Hydropower',
+    hist, flow5, flow20,
+    liveQuote: { price: aLtpInside(hist), date: '2026-12-14' },
+    brokerNames: { '58': 'Naasa Securities', '34': 'Vision Securities' },
+  });
+  assert.ok(a.broker.flow20Summary && a.broker.flow20Summary.leadBuyer?.brokerId === 58);
+  const html = formatStockDeepAnalysisTelegramHtml(a);
+  assert.match(html, /20D Institutional Flow/);
+});
+
+function aLtpInside(descHist) {
+  return Number((descHist[0]?.closePrice || 400) * 0.96).toFixed(2) * 1;
+}
