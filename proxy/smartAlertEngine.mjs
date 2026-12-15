@@ -58,6 +58,7 @@ import {
 } from './institutionalAlertEngine.mjs';
 import { auditAntiDematDumpGuard, db as sqliteDb } from './db/ledgerStore.js';
 import { pool, query, ensurePushTokensTable } from './db.mjs';
+import { uploadSystemJsonToR2, downloadSystemJsonFromR2 } from './utils/cloudFloorsheetVault.mjs';
 
 export {
   evaluateInstitutionalAlert,
@@ -180,6 +181,45 @@ let broker58AlertStateMap = loadJson(B58_STATE_FILE, {});
 const B58_COOLDOWN_MS = 120 * 60 * 1000; // 120 minutes cooldown per symbol
 // History log: array of triggered alerts
 let alertHistory = loadJson(HISTORY_FILE, []);
+const TRACKED_HOLDINGS_R2_KEY = 'system/tracked_user_holdings.json';
+
+async function syncTrackedHoldingsToR2() {
+  if (process.env.NODE_ENV === 'test' || process.env.SUPPRESS_TEST_ALERTS === 'true') return;
+  try {
+    const activeHoldings = alertHistory.filter(
+      (a) => a && a.isUserHolding && (a.status === 'ACTIVE' || a.status === 'ACTIVE_T2') && !String(a.symbol || '').startsWith('TEST_')
+    );
+    await uploadSystemJsonToR2(TRACKED_HOLDINGS_R2_KEY, {
+      updatedAt: new Date().toISOString(),
+      holdings: activeHoldings,
+    });
+  } catch (_) {}
+}
+
+if (process.env.NODE_ENV !== 'test' && process.env.SUPPRESS_TEST_ALERTS !== 'true') {
+  downloadSystemJsonFromR2(TRACKED_HOLDINGS_R2_KEY)
+    .then((res) => {
+      const list = Array.isArray(res?.data?.holdings) ? res.data.holdings : [];
+      if (list.length === 0) return;
+      let merged = false;
+      for (const h of list) {
+        if (!h?.symbol || String(h.symbol).startsWith('TEST_')) continue;
+        const owner = String(h.ownerId || 'admin');
+        const exists = alertHistory.some(
+          (a) => a.symbol === h.symbol && String(a.ownerId || 'admin') === owner && (a.status === 'ACTIVE' || a.status === 'ACTIVE_T2')
+        );
+        if (!exists) {
+          alertHistory.push(h);
+          merged = true;
+        }
+      }
+      if (merged) {
+        saveJson(HISTORY_FILE, alertHistory);
+        console.log(`[SmartAlertEngine] Restored ${list.length} tracked holding(s) from R2 cloud backup.`);
+      }
+    })
+    .catch(() => {});
+}
 // Push Tokens: array of { token, platform, registeredAt, lastActiveAt }
 // Synchronously seed from TOKENS_FILE, STATE_FILE (_lastActivePushToken), SQLite push_tokens, and FCM_REGISTERED_TOKENS
 function seedPushTokensSync() {
@@ -564,11 +604,18 @@ export function broadcastAlert(alertPayload) {
     } else if (alertPayload.type === 'PROFIT_BOOKING' || alertPayload.type === 'STOP_LOSS_WARNING') {
       sendTelegramExitAlert({
         symbol: alertPayload.symbol,
-        type: alertPayload.type === 'PROFIT_BOOKING' ? 'TARGET_REACHED' : 'STOP_LOSS_HIT',
+        type: alertPayload.type === 'PROFIT_BOOKING'
+          ? (alertPayload.targetLevel === 2 ? 'TARGET_2_REACHED' : 'TARGET_REACHED')
+          : 'STOP_LOSS_HIT',
+        targetLevel: alertPayload.targetLevel || 1,
         ltp: alertPayload.ltp,
         entryPrice: alertPayload.entryPrice || alertPayload.ltp,
         targetPrice: alertPayload.target1 || alertPayload.targetPrice,
+        target2: alertPayload.target2,
+        raisedStopLoss: alertPayload.raisedStopLoss,
         stopLoss: alertPayload.stopLoss,
+        kitta: alertPayload.kitta || 100,
+        isT2Cleared: alertPayload.isT2Cleared !== undefined ? Boolean(alertPayload.isT2Cleared) : true,
         reason: alertPayload.body
       }).catch(err => {
         console.warn('[SmartAlertEngine] Telegram exit alert dispatch warning:', err.message);
@@ -1709,8 +1756,9 @@ export async function runMarketAlertScanCycle({
         const t2 = Number(alert.target2 || 0);
 
         const entryTime = new Date(alert.triggeredAt || Date.now()).getTime();
-        const daysHeld = Math.floor((Date.now() - entryTime) / (24 * 60 * 60 * 1000));
-        const isT2Cleared = Boolean(alert.isUserHolding) || daysHeld >= 2;
+        const daysHeld = Math.max(0, Math.floor((Date.now() - entryTime) / (24 * 60 * 60 * 1000)));
+        const explicitSettled = alert.isSettled === true || alert.t2Cleared === true;
+        const isT2Cleared = explicitSettled || daysHeld >= 2;
 
         if (sl > 0 && currentLtp <= sl) {
           alert.status = 'STOPPED_OUT';
@@ -1726,6 +1774,7 @@ export async function runMarketAlertScanCycle({
               category: 'pro',
               isUserHolding: true,
               isPortfolioTracked: true,
+              skipTelegram: true,
               symbol: alert.symbol,
               ltp: currentLtp,
               entryPrice: alert.ltp,
@@ -1764,6 +1813,7 @@ export async function runMarketAlertScanCycle({
               id: `t2_${alert.symbol}_${Date.now()}`,
               type: 'PROFIT_BOOKING',
               category: 'pro',
+              skipTelegram: true,
               targetLevel: 2,
               symbol: alert.symbol,
               ltp: currentLtp,
@@ -1811,6 +1861,7 @@ export async function runMarketAlertScanCycle({
               id: `t1_${alert.symbol}_${Date.now()}`,
               type: 'PROFIT_BOOKING',
               category: 'pro',
+              skipTelegram: true,
               targetLevel: 1,
               symbol: alert.symbol,
               ltp: currentLtp,
@@ -3292,7 +3343,7 @@ export function getSmartAlertSystemStatus() {
 /**
  * Register personal user holding to be actively monitored for Stop-Loss and Target alerts on Telegram
  */
-export function trackCustomHolding({ symbol, buyPrice, currentPrice, stopLoss, target1, target2, kitta = 100, ltp, ownerId = 'admin' } = {}) {
+export function trackCustomHolding({ symbol, buyPrice, currentPrice, stopLoss, target1, target2, kitta = 100, ltp, ownerId = 'admin', buyDate = null, isSettled = undefined, t2Cleared = undefined } = {}) {
   const sym = String(symbol || '').toUpperCase().trim();
   if (!sym) return null;
   const resolvedOwner = String(ownerId || 'admin').trim() || 'admin';
@@ -3302,6 +3353,10 @@ export function trackCustomHolding({ symbol, buyPrice, currentPrice, stopLoss, t
   const t1 = Number(target1 || (buy > 0 ? (buy * 1.08).toFixed(1) : (cur > 0 ? (cur * 1.08).toFixed(1) : 0))); // +8.0% pre-circuit
   const t2 = Number(target2 || (buy > 0 ? (buy * 1.145).toFixed(1) : (cur > 0 ? (cur * 1.145).toFixed(1) : 0))); // +14.5% near +15% circuit ceiling
   const qty = Number(kitta || 100);
+  const parsedTriggeredAt = (buyDate && /^\d{4}-\d{2}-\d{2}/.test(String(buyDate).trim()))
+    ? new Date(`${String(buyDate).trim().slice(0, 10)}T09:15:00Z`).toISOString()
+    : new Date().toISOString();
+  const explicitSettledFlag = isSettled !== undefined ? Boolean(isSettled) : (t2Cleared !== undefined ? Boolean(t2Cleared) : undefined);
 
   // Clear out existing active records ONLY for the same owner & symbol (multi-user isolation)
   alertHistory = alertHistory.filter(a => {
@@ -3316,17 +3371,20 @@ export function trackCustomHolding({ symbol, buyPrice, currentPrice, stopLoss, t
     buyPrice: buy,
     currentPrice: cur > 0 ? cur : buy,
     ltp: cur > 0 ? cur : buy,
-    triggeredAt: new Date().toISOString(),
+    triggeredAt: parsedTriggeredAt,
     stopLoss: sl,
     target1: t1,
     target2: t2,
     kitta: qty,
     status: 'ACTIVE',
-    isUserHolding: true
+    isUserHolding: true,
+    ...(explicitSettledFlag !== undefined ? { isSettled: explicitSettledFlag } : {}),
+    ...(buyDate ? { buyDate: String(buyDate).trim().slice(0, 10) } : {}),
   };
 
   alertHistory.unshift(alertItem);
   saveJson(HISTORY_FILE, alertHistory);
+  syncTrackedHoldingsToR2().catch(() => {});
   console.log(`[SmartAlertEngine] 📋 Holding registered for active monitoring (${resolvedOwner}): ${sym} (Buy: Rs. ${buy}, LTP: Rs. ${cur}, SL: Rs. ${sl}, T1: Rs. ${t1}, T2: Rs. ${t2}, Kitta: ${qty})`);
   return alertItem;
 }
@@ -3351,6 +3409,7 @@ export function untrackCustomHolding(symbol, ownerId = null) {
   });
   if (removed) {
     saveJson(HISTORY_FILE, alertHistory);
+    syncTrackedHoldingsToR2().catch(() => {});
     console.log(`[SmartAlertEngine] 🗑️ Untracked user holding: ${sym}`);
   }
   return removed;

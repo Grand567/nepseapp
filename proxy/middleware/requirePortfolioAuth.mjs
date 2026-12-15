@@ -71,22 +71,29 @@ export function requirePortfolioAuth(req, res, next) {
 
   // 3. Check Firebase ID token (3 dot-separated JWT segments)
   if (typeof providedKey === 'string' && providedKey.split('.').length === 3) {
-    try {
-      import('firebase-admin/auth')
-        .then(({ getAuth }) => getAuth().verifyIdToken(providedKey))
-        .then((decoded) => {
-          if (decoded && decoded.uid) {
-            req.user = decoded;
-            req.portfolioOwnerId = String(decoded.uid);
-            return next();
-          }
-          return res.status(403).json({ success: false, error: 'Forbidden: Invalid portfolio token.' });
-        })
-        .catch(() => {
-          return res.status(403).json({ success: false, error: 'Forbidden: Invalid portfolio token.' });
-        });
-      return;
-    } catch (_) {}
+    import('../syncRouter.mjs')
+      .then(({ verifyFirebaseIdToken }) => verifyFirebaseIdToken(providedKey))
+      .then((fbClaims) => {
+        if (fbClaims && (fbClaims.sub || fbClaims.uid)) {
+          req.user = fbClaims;
+          req.portfolioOwnerId = String(fbClaims.sub || fbClaims.uid);
+          return next();
+        }
+        return import('firebase-admin/auth')
+          .then(({ getAuth }) => getAuth().verifyIdToken(providedKey))
+          .then((decoded) => {
+            if (decoded && decoded.uid) {
+              req.user = decoded;
+              req.portfolioOwnerId = String(decoded.uid);
+              return next();
+            }
+            return res.status(403).json({ success: false, error: 'Forbidden: Invalid portfolio token.' });
+          });
+      })
+      .catch(() => {
+        return res.status(403).json({ success: false, error: 'Forbidden: Invalid portfolio token.' });
+      });
+    return;
   }
 
   return res.status(403).json({
