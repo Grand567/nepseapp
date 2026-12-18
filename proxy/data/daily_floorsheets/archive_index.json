@@ -1,5 +1,17 @@
 [
   {
+    "date": "2026-12-18",
+    "tradeCount": 29992,
+    "symbolCount": 360,
+    "ingestedCount": 29992,
+    "totalVolume": 7234226,
+    "totalTurnover": 2854977503,
+    "jsonFileSizeKb": 15367.9,
+    "gzFileSizeKb": 1784.2,
+    "savedAt": "2026-12-18T09:32:40.499Z",
+    "status": "COMPLETE"
+  },
+  {
     "date": "2026-12-17",
     "tradeCount": 29314,
     "symbolCount": 351,
