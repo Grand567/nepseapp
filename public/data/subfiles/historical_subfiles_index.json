@@ -1,88 +1,88 @@
 {
   "file_type": "HISTORICAL_SUBFILES_INDEX",
   "version": "1.0",
-  "compiled_at": "2026-12-17T09:32:43.471Z",
+  "compiled_at": "2026-12-18T09:32:57.874Z",
   "total_subfiles": 5,
   "calendar_regime": "Monday–Friday Trading Week (Saturday & Sunday Closed)",
   "available_sessions": [
+    "2026-12-18",
     "2026-12-17",
     "2026-12-16",
     "2026-12-15",
-    "2026-12-14",
-    "2026-12-11"
+    "2026-12-14"
   ],
   "subfiles": [
     {
       "day_offset": 1,
-      "session_date": "2026-12-17",
-      "bs_date": "2083-09-02",
-      "day_of_week": "Thursday",
+      "session_date": "2026-12-18",
+      "bs_date": "2083-09-03",
+      "day_of_week": "Friday",
       "total_scrips": 296,
-      "file_raw_kb": 1154,
-      "file_gz_kb": 149.4,
+      "file_raw_kb": 1151.4,
+      "file_gz_kb": 149.9,
       "file_path": "/home/runner/work/Drabyashree-Nepse-Hub/Drabyashree-Nepse-Hub/proxy/data/subfiles/historical_day_1.json",
       "file_gz_path": "/home/runner/work/Drabyashree-Nepse-Hub/Drabyashree-Nepse-Hub/proxy/data/subfiles/historical_day_1.json.gz"
     },
     {
       "day_offset": 2,
-      "session_date": "2026-12-16",
-      "bs_date": "2083-09-01",
-      "day_of_week": "Wednesday",
-      "total_scrips": 293,
-      "file_raw_kb": 1143.8,
-      "file_gz_kb": 148.3,
+      "session_date": "2026-12-17",
+      "bs_date": "2083-09-02",
+      "day_of_week": "Thursday",
+      "total_scrips": 296,
+      "file_raw_kb": 1152.9,
+      "file_gz_kb": 149.7,
       "file_path": "/home/runner/work/Drabyashree-Nepse-Hub/Drabyashree-Nepse-Hub/proxy/data/subfiles/historical_day_2.json",
       "file_gz_path": "/home/runner/work/Drabyashree-Nepse-Hub/Drabyashree-Nepse-Hub/proxy/data/subfiles/historical_day_2.json.gz"
     },
     {
       "day_offset": 3,
-      "session_date": "2026-12-15",
-      "bs_date": "2083-08-29",
-      "day_of_week": "Tuesday",
-      "total_scrips": 296,
-      "file_raw_kb": 1153.8,
-      "file_gz_kb": 149.8,
+      "session_date": "2026-12-16",
+      "bs_date": "2083-09-01",
+      "day_of_week": "Wednesday",
+      "total_scrips": 293,
+      "file_raw_kb": 1142.7,
+      "file_gz_kb": 148.2,
       "file_path": "/home/runner/work/Drabyashree-Nepse-Hub/Drabyashree-Nepse-Hub/proxy/data/subfiles/historical_day_3.json",
       "file_gz_path": "/home/runner/work/Drabyashree-Nepse-Hub/Drabyashree-Nepse-Hub/proxy/data/subfiles/historical_day_3.json.gz"
     },
     {
       "day_offset": 4,
-      "session_date": "2026-12-14",
-      "bs_date": "2083-08-28",
-      "day_of_week": "Monday",
-      "total_scrips": 294,
-      "file_raw_kb": 1149.7,
-      "file_gz_kb": 150.2,
+      "session_date": "2026-12-15",
+      "bs_date": "2083-08-29",
+      "day_of_week": "Tuesday",
+      "total_scrips": 296,
+      "file_raw_kb": 1152.7,
+      "file_gz_kb": 149.7,
       "file_path": "/home/runner/work/Drabyashree-Nepse-Hub/Drabyashree-Nepse-Hub/proxy/data/subfiles/historical_day_4.json",
       "file_gz_path": "/home/runner/work/Drabyashree-Nepse-Hub/Drabyashree-Nepse-Hub/proxy/data/subfiles/historical_day_4.json.gz"
     },
     {
       "day_offset": 5,
-      "session_date": "2026-12-11",
-      "bs_date": "2083-08-25",
-      "day_of_week": "Friday",
+      "session_date": "2026-12-14",
+      "bs_date": "2083-08-28",
+      "day_of_week": "Monday",
       "total_scrips": 294,
-      "file_raw_kb": 1146.8,
-      "file_gz_kb": 149.3,
+      "file_raw_kb": 1148.9,
+      "file_gz_kb": 151,
       "file_path": "/home/runner/work/Drabyashree-Nepse-Hub/Drabyashree-Nepse-Hub/proxy/data/subfiles/historical_day_5.json",
       "file_gz_path": "/home/runner/work/Drabyashree-Nepse-Hub/Drabyashree-Nepse-Hub/proxy/data/subfiles/historical_day_5.json.gz"
     }
   ],
   "days_quick_map": {
-    "1D": "2026-12-17",
-    "2D": "2026-12-16",
-    "3D": "2026-12-15",
-    "4D": "2026-12-14",
-    "5D": "2026-12-11",
+    "1D": "2026-12-18",
+    "2D": "2026-12-17",
+    "3D": "2026-12-16",
+    "4D": "2026-12-15",
+    "5D": "2026-12-14",
     "5D_cumulative_context": {
-      "start_date": "2026-12-11",
-      "end_date": "2026-12-17",
+      "start_date": "2026-12-14",
+      "end_date": "2026-12-18",
       "sessions": [
+        "2026-12-18",
         "2026-12-17",
         "2026-12-16",
         "2026-12-15",
-        "2026-12-14",
-        "2026-12-11"
+        "2026-12-14"
       ]
     }
   }
