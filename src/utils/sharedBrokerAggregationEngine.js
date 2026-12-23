@@ -1150,7 +1150,7 @@ export function aggregateBrokerMicrostructure(params = {}) {
     bcr3NetPct,
     bcr5NetPct,
     scr3NetPct,
-    grossBuyConcentrationPct: bcr5BuyPct,
+    grossBuyConcentrationPct: bcr3BuyPct,
     grossSellConcentrationPct: scr3SellPct,
     topBuyerBrokers: sortedBuyers.slice(0, 5),
     topGrossBuyers: sortedBuyers.slice(0, 5),

@@ -899,22 +899,50 @@ function BeginnerConfidenceCard({
     check2Border = 'rgba(56, 189, 248, 0.25)';
   } else {
     const cardOrderFlowVeto = evaluateOrderFlowVeto(realBrokerAnalysis, d);
-    // Only evaluate Distribution/Trap if there is genuine sell dominance and activity
+
+    // Harmonize with BrokerSmartMoneyCard gauge: prefer Top-5 NET flow when available,
+    // falling back to matched Top-3 gross concentration only when net broker lists are absent.
+    const netAccList = Array.isArray(realBrokerAnalysis?.topNetAccumulators)
+      ? realBrokerAnalysis.topNetAccumulators
+      : (Array.isArray(realBrokerAnalysis?.topAccumulators) ? realBrokerAnalysis.topAccumulators : []);
+    const netDistList = Array.isArray(realBrokerAnalysis?.topNetDistributors)
+      ? realBrokerAnalysis.topNetDistributors
+      : (Array.isArray(realBrokerAnalysis?.topDistributors) ? realBrokerAnalysis.topDistributors : []);
+
+    const getBrokerNetQty = (b) => {
+      const explicitNet = Number(b?.netQty ?? b?.netVolume);
+      if (Number.isFinite(explicitNet) && explicitNet !== 0) return explicitNet;
+      return Number(b?.buyQty ?? b?.buyVol ?? 0) - Number(b?.sellQty ?? b?.sellVol ?? 0);
+    };
+
+    const top5NetBuyVol = netAccList
+      .slice(0, 5)
+      .reduce((sum, b) => sum + Math.max(0, getBrokerNetQty(b)), 0);
+    const top5NetSellVol = netDistList
+      .slice(0, 5)
+      .reduce((sum, b) => sum + Math.abs(Math.min(0, getBrokerNetQty(b))), 0);
+    const totalTop5NetFlow = top5NetBuyVol + top5NetSellVol;
+    const hasNetFlowGauge = totalTop5NetFlow > 0;
+
+    const totalMatchedGross = grossBuyPct + grossSellPct;
+    const accumulationPressurePct = hasNetFlowGauge
+      ? Math.round((top5NetBuyVol / totalTop5NetFlow) * 100)
+      : (totalMatchedGross > 0 ? Math.round((grossBuyPct / totalMatchedGross) * 100) : 50);
+
+    const isSellDominant = grossSellPct > grossBuyPct;
+    const isPhaseDistributionFlag = currentPhase === 'DISTRIBUTION_DANGER' || currentPhase === 'BULL_TRAP';
+
+    // Only classify as hard Distribution when vetoed or when selling genuinely exceeds buying
     const isDistributionOrTrap = Boolean(
       cardOrderFlowVeto.isVetoed ||
-      currentPhase === 'DISTRIBUTION_DANGER' ||
-      currentPhase === 'BULL_TRAP' ||
-      (realBrokerAnalysis?.adSignal === 'Distribution' && grossSellPct >= 35 && grossSellPct > grossBuyPct) ||
-      (grossSellPct >= 38 && grossSellPct > grossBuyPct && nbar != null && nbar <= 0.85) ||
-      (grossSellPct >= 35 && nbar != null && nbar <= 0.70)
+      (isSellDominant && isPhaseDistributionFlag) ||
+      (realBrokerAnalysis?.adSignal === 'Distribution' && grossSellPct >= 35 && isSellDominant) ||
+      (grossSellPct >= 38 && isSellDominant && nbar != null && nbar <= 0.85) ||
+      (grossSellPct >= 35 && isSellDominant && nbar != null && nbar <= 0.70)
     );
 
-    // Harmonize with BrokerSmartMoneyCard gauge: Accumulation requires >= 62% net dominance or strong buy-tilt
-    const totalTop5 = grossBuyPct + grossSellPct;
-    const accumulationPressurePct = totalTop5 > 0 ? Math.round((grossBuyPct / totalTop5) * 100) : 50;
-
     const isStrongAccumulation = Boolean(
-      !isDistributionOrTrap && (
+      !isDistributionOrTrap && !isPhaseDistributionFlag && (
         accumulationPressurePct >= 62 ||
         (grossBuyPct >= 42 && grossBuyPct > grossSellPct * 1.3 && nbar != null && nbar >= 1.2) ||
         currentPhase === 'ACTIVE_MARKUP'
@@ -927,15 +955,26 @@ function BeginnerConfidenceCard({
       (grossSellPct >= 42 && grossSellPct > grossBuyPct * 1.3 && nbar != null && nbar <= 0.8)
     );
 
+    const flowBasisLabel = hasNetFlowGauge
+      ? `Net Top-5 flow: ${accumulationPressurePct}% accumulation vs ${100 - accumulationPressurePct}% distribution`
+      : `Top 3 broker concentration: ${grossBuyPct.toFixed(1)}% buy vs ${grossSellPct.toFixed(1)}% sell`;
+
     if (isStrongDistribution) {
-      const cardOrderFlowVeto = evaluateOrderFlowVeto(realBrokerAnalysis, d);
       check2Badge = cardOrderFlowVeto.isVetoed ? '🚨 Order Flow Veto: Whale Dump' : '🚨 Big Players Selling (Distribution Warning)';
       check2Desc = cardOrderFlowVeto.isVetoed
         ? `Order Flow Veto: ${cardOrderFlowVeto.reason}. Heavy institutional selling overrides all accumulation patterns.`
-        : `Caution: Top selling brokers account for ${grossSellPct.toFixed(1)}% of volume (vs ${grossBuyPct.toFixed(1)}% buy). Big players are offloading inventory.`;
+        : isSellDominant
+          ? `Caution: Top selling brokers account for ${grossSellPct.toFixed(1)}% of volume (vs ${grossBuyPct.toFixed(1)}% buy). Big players are offloading inventory.`
+          : `Caution: ${flowBasisLabel} indicates net distribution pressure even though gross buy concentration (${grossBuyPct.toFixed(1)}%) is higher than sell (${grossSellPct.toFixed(1)}%).`;
       check2Color = '#f43f5e';
       check2Bg = 'rgba(244, 63, 94, 0.12)';
       check2Border = 'rgba(244, 63, 94, 0.35)';
+    } else if (isPhaseDistributionFlag) {
+      check2Badge = '⚠️ Mixed Flow (Distribution Caution)';
+      check2Desc = `${flowBasisLabel}. A ${currentPhase === 'BULL_TRAP' ? 'bull-trap' : 'distribution'} caution signal is active despite balanced or higher gross buying (${grossBuyPct.toFixed(1)}% buy vs ${grossSellPct.toFixed(1)}% sell).`;
+      check2Color = '#f59e0b';
+      check2Bg = 'rgba(245, 158, 11, 0.10)';
+      check2Border = 'rgba(245, 158, 11, 0.30)';
     } else if (isStrongAccumulation) {
       check2Badge = '🟢 Big Players Accumulating';
       check2Desc = `${cohortLabel} absorbed ${grossBuyPct.toFixed(1)}% of buy volume vs ${grossSellPct.toFixed(1)}% sell concentration${whaleVwap ? ` at Big Broker VWAP of Rs. ${whaleVwap}` : ''}.`;
@@ -944,7 +983,7 @@ function BeginnerConfidenceCard({
       check2Border = 'rgba(16, 185, 129, 0.25)';
     } else {
       check2Badge = '⚖️ Balanced Two-Way Rotation';
-      check2Desc = `Top 5 broker flow is in equilibrium (${grossBuyPct.toFixed(1)}% buy vs ${grossSellPct.toFixed(1)}% sell). Two-way inventory rotation without directional cornering.`;
+      check2Desc = `${flowBasisLabel}. Two-way inventory rotation without directional cornering.`;
       check2Color = '#94a3b8';
       check2Bg = 'rgba(148, 163, 184, 0.06)';
       check2Border = 'rgba(148, 163, 184, 0.2)';
