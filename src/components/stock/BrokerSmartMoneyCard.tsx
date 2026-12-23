@@ -1065,7 +1065,7 @@ function BrokerSmartMoneyCardInner({
         {/* Total Shares Held Till Now */}
         <div className="bg-slate-900/80 border border-emerald-500/30 rounded-xl p-3">
           <div className="text-[11px] uppercase tracking-wider text-emerald-400 font-semibold">
-            {timeframe === 'ALL' ? 'Total Locked (All-Time)' : `Top Buyers Net Flow (${timeframe})`}
+            {timeframe === 'ALL' ? 'Total Locked (All-Time)' : `All Net Buyers (${timeframe})`}
           </div>
           <div className="text-base md:text-lg font-bold font-mono text-emerald-400 mt-1">
             +{formatInt(summaryMetrics.totalSharesHeldTillNow)} kitta
@@ -1265,25 +1265,25 @@ function BrokerSmartMoneyCardInner({
                       <span className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
                         {b.anomalyScore}x Share
                       </span>
-                      <span
-                        className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border ${
-                          b.buyTradesCount > 0 && b.footprintType === 'INSTITUTIONAL'
-                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                            : b.buyTradesCount > 0 && b.footprintType === 'HNI_MIX'
-                            ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
-                            : 'bg-slate-800 text-slate-400 border-slate-700'
-                        }`}
-                      >
-                        {b.buyTradesCount > 0 && b.avgBuyTicketKitta > 0 ? `${b.avgBuyTicketKitta} kitta/tx` : '—'} (
-                        {b.buyTradesCount <= 0
-                          ? '—'
-                          : b.footprintType === 'INSTITUTIONAL'
-                          ? 'Inst.'
-                          : b.footprintType === 'HNI_MIX'
-                          ? 'HNI'
-                          : 'Retail'}
-                        )
-                      </span>
+                      {b.buyTradesCount > 0 && b.avgBuyTicketKitta > 0 && (
+                        <span
+                          className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border ${
+                            b.footprintType === 'INSTITUTIONAL'
+                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                              : b.footprintType === 'HNI_MIX'
+                              ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                              : 'bg-slate-800 text-slate-400 border-slate-700'
+                          }`}
+                        >
+                          {b.avgBuyTicketKitta} kitta/tx (
+                          {b.footprintType === 'INSTITUTIONAL'
+                            ? 'Inst.'
+                            : b.footprintType === 'HNI_MIX'
+                            ? 'HNI'
+                            : 'Retail'}
+                          )
+                        </span>
+                      )}
                     </div>
                     <div className="text-[11px] text-slate-400 font-mono">
                       Buy: {formatInt(b.buyVolume)} &bull; Sell: {formatInt(b.sellVolume)} &bull; Buy VWAP:{' '}

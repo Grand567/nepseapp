@@ -368,8 +368,10 @@ export const SignalTrackRecord = ({ symbol, livePrice = null, allStocks = [] }) 
           }}>
             {closedCount > 0 ? `${winRate.toFixed(1)}%` : (openCount > 0 ? 'Active Setup' : '—')}
           </div>
-          <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
-            {closedCount > 0 ? `${closedCount} resolved` : (openCount > 0 ? `${openCount} trade in progress` : 'No Track Record')}
+          <div style={{ fontSize: 11, color: closedCount > 0 && closedCount < 5 ? '#fbbf24' : '#64748b', marginTop: 2 }}>
+            {closedCount > 0
+              ? (closedCount < 5 ? `${closedCount} resolved • Low Sample (N<5)` : `${closedCount} resolved`)
+              : (openCount > 0 ? `${openCount} trade in progress` : 'No Track Record')}
           </div>
         </div>
 
@@ -413,11 +415,13 @@ export const SignalTrackRecord = ({ symbol, livePrice = null, allStocks = [] }) 
             marginTop: 2
           }}>
             {closedCount > 0 && profitFactor != null && !isNaN(profitFactor)
-              ? (profitFactor === Infinity ? '>99x' : `${profitFactor.toFixed(2)}x`)
+              ? (closedCount < 5 && profitFactor === Infinity
+                  ? `N/A (N=${closedCount})`
+                  : (profitFactor === Infinity ? '>99x' : `${profitFactor.toFixed(2)}x`))
               : '0.00x'}
           </div>
-          <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
-            Gains vs Losses
+          <div style={{ fontSize: 11, color: closedCount > 0 && closedCount < 5 ? '#fbbf24' : '#64748b', marginTop: 2 }}>
+            {closedCount > 0 && closedCount < 5 ? 'Low Sample (Needs ≥5)' : 'Gains vs Losses'}
           </div>
         </div>
 

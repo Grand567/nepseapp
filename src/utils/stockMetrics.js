@@ -117,15 +117,27 @@ export function calculateStockMetrics(stock = {}, priceHistory = []) {
   const avg120dAdj = avg120d !== null ? Number((avg120d * adjFactor).toFixed(1)) : null;
   const avg180dAdj = avg180d !== null ? Number((avg180d * adjFactor).toFixed(1)) : null;
 
-  // 52-Week High & Low
+  // 52-Week High & Low — always reconcile cached metadata with actual 52W intraday highs/lows
   let high52w = Number(s.high52w || s.high52 || 0);
   let low52w = Number(s.low52w || s.low52 || 0);
 
-  if ((!high52w || !low52w) && closes.length > 0) {
-    const closes250 = closes.slice(0, 250);
-    if (!high52w && closes250.length > 0) high52w = Math.max(...closes250);
-    if (!low52w && closes250.length > 0) low52w = Math.min(...closes250);
+  if (history.length > 0) {
+    const window52w = history.slice(0, 260);
+    const highs52 = window52w.map(h => Number(h.high || h.close || h.ltp || 0)).filter(v => v > 0);
+    const lows52 = window52w.map(h => Number(h.low || h.close || h.ltp || 0)).filter(v => v > 0);
+    if (highs52.length > 0) {
+      const histHigh52 = Math.max(...highs52);
+      high52w = high52w > 0 ? Math.max(high52w, histHigh52) : histHigh52;
+    }
+    if (lows52.length > 0) {
+      const histLow52 = Math.min(...lows52);
+      low52w = low52w > 0 ? Math.min(low52w, histLow52) : histLow52;
+    }
   }
+  const todayHighVal = Number(s.high || 0);
+  const todayLowVal = Number(s.low || 0);
+  if (todayHighVal > 0 && (!high52w || todayHighVal > high52w)) high52w = todayHighVal;
+  if (todayLowVal > 0 && (!low52w || todayLowVal < low52w)) low52w = todayLowVal;
   const high52wAdj = high52w > 0 ? Number((high52w * adjFactor).toFixed(1)) : null;
   const low52wAdj = low52w > 0 ? Number((low52w * adjFactor).toFixed(1)) : null;
 

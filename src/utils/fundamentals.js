@@ -461,9 +461,17 @@ export function calculateFundamentalSummary(stock) {
 /** Formats a human-readable filing/reporting period label for a scrip */
 export function formatDataAgeLabel(stock) {
   if (!stock) return 'Historic Audited Filing';
-  const fy = stock.fiscalYear || stock.fy || stock.fundamentals?.fiscalYear || null;
-  const q = stock.quarter || stock.fundamentals?.quarter || null;
-  if (fy && q) return `${q} ${fy}`;
+  const fyRaw = stock.fiscalYear || stock.fy || stock.fundamentals?.fiscalYear || null;
+  const qRaw = stock.quarter || stock.fundamentals?.quarter || null;
+  const fy = fyRaw ? String(fyRaw).trim() : '';
+  const q = qRaw ? String(qRaw).trim() : '';
+  if (q && fy) {
+    // Prevent duplicated fiscal year strings like "Q1 2083/84 083-084"
+    const quarterAlreadyHasFy = /\b(?:20\d{2}|\d{2,3})\s*[/\-]\s*\d{2,4}\b/.test(q);
+    if (quarterAlreadyHasFy || q.includes(fy)) return q;
+    return `${q} ${fy}`;
+  }
+  if (q) return q;
   if (fy) return `FY ${fy} (Annual)`;
   return 'Historic Audited Filing';
 }
