@@ -159,14 +159,28 @@ export default function StockYanAnalyticsCard({
     let label = 'Balanced Market Participation';
     let color = '#38bdf8';
 
+    const sessionTurnover = Number(
+      brokerData.totalTurnover ||
+      brokerData.totalAmount ||
+      stock?.turnover ||
+      (totalBuy > 0 && ltp > 0 ? totalBuy * ltp : 0)
+    );
+    const isThinLiquidity = sessionTurnover > 0 && sessionTurnover < 6000000;
+
     if (isSellerDominant) {
       tier = 'Heavy Seller Concentration';
       label = 'Supply Offload / Distribution Risk';
       color = '#f43f5e';
     } else if (bcr3 >= 48 && bcr3 >= scr3) {
-      tier = 'High Institutional Dominance';
-      label = 'Smart Money Float Cornering';
-      color = '#10b981';
+      if (isThinLiquidity) {
+        tier = 'Concentrated Buying (Thin Liquidity)';
+        label = 'High 1D Share Concentration • Low Turnover';
+        color = '#38bdf8';
+      } else {
+        tier = 'High Institutional Dominance';
+        label = 'Smart Money Float Cornering';
+        color = '#10b981';
+      }
     } else if (bcr3 <= 25) {
       tier = 'Fragmented Flow';
       label = 'Retail Dispersed Participation';
@@ -229,10 +243,11 @@ export default function StockYanAnalyticsCard({
     const peakHigh = overheadHighs.length > 0 ? Math.min(...overheadHighs) : Math.max(...recentHighs);
     const breakableResistance = +(Math.max(ltp * 1.01, peakHigh)).toFixed(1);
 
-    // Volume test score for resistance:
+    // Volume test score for resistance: require volume confirmation alongside proximity
     const avgVol = recentVols.length > 0 ? (recentVols.reduce((a, b) => a + b, 0) / recentVols.length) : 1;
     const latestVol = recentVols[recentVols.length - 1] || avgVol;
-    const isBreakable = latestVol >= avgVol * 1.2 || ltp >= breakableResistance * 0.985;
+    const hasVolumeSurge = latestVol >= avgVol * 1.2;
+    const isBreakable = hasVolumeSurge && ltp >= breakableResistance * 0.985;
 
     const distSupportPct = ltp > 0 ? +(((magneticSupport - ltp) / ltp) * 100).toFixed(1) : 0;
     const distResistancePct = ltp > 0 ? +(((breakableResistance - ltp) / ltp) * 100).toFixed(1) : 0;
@@ -244,7 +259,9 @@ export default function StockYanAnalyticsCard({
       distResistancePct,
       isBreakable,
       supportStrength: Math.abs(distSupportPct) < 3.0 ? 'Near Magnetic Anchor' : 'Solid Base',
-      resistanceState: isBreakable ? '🔓 Breakable Resistance (Breakout Imminent)' : '🛡️ Supply Barrier'
+      resistanceState: isBreakable
+        ? '🔓 Breakable Resistance (Breakout Imminent)'
+        : (ltp >= breakableResistance * 0.985 ? '⏳ Testing Resistance (Needs Volume)' : '🛡️ Supply Barrier')
     };
   }, [closes, highs, lows, volumes, ltp]);
 

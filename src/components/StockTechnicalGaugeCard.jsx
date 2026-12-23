@@ -405,8 +405,10 @@ export default function StockTechnicalGaugeCard({ stock: rawStock = {}, history:
             <div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {(showAllPatterns ? dailyOhlcLog : dailyOhlcLog.slice(0, 15)).map((row, idx) => {
-                  const badgeColor = row.direction === 'BULL' ? '#10b981' : row.direction === 'BEAR' ? '#f43f5e' : '#fbbf24';
-                  const badgeBg = row.direction === 'BULL' ? 'rgba(16, 185, 129, 0.14)' : row.direction === 'BEAR' ? 'rgba(244, 63, 94, 0.14)' : 'rgba(245, 158, 11, 0.14)';
+                  const dayColor = row.changePct > 0 ? '#10b981' : row.changePct < 0 ? '#f43f5e' : '#94a3b8';
+                  const dayBg = row.changePct > 0 ? 'rgba(16, 185, 129, 0.14)' : row.changePct < 0 ? 'rgba(244, 63, 94, 0.14)' : 'rgba(148, 163, 184, 0.14)';
+                  const bodyColor = row.direction === 'BULL' ? '#34d399' : row.direction === 'BEAR' ? '#fb7185' : '#fbbf24';
+                  const bodyLabel = row.direction === 'BULL' ? 'Green Body' : row.direction === 'BEAR' ? 'Red Body' : 'Doji';
                   return (
                     <div
                       key={`${row.date}-${idx}`}
@@ -436,9 +438,12 @@ export default function StockTechnicalGaugeCard({ stock: rawStock = {}, history:
                           O: {row.open} • H: {row.high} • L: {row.low} • C: {row.close} • Vol: {row.volume.toLocaleString()}
                         </div>
                       </div>
-                      <div style={{ textAlign: 'right' }}>
-                        <span style={{ fontSize: 10.5, fontWeight: 800, padding: '2px 7px', borderRadius: 6, background: badgeBg, color: badgeColor }}>
-                          {row.direction} ({row.changePct >= 0 ? '+' : ''}{row.changePct}%)
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, textAlign: 'right' }}>
+                        <span style={{ fontSize: 10, fontWeight: 700, padding: '2px 6px', borderRadius: 6, background: 'rgba(255,255,255,0.04)', color: bodyColor, border: '1px solid rgba(255,255,255,0.08)' }}>
+                          {bodyLabel}
+                        </span>
+                        <span style={{ fontSize: 10.5, fontWeight: 800, padding: '2px 7px', borderRadius: 6, background: dayBg, color: dayColor, fontFamily: 'var(--font-mono)' }}>
+                          {row.changePct > 0 ? '+' : ''}{row.changePct}%
                         </span>
                       </div>
                     </div>

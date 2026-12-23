@@ -56,7 +56,7 @@ export function FundamentalValuationCard({ stock, allStocks = [] }) {
     const color = warn || isNegative ? '#f87171' : metricStatus(val, median, lowerIsBetter);
     let formattedVal = '—';
     if (val !== null && val !== undefined && !isNaN(val)) {
-      const decimals = label === 'P/BV' ? 2 : 1;
+      const decimals = (label === 'P/BV' || label === 'EPS Rs.') ? 2 : 1;
       const absVal = Math.abs(val).toFixed(decimals);
       if (label === 'P/E') {
         formattedVal = isNegative ? `-${absVal}x (Loss)` : `${absVal}x`;
@@ -74,9 +74,12 @@ export function FundamentalValuationCard({ stock, allStocks = [] }) {
     let formattedMedian = '—';
     if (median !== null && median !== undefined && !isNaN(Number(median))) {
       const medNum = Number(median);
-      const absMed = Math.abs(medNum).toFixed(1);
+      const medDecimals = label === 'P/BV' ? 2 : 1;
+      const absMed = Math.abs(medNum).toFixed(medDecimals);
       if (label === 'P/E') {
         formattedMedian = medNum < 0 ? `-${absMed}x` : `${absMed}x`;
+      } else if (label === 'P/BV') {
+        formattedMedian = `${medNum < 0 ? '-' : ''}${absMed}x`;
       } else if (label.includes('Rs') || unit.includes('Rs')) {
         formattedMedian = medNum < 0 ? `-Rs. ${absMed}` : `Rs. ${absMed}`;
       } else if (unit.includes('%') || label.includes('%')) {

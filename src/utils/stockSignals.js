@@ -21,9 +21,19 @@ export function calculateStockSignals(symbol, currentQuote = {}, priceHistory = 
   const closes = history.map(h => Number(h.close || h.ltp || 0)).filter(c => c > 0);
   const volumes = history.map(h => Number(h.volume || 0)).filter(v => v > 0);
 
-  const now = new Date();
-  const timeStr = now.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ', ' +
-                  now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+  const latestDateStr = String(quote.businessDate || quote.date || history[0]?.date || '').slice(0, 10);
+  let timeStr;
+  const isoMatch = latestDateStr.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (isoMatch) {
+    const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const mIdx = Math.max(0, Math.min(11, Number(isoMatch[2]) - 1));
+    const dayNum = Number(isoMatch[3]);
+    timeStr = `${MONTHS[mIdx]} ${dayNum}, 15:00 NPT`;
+  } else {
+    const now = new Date();
+    timeStr = now.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ', ' +
+              now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+  }
 
   // 1. 52-Week Average Volume & Volume Spike Detection (Share Hub Reference)
   const vol52wSample = volumes.slice(0, Math.min(250, volumes.length));

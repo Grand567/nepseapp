@@ -193,12 +193,15 @@ function StockEntryExitCard({ entryExitPlan, d, isPrimePick, onOpenAnalyzer, onO
   }
 
   const ltp = Number(d?.ltp || entryExitPlan.ltp || 0) || 0;
-  const setupScore = Math.round(entryExitPlan.setupScore != null ? entryExitPlan.setupScore : (entryExitPlan.combinedScore != null ? entryExitPlan.combinedScore : 0));
+  const rawSetupScore = Math.round(entryExitPlan.setupScore != null ? entryExitPlan.setupScore : (entryExitPlan.combinedScore != null ? entryExitPlan.combinedScore : 0));
   const verdict = entryExitPlan.verdict || 'HOLD / WAIT';
-  const isExtremeValuation = verdict.includes('EXTREME VALUATION') || verdict.includes('ELEVATED VALUATION') || verdict.includes('AVOID CHASING');
-  const isLossMaking = verdict.includes('OPERATING LOSS') || entryExitPlan?.riskGate?.isLossMaking;
-  const isBull = (verdict.includes('BUY') || verdict.includes('ACCUMULATE') || verdict.includes('STRONG ENTRY') || verdict.includes('HIGH-CONVICTION')) && !verdict.startsWith('HOLD') && !verdict.startsWith('REDUCE') && !verdict.startsWith('NO TRADE') && !verdict.startsWith('EXIT');
-  const isAvoid = (verdict.startsWith('NO TRADE') || verdict.startsWith('REDUCE') || verdict.startsWith('EXIT') || (verdict.startsWith('AVOID') && !verdict.startsWith('HOLD')) || setupScore < 40) && !isExtremeValuation;
+  const verdictUpper = String(verdict).toUpperCase();
+  const isExtremeValuation = verdictUpper.includes('EXTREME VALUATION') || verdictUpper.includes('ELEVATED VALUATION') || verdictUpper.includes('AVOID CHASING');
+  const isLossMaking = verdictUpper.includes('OPERATING LOSS') || entryExitPlan?.riskGate?.isLossMaking;
+  const isLowLiquidity = verdictUpper.includes('LOW LIQUIDITY') || Boolean(entryExitPlan?.riskGate?.isLowLiquidity);
+  const isBull = (verdictUpper.includes('BUY') || verdictUpper.includes('ACCUMULATE') || verdictUpper.includes('STRONG ENTRY') || verdictUpper.includes('HIGH-CONVICTION')) && !verdictUpper.startsWith('HOLD') && !verdictUpper.startsWith('REDUCE') && !verdictUpper.startsWith('NO TRADE') && !verdictUpper.startsWith('EXIT');
+  const isAvoid = (verdictUpper.startsWith('NO TRADE') || verdictUpper.startsWith('REDUCE') || verdictUpper.startsWith('EXIT') || (verdictUpper.startsWith('AVOID') && !verdictUpper.startsWith('HOLD')) || rawSetupScore < 40) && !isExtremeValuation;
+  const setupScore = isAvoid ? Math.min(45, rawSetupScore) : rawSetupScore;
   const isHoldWait = !isBull && !isAvoid;
 
   const entryLow = entryExitPlan.levels?.entryZone?.min || entryExitPlan.levels?.entryZone?.low || null;
@@ -236,6 +239,7 @@ function StockEntryExitCard({ entryExitPlan, d, isPrimePick, onOpenAnalyzer, onO
   const winRate = entryExitPlan.analogResult?.stats?.winRate ?? entryExitPlan.winRate;
   const sampleSize = entryExitPlan.analogResult?.stats?.sampleSize ?? entryExitPlan.analogCount ?? 0;
   const rvol = currentRvol != null ? currentRvol : (entryExitPlan.volume?.rvol ?? entryExitPlan.technical?.volume?.rvol ?? (d?.volume && d?.avgVolume20D ? +(d.volume / d.avgVolume20D).toFixed(2) : null));
+  const rvolHurdle = Number(entryExitPlan?.festivalSeason?.rvolThreshold || 1.5);
 
   return (
     <div style={{
@@ -340,8 +344,10 @@ function StockEntryExitCard({ entryExitPlan, d, isPrimePick, onOpenAnalyzer, onO
           edgeText = 'Moderate setup alignment: requires strict adherence to stop-loss.';
         }
 
-        const liveWinRate = stats?.winRatePct != null ? `${Number(stats.winRatePct).toFixed(1)}%` : null;
-        const liveAvgGain = stats?.avgReturnPct != null ? `${Number(stats.avgReturnPct) >= 0 ? '+' : ''}${Number(stats.avgReturnPct).toFixed(1)}%` : null;
+        const rawLiveWr = stats?.winRatePct ?? stats?.winRate;
+        const rawLiveAvg = stats?.avgReturnPct ?? stats?.avgReturn;
+        const liveWinRate = rawLiveWr != null ? `${Number(rawLiveWr).toFixed(1)}%` : null;
+        const liveAvgGain = rawLiveAvg != null ? `${Number(rawLiveAvg) >= 0 ? '+' : ''}${Number(rawLiveAvg).toFixed(1)}%` : null;
 
         return (
           <div style={{
@@ -388,10 +394,14 @@ function StockEntryExitCard({ entryExitPlan, d, isPrimePick, onOpenAnalyzer, onO
         {(() => {
           if (isAvoid) {
             return (
-              <div style={{ background: 'rgba(244, 63, 94, 0.08)', borderRadius: 8, padding: '6px 8px', border: '1px solid rgba(244, 63, 94, 0.25)' }}>
-                <div style={{ fontSize: 12, color: '#f87171', fontWeight: 800, textTransform: 'uppercase' }}>Action / Stance</div>
-                <div style={{ fontSize: 13, fontWeight: 900, color: '#f43f5e', fontFamily: 'var(--font-mono)', marginTop: 2 }}>NO BUY ZONE</div>
-                <div style={{ fontSize: 12, color: '#fca5a5', marginTop: 1 }}>High Trap / Breakdown Risk • Stand Aside</div>
+              <div style={{ background: isLowLiquidity ? 'rgba(245, 158, 11, 0.08)' : 'rgba(244, 63, 94, 0.08)', borderRadius: 8, padding: '6px 8px', border: isLowLiquidity ? '1px solid rgba(245, 158, 11, 0.25)' : '1px solid rgba(244, 63, 94, 0.25)' }}>
+                <div style={{ fontSize: 12, color: isLowLiquidity ? '#fbbf24' : '#f87171', fontWeight: 800, textTransform: 'uppercase' }}>Action / Stance</div>
+                <div style={{ fontSize: 13, fontWeight: 900, color: isLowLiquidity ? '#fbbf24' : '#f43f5e', fontFamily: 'var(--font-mono)', marginTop: 2 }}>
+                  {isLowLiquidity ? 'NO FRESH ENTRY' : 'NO BUY ZONE'}
+                </div>
+                <div style={{ fontSize: 12, color: isLowLiquidity ? '#fde68a' : '#fca5a5', marginTop: 1 }}>
+                  {isLowLiquidity ? 'Low Liquidity Gate (< Rs. 60L) • Stand Aside' : 'High Trap / Breakdown Risk • Stand Aside'}
+                </div>
                 <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 3 }}>Overhead Pivot: Rs. {fmt(boPivot)}</div>
               </div>
             );
@@ -551,6 +561,8 @@ function StockEntryExitCard({ entryExitPlan, d, isPrimePick, onOpenAnalyzer, onO
             <span style={{ fontWeight: 800, color: '#f43f5e' }}>Capital Protection Alert: </span>
             {entryExitPlan?.riskGate?.isInstitutionalDumping ? (
               <>Institutional Distribution Warning: Top brokers are net distributing inventory ({entryExitPlan?.riskGate?.warning || 'Heavy broker offloading detected'}). Despite a technical setup score of {setupScore}/100, fresh buy positions should be avoided to prevent getting trapped in institutional supply.</>
+            ) : isLowLiquidity ? (
+              <>Liquidity Gate Active: Session turnover is below the Rs. 60L institutional liquidity floor ({verdict}). Low turnover increases slippage and exit friction — stand aside on fresh entries until liquidity expands (Score: {setupScore}/100{winRate != null ? `, Analog Win Rate: ${winRate}%` : ''}).</>
             ) : entryExitPlan?.riskGate?.isCircuitTrap ? (
               <>Circuit Ceiling Trap: Asset is within proximity of the daily circuit ceiling. Upside is mechanically capped against sudden gap-down risk.</>
             ) : entryExitPlan?.riskGate?.isLossMaking ? (
@@ -558,7 +570,7 @@ function StockEntryExitCard({ entryExitPlan, d, isPrimePick, onOpenAnalyzer, onO
             ) : setupScore >= 50 ? (
               <>Risk Guard: Despite a setup score of {setupScore}/100, risk gates triggered for this asset ({entryExitPlan?.riskGate?.warning || 'Downside risk or overhead resistance'}). Fresh buy positions should not be initiated at current levels.</>
             ) : (
-              <>This asset exhibits an unfavorable quantitative score ({setupScore}/100){winRate != null ? ` and sub-50% analog win rate (${winRate}%)` : ''}. Current market price (Rs. {fmt(ltp)}) trades below overhead resistance. Fresh buy positions should not be initiated.</>
+              <>This asset exhibits an unfavorable quantitative score ({setupScore}/100){winRate != null ? (winRate < 50 ? ` and sub-50% analog win rate (${winRate}%)` : ` with a ${winRate}% analog win rate`) : ''}. Current market price (Rs. {fmt(ltp)}) has not cleared confirmation resistance. Fresh buy positions should not be initiated.</>
             )}
           </div>
         </div>
@@ -613,7 +625,7 @@ function StockEntryExitCard({ entryExitPlan, d, isPrimePick, onOpenAnalyzer, onO
               <span>Watchlist Breakout Gate:</span>
               <span style={{ color: '#38bdf8', fontFamily: 'var(--font-mono)' }}>Rs. {fmt(boPivot)}</span>
               <span style={{ color: '#64748b' }}>•</span>
-              <span style={{ color: '#34d399', fontFamily: 'var(--font-mono)' }}>RVOL ≥ {entryExitPlan?.festivalSeason?.rvolThreshold || 1.5}x</span>
+              <span style={{ color: '#34d399', fontFamily: 'var(--font-mono)' }}>RVOL ≥ {rvolHurdle}x</span>
             </div>
             <div style={{ fontSize: 12, color: '#94a3b8' }}>
               Dual-Gate Checklist: Alerts only when price clears pivot AND volume confirms.
@@ -666,8 +678,8 @@ function StockEntryExitCard({ entryExitPlan, d, isPrimePick, onOpenAnalyzer, onO
           )}
           {rvol != null && (
             <span>
-              RVOL: <strong style={{ color: rvol >= 1.5 ? '#34d399' : rvol >= 1.0 ? '#38bdf8' : '#f87171' }}>{Number(rvol).toFixed(2)}x</strong>
-              {rvol < 1.5 ? <span style={{ fontSize: 12, color: '#f59e0b', marginLeft: 3 }}>(Hurdle ≥1.5x)</span> : <span style={{ fontSize: 12, color: '#34d399', marginLeft: 3 }}>(✓ Surge)</span>}
+              RVOL: <strong style={{ color: rvol >= rvolHurdle ? '#34d399' : rvol >= 1.0 ? '#38bdf8' : '#f87171' }}>{Number(rvol).toFixed(2)}x</strong>
+              {rvol < rvolHurdle ? <span style={{ fontSize: 12, color: '#f59e0b', marginLeft: 3 }}>(Hurdle ≥{rvolHurdle}x)</span> : <span style={{ fontSize: 12, color: '#34d399', marginLeft: 3 }}>(✓ Surge)</span>}
             </span>
           )}
         </div>
@@ -1081,10 +1093,14 @@ function BeginnerConfidenceCard({
     Boolean(entryExitPlan?.riskGate?.isInstitutionalDumping) ||
     _eeSetupScoreForCheck3 < 40;
   if (_isAvoidVerdict && check3Badge.includes('Within Safe Buy Zone')) {
-    // Price is geometrically inside the zone, but ALL technical/flow signals say AVOID.
-    // Downgrade to amber CAUTION — do not show green for an avoid-rated setup.
-    check3Badge = '⚠️ Caution: Zone Violated by Consensus';
-    check3Desc = `Price (Rs. ${ltp}) is inside the Rs. ${entryLow}–${entryHigh} range, but the Entry/Exit Analyzer verdict is "${entryExitPlan?.verdict || 'AVOID'}". A price inside the buy zone is NOT a safe entry when the quantitative engine flags this as high-risk.`;
+    const _isLowLiqCheck3 = _eeVerdictForCheck3.includes('LOW LIQUIDITY');
+    // Downgrade to amber CAUTION — do not show green for an avoid/liquidity-blocked setup.
+    check3Badge = _isLowLiqCheck3
+      ? '⚠️ Caution: Entry Blocked (Low Liquidity)'
+      : '⚠️ Caution: Entry Blocked by Consensus';
+    check3Desc = _isLowLiqCheck3
+      ? `Price (Rs. ${ltp}) sits inside the Rs. ${entryLow}–${entryHigh} range, but fresh entry is blocked by "${entryExitPlan?.verdict || 'LOW LIQUIDITY'}". Thin daily turnover increases slippage — wait for liquidity above Rs. 60L.`
+      : `Price (Rs. ${ltp}) is inside the Rs. ${entryLow}–${entryHigh} range, but the Entry/Exit Analyzer verdict is "${entryExitPlan?.verdict || 'AVOID'}". A price inside the buy zone is NOT a safe entry when the quantitative engine blocks fresh entries.`;
     check3Color = '#f59e0b';
     check3Bg = 'rgba(245, 158, 11, 0.08)';
     check3Border = 'rgba(245, 158, 11, 0.35)';
@@ -1332,11 +1348,18 @@ function BeginnerConfidenceCard({
       <div style={{ background: 'rgba(15, 23, 42, 0.6)', border: '1px solid rgba(255, 255, 255, 0.06)', borderRadius: 14, padding: 14 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
           <div>
-            <div style={{ fontSize: 13, fontWeight: 800, color: '#ffffff' }}>
-              💰 Rupee Investment Simulator
+            <div style={{ fontSize: 13, fontWeight: 800, color: '#ffffff', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <span>💰 Rupee Investment Simulator</span>
+              {isSetupEntryVetoed && (
+                <span style={{ fontSize: 10, fontWeight: 800, padding: '2px 7px', borderRadius: 6, background: 'rgba(245, 158, 11, 0.14)', border: '1px solid rgba(245, 158, 11, 0.35)', color: '#fbbf24' }}>
+                  Hypothetical Preview • Entry Vetoed
+                </span>
+              )}
             </div>
             <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
-              Choose your capital to see exact shares, fees, CGT tax, and bank take-home profit.
+              {isSetupEntryVetoed
+                ? 'Illustrative sizing only — fresh entry is currently blocked by active risk/liquidity gates.'
+                : 'Choose your capital to see exact shares, fees, CGT tax, and bank take-home profit.'}
             </div>
           </div>
           {/* Capital Pills */}
@@ -1407,7 +1430,7 @@ function BeginnerConfidenceCard({
               -Rs. {Math.abs(lossSL).toLocaleString()} max loss
             </div>
             <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 4, fontFamily: 'var(--font-mono)' }}>
-              Trigger: <strong style={{ color: '#fda4af' }}>Rs. {slPrice}</strong> ({slPct}% risk)
+              Trigger: <strong style={{ color: '#fda4af' }}>Rs. {slPrice}</strong> ({slPct}% net risk incl. fees)
               <div style={{ fontSize: 10, color: '#64748b', marginTop: 2 }}>
                 Protects Rs. {Math.round(buyCalc.totalAmount - Math.abs(lossSL)).toLocaleString()} of capital
               </div>
@@ -2141,8 +2164,10 @@ export default function StockDetailModal({
       if (lows.length > 0) histLow = Math.min(...lows);
     }
 
-    const high52w = Number(s.high52w || liveDetail?.high52w || (histHigh > 0 ? histHigh : (ltp > 0 ? ltp : 0)));
-    const low52w = Number(s.low52w || liveDetail?.low52w || (histLow > 0 ? histLow : (ltp > 0 ? ltp : 0)));
+    const rawHigh52 = Number(s.high52w || liveDetail?.high52w || 0);
+    const rawLow52 = Number(s.low52w || liveDetail?.low52w || 0);
+    const high52w = (rawHigh52 > 0 && histHigh > 0) ? Math.max(rawHigh52, histHigh) : (rawHigh52 || histHigh || (ltp > 0 ? ltp : 0));
+    const low52w = (rawLow52 > 0 && histLow > 0) ? Math.min(rawLow52, histLow) : (rawLow52 || histLow || (ltp > 0 ? ltp : 0));
 
     const cachedFundObj = s.symbol ? getCachedStockFundamentals(s.symbol) : null;
     const isRealEps = (val) => val !== undefined && val !== null && val !== '' && !isNaN(Number(val)) && Number(val) !== 0;
@@ -3674,11 +3699,11 @@ export default function StockDetailModal({
       return { label, val: '—', bull: true, isReal: false };
     };
     return [
-      computeVal(3, '3 Days'),
-      computeVal(7, '7 Days'),
-      computeVal(30, '30 Days'),
-      computeVal(90, '90 Days'),
-      computeVal(180, '180 Days'),
+      computeVal(3, '3 Sessions'),
+      computeVal(7, '7 Sessions'),
+      computeVal(30, '30 Sessions'),
+      computeVal(90, '90 Sessions'),
+      computeVal(180, '180 Sessions'),
       computeVal(365, '1 Year'),
     ];
   }, [computePerformance]);
@@ -4601,7 +4626,9 @@ export default function StockDetailModal({
               )
             : null;
           const overviewEntryZone = horizonTargets?.entryZone || null;
-          const isVetoed = Boolean(overviewOrderFlowVeto?.isVetoed || modalIsAvoid);
+          const isOrderFlowVeto = Boolean(overviewOrderFlowVeto?.isVetoed);
+          const isLiquidityVeto = !isOrderFlowVeto && String(entryExitPlan?.verdict || '').toUpperCase().includes('LOW LIQUIDITY');
+          const isVetoed = Boolean(isOrderFlowVeto || modalIsAvoid);
           const isOverextended = overviewEntryZone?.isOverextended === true || operatorPremiumPct > 10.0;
           const overviewStopLoss = hasValidLtp ? (entryExitPlan?.levels?.stopLoss || horizonTargets?.stopLoss || null) : null;
           const overviewTarget1 = hasValidLtp ? (entryExitPlan?.levels?.target1 || horizonTargets?.target1 || null) : null;
@@ -4901,18 +4928,22 @@ export default function StockDetailModal({
                         letterSpacing: '0.04em',
                         textTransform: 'uppercase'
                       }}>
-                        {isVetoed
+                        {isOrderFlowVeto
                           ? '🚨 VETOED BY WHALE DUMP — DO NOT ACCUMULATE'
-                          : (!hasValidLtp
-                              ? '⏳ SYNCING MARKET QUOTE'
-                              : (isOverextended ? '⚠️ HIGH TRAP RISK / PULLBACK REQUIRED' : '🟢 SAFE OPERATOR ACCUMULATION ZONE'))}
+                          : (isLiquidityVeto
+                              ? '🛑 ENTRY BLOCKED — LOW LIQUIDITY'
+                              : (isVetoed
+                                  ? '🛑 ENTRY VETOED — RISK GATE ACTIVE'
+                                  : (!hasValidLtp
+                                      ? '⏳ SYNCING MARKET QUOTE'
+                                      : (isOverextended ? '⚠️ HIGH TRAP RISK / PULLBACK REQUIRED' : '🟢 SAFE OPERATOR ACCUMULATION ZONE'))))}
                       </span>
                       <span style={{ fontSize: 13, fontWeight: 800, color: '#f8fafc' }}>
                         Institutional Operator Radar
                       </span>
                     </div>
                     <div style={{ fontSize: 11.5, color: '#94a3b8' }}>
-                      Accumulators: <strong style={{ color: '#e2e8f0' }}>{leadBrokerStr}</strong>
+                      Cumulative Accumulators (Multi-Session): <strong style={{ color: '#e2e8f0' }}>{leadBrokerStr}</strong>
                     </div>
                   </div>
 
@@ -4939,14 +4970,14 @@ export default function StockDetailModal({
 
                     {/* Operator Floor */}
                     <div>
-                      <div style={{ fontSize: 11, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Operator Floor (Buy VWAP)</div>
+                      <div style={{ fontSize: 11, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Operator Floor (Cumulative VWAP)</div>
                       <div style={{ fontSize: 16, fontWeight: 900, color: '#38bdf8', fontFamily: 'var(--font-mono)', marginTop: 2 }}>
                         {operatorFloor > 0 ? `Rs. ${fmt(operatorFloor)}` : 'Computing...'}
                       </div>
                       <div style={{ fontSize: 10.5, color: operatorPremiumPct > 10 ? '#f59e0b' : '#38bdf8', fontWeight: 600 }}>
                         {operatorFloor > 0 && hasValidLtp ? `${operatorPremiumPct >= 0 ? '+' : ''}${operatorPremiumPct.toFixed(1)}% vs cost` : 'Multi-session VWAP'}
                         {netCashBreakeven > 0 && Math.abs(netCashBreakeven - operatorFloor) >= 1 && (
-                          <span style={{ color: '#94a3b8', marginLeft: 4 }}>• Net: Rs. {fmt(netCashBreakeven)}</span>
+                          <span style={{ color: '#94a3b8', marginLeft: 4 }}>• Net Breakeven: Rs. {fmt(netCashBreakeven)}</span>
                         )}
                       </div>
                     </div>
@@ -4991,15 +5022,18 @@ export default function StockDetailModal({
                         Safe Entry Action
                       </div>
                       <div style={{ fontSize: 13, fontWeight: 700, color: '#f8fafc', marginTop: 2 }}>
-                        {overviewOrderFlowVeto?.isVetoed
+                        {isOrderFlowVeto
                           ? `Order Flow Veto Law Active: Heavy institutional distribution detected. All accumulation signals are strictly overridden. DO NOT BUY!`
-                          : (isVetoed
-                              ? `Avoid Entry: Unfavorable quantitative risk-reward or consolidation. Await confirmed setup.`
-                              : (!hasValidLtp
-                                  ? `Awaiting Live / EOD Quote for ${d.symbol}. Targets and entry zones will populate once market price hydrates.`
-                                  : (isOverextended
-                                      ? `Pullback Required: Wait for dip between Rs. ${overviewEntryZone?.min || (validLtp * 0.92).toFixed(1)} – Rs. ${overviewEntryZone?.max || (validLtp * 0.96).toFixed(1)}. Do NOT chase at Rs. ${fmt(validLtp)}!`
-                                      : `Accumulate between Rs. ${overviewEntryZone?.min || (validLtp * 0.98).toFixed(1)} – Rs. ${overviewEntryZone?.max || (validLtp * 1.01).toFixed(1)} (Entry Window: 1:15–2:30 PM • Protected by Operator Floor)`
+                          : (isLiquidityVeto
+                              ? `Fresh Entry Blocked (${entryExitPlan?.verdict || 'LOW LIQUIDITY'}): Turnover is below the minimum liquidity threshold. Existing holders are not flagged for whale dump — stand aside on new entries until liquidity recovers.`
+                              : (isVetoed
+                                  ? `Avoid Entry: ${entryExitPlan?.verdict || 'Unfavorable quantitative risk-reward or consolidation'}. Await confirmed setup.`
+                                  : (!hasValidLtp
+                                      ? `Awaiting Live / EOD Quote for ${d.symbol}. Targets and entry zones will populate once market price hydrates.`
+                                      : (isOverextended
+                                          ? `Pullback Required: Wait for dip between Rs. ${overviewEntryZone?.min || (validLtp * 0.92).toFixed(1)} – Rs. ${overviewEntryZone?.max || (validLtp * 0.96).toFixed(1)}. Do NOT chase at Rs. ${fmt(validLtp)}!`
+                                          : `Accumulate between Rs. ${overviewEntryZone?.min || (validLtp * 0.98).toFixed(1)} – Rs. ${overviewEntryZone?.max || (validLtp * 1.01).toFixed(1)} (Entry Window: 1:15–2:30 PM • Protected by Operator Floor)`
+                                        )
                                     )
                                 )
                             )
@@ -5481,8 +5515,8 @@ export default function StockDetailModal({
                         }}>
                           {modalRvol != null ? `${Number(modalRvol).toFixed(2)}x` : '—'}
                         </div>
-                        <div style={{ fontSize: 12, color: (modalRvol != null && modalRvol >= 1.4) ? '#34d399' : '#94a3b8', marginTop: 2, fontWeight: 600 }}>
-                          {(modalRvol != null && modalRvol >= 1.4) ? 'Surge' : 'Normal'}
+                        <div style={{ fontSize: 12, color: (modalRvol != null && modalRvol >= 1.4) ? '#34d399' : (modalRvol != null && modalRvol < 0.8) ? '#fbbf24' : '#94a3b8', marginTop: 2, fontWeight: 600 }}>
+                          {(modalRvol != null && modalRvol >= 1.4) ? 'Surge' : (modalRvol != null && modalRvol < 0.8) ? 'Thin / Low' : 'Normal'}
                         </div>
                       </div>
                     </div>
@@ -5524,8 +5558,16 @@ export default function StockDetailModal({
                   sublabel = `Entry/Exit Analyzer says "${eeVerdict}" BUT broker flow diverges. Await confirmation before initiating.`;
                   bg = 'rgba(244, 63, 94, 0.10)'; border = 'rgba(244, 63, 94, 0.45)'; color = '#f87171'; icon = '⚠️';
                 } else if (consensusAvoid || eeIsAvoid) {
-                  label = 'AVOID / EXIT'; sublabel = eeVerdict || 'Entry/Exit Analyzer and flow signals both indicate this is not a safe entry point.';
-                  bg = 'rgba(244, 63, 94, 0.09)'; border = 'rgba(244, 63, 94, 0.35)'; color = '#f43f5e'; icon = '🔴';
+                  const eeIsLowLiquidity = String(eeVerdict || '').toUpperCase().includes('LOW LIQUIDITY');
+                  if (eeIsLowLiquidity && !brokerDumping) {
+                    label = 'NO FRESH ENTRY (LOW LIQUIDITY)';
+                    sublabel = 'Daily turnover is below the Rs. 60L liquidity floor. Stand aside on new entries until volume expands — not a whale-dump exit signal.';
+                    bg = 'rgba(245, 158, 11, 0.09)'; border = 'rgba(245, 158, 11, 0.35)'; color = '#fbbf24'; icon = '⚠️';
+                  } else {
+                    label = 'AVOID / EXIT';
+                    sublabel = 'Entry/Exit Analyzer and risk gates indicate unfavorable entry conditions. Preserve capital and await a confirmed setup.';
+                    bg = 'rgba(244, 63, 94, 0.09)'; border = 'rgba(244, 63, 94, 0.35)'; color = '#f43f5e'; icon = '🔴';
+                  }
                 } else if (consensusBuy) {
                   label = setupQuality >= 75 ? 'STRONG BUY — ENTER NOW' : 'BUY / ACCUMULATE';
                   sublabel = isQuietInstitutionalRetest
@@ -5699,7 +5741,7 @@ export default function StockDetailModal({
                         {(() => {
                           const isOpen = isMarketOpen();
                           const sessionDate = latestTradingSession(new Date(), !isOpen);
-                          return isOpen ? `🟢 LIVE SESSION (${sessionDate})` : `🌙 Market closed, showing ${sessionDate}`;
+                          return isOpen ? `🟢 1D LIVE (${sessionDate})` : `🌙 1D (${sessionDate} • Closed)`;
                         })()}
                       </button>
                       <button
@@ -5911,16 +5953,61 @@ export default function StockDetailModal({
                     </div>
                     <div style={{ fontSize: 13, fontWeight: 900, color: '#ffffff', marginTop: 2, fontFamily: 'var(--font-mono)' }}>
                       {(() => {
+                        const computeWeightedBrokerPrice = (rows, side) => {
+                          if (!Array.isArray(rows) || rows.length === 0) return 0;
+                          let amtSum = 0;
+                          let volSum = 0;
+                          for (const b of rows.slice(0, 5)) {
+                            const amt = Number(side === 'buy' ? (b?.buyAmt ?? b?.buyTurnoverNpr ?? b?.buyAmount) : (b?.sellAmt ?? b?.sellTurnoverNpr ?? b?.sellAmount)) || 0;
+                            const vol = Number(side === 'buy' ? (b?.buyVol ?? b?.buyQty ?? b?.buyVolume) : (b?.sellVol ?? b?.sellQty ?? b?.sellVolume)) || 0;
+                            if (amt > 0 && vol > 0) {
+                              amtSum += amt;
+                              volSum += vol;
+                            } else {
+                              const px = Number(side === 'buy' ? (b?.avgBuyPrice ?? b?.avgBuyRate ?? b?.buyVwap ?? b?.avgPrice) : (b?.avgSellPrice ?? b?.avgSellRate ?? b?.sellVwap ?? b?.avgPrice)) || 0;
+                              const wt = Math.abs(Number(b?.netQty ?? b?.netVolume ?? vol) || 0);
+                              if (px > 0 && wt > 0) {
+                                amtSum += px * wt;
+                                volSum += wt;
+                              }
+                            }
+                          }
+                          return volSum > 0 ? amtSum / volSum : 0;
+                        };
                         if (overviewBrokerTapeMode === '1D_LIVE') {
-                          const buyPx = Number(pure1DBa?.avgAccumulatorBuyPrice || pure1DBa?.leadAccumulator?.avgBuyRate || pure1DBa?.leadAccumulator?.avgBuyPrice || pure1DBa?.topNetBuyers?.[0]?.avgBuyRate || 0);
-                          return buyPx > 0 ? `Rs. ${buyPx.toFixed(1)}` : (d?.ltp ? `Rs. ${fmt(d.ltp)}` : '—');
+                          const weightedBuyVwap = computeWeightedBrokerPrice(
+                            pure1DBa?.topAccumulators || pure1DBa?.topNetAccumulators || pure1DBa?.topBuyers,
+                            'buy'
+                          );
+                          const buyPx = Number(
+                            weightedBuyVwap ||
+                            pure1DBa?.bigBrokerVWAP ||
+                            pure1DBa?.avgAccumulatorBuyPrice ||
+                            pure1DBa?.leadAccumulator?.avgBuyRate ||
+                            pure1DBa?.leadAccumulator?.avgBuyPrice ||
+                            pure1DBa?.topNetBuyers?.[0]?.avgBuyRate ||
+                            0
+                          );
+                          return buyPx > 0 ? `Rs. ${buyPx.toFixed(2)}` : '—';
                         } else if (overviewBrokerTapeMode === '5D_SWING') {
-                          const buyPx = Number(broker5DData?.bigBrokerVWAP || broker5DData?.avgAccumulatorBuyPrice || broker5DData?.topAccumulators?.[0]?.avgBuyRate || 0);
-                          return buyPx > 0 ? `Rs. ${buyPx.toFixed(1)}` : (d?.ltp ? `Rs. ${fmt(d.ltp)}` : '—');
+                          const weightedBuyVwap = computeWeightedBrokerPrice(
+                            broker5DData?.topAccumulators || broker5DData?.topNetAccumulators || broker5DData?.topBuyers,
+                            'buy'
+                          );
+                          const buyPx = Number(weightedBuyVwap || broker5DData?.bigBrokerVWAP || broker5DData?.avgAccumulatorBuyPrice || broker5DData?.topAccumulators?.[0]?.avgBuyRate || 0);
+                          return buyPx > 0 ? `Rs. ${buyPx.toFixed(2)}` : '—';
                         }
-                        const avgBuyAllTime = Number(allTimeBrokerAnalysis?.avgBuyingPrice || allTimeBrokerAnalysis?.avgAccumulatorBuyPrice || allTimeBrokerAnalysis?.topHoldingBroker?.avgBuyPrice || 0);
-                        if (avgBuyAllTime > 0) return `Rs. ${avgBuyAllTime.toFixed(1)}`;
-                        return Number(realBrokerAnalysis?.avgAccumulatorBuyPrice || 0) > 0 ? `Rs. ${Number(realBrokerAnalysis.avgAccumulatorBuyPrice).toFixed(1)}` : (d?.ltp ? `Rs. ${fmt(d.ltp)}` : '—');
+                        const avgBuyAllTime = Number(
+                          allTimeBrokerAnalysis?.avgBuyingPrice ||
+                          allTimeBrokerAnalysis?.avgAccumulatorBuyPrice ||
+                          allTimeBrokerAnalysis?.topHoldingBroker?.avgBuyPrice ||
+                          computeWeightedBrokerPrice(allTimeBrokerAnalysis?.topAccumulators || allTimeBrokerAnalysis?.allHoldings, 'buy') ||
+                          0
+                        );
+                        if (avgBuyAllTime > 0) return `Rs. ${avgBuyAllTime.toFixed(2)}`;
+                        return Number(realBrokerAnalysis?.bigBrokerVWAP || realBrokerAnalysis?.avgAccumulatorBuyPrice || 0) > 0
+                          ? `Rs. ${Number(realBrokerAnalysis.bigBrokerVWAP || realBrokerAnalysis.avgAccumulatorBuyPrice).toFixed(2)}`
+                          : '—';
                       })()}
                     </div>
                   </div>
@@ -5929,15 +6016,54 @@ export default function StockDetailModal({
                     <div style={{ fontSize: 10, fontWeight: 800, color: '#fb7185', textTransform: 'uppercase' }}>Avg Selling Price</div>
                     <div style={{ fontSize: 13, fontWeight: 900, color: '#ffffff', marginTop: 2, fontFamily: 'var(--font-mono)' }}>
                       {(() => {
+                        const computeWeightedSellPrice = (rows) => {
+                          if (!Array.isArray(rows) || rows.length === 0) return 0;
+                          let amtSum = 0;
+                          let volSum = 0;
+                          for (const b of rows.slice(0, 5)) {
+                            const amt = Number(b?.sellAmt ?? b?.sellTurnoverNpr ?? b?.sellAmount) || 0;
+                            const vol = Number(b?.sellVol ?? b?.sellQty ?? b?.sellVolume) || 0;
+                            if (amt > 0 && vol > 0) {
+                              amtSum += amt;
+                              volSum += vol;
+                            } else {
+                              const px = Number(b?.avgSellPrice ?? b?.avgSellRate ?? b?.sellVwap ?? b?.avgPrice) || 0;
+                              const wt = Math.abs(Number(b?.netQty ?? b?.netVolume ?? vol) || 0);
+                              if (px > 0 && wt > 0) {
+                                amtSum += px * wt;
+                                volSum += wt;
+                              }
+                            }
+                          }
+                          return volSum > 0 ? amtSum / volSum : 0;
+                        };
                         if (overviewBrokerTapeMode === '1D_LIVE') {
-                          const sellPx = Number(pure1DBa?.avgDistributorSellPrice || pure1DBa?.leadDistributor?.avgSellRate || pure1DBa?.leadDistributor?.avgSellPrice || pure1DBa?.topNetSellers?.[0]?.avgSellRate || 0);
-                          return sellPx > 0 ? `Rs. ${sellPx.toFixed(1)}` : (d?.ltp ? `Rs. ${fmt(d.ltp)}` : '—');
+                          const weightedSellVwap = computeWeightedSellPrice(
+                            pure1DBa?.topDistributors || pure1DBa?.topNetDistributors || pure1DBa?.topSellers
+                          );
+                          const sellPx = Number(
+                            weightedSellVwap ||
+                            pure1DBa?.avgDistributorSellPrice ||
+                            pure1DBa?.leadDistributor?.avgSellRate ||
+                            pure1DBa?.leadDistributor?.avgSellPrice ||
+                            pure1DBa?.topNetSellers?.[0]?.avgSellRate ||
+                            0
+                          );
+                          return sellPx > 0 ? `Rs. ${sellPx.toFixed(2)}` : '—';
                         } else if (overviewBrokerTapeMode === '5D_SWING') {
-                          const sellPx = Number(broker5DData?.avgDistributorSellPrice || broker5DData?.topDistributors?.[0]?.avgSellRate || 0);
-                          return sellPx > 0 ? `Rs. ${sellPx.toFixed(1)}` : (d?.ltp ? `Rs. ${fmt(d.ltp)}` : '—');
+                          const weightedSellVwap = computeWeightedSellPrice(
+                            broker5DData?.topDistributors || broker5DData?.topNetDistributors || broker5DData?.topSellers
+                          );
+                          const sellPx = Number(weightedSellVwap || broker5DData?.avgDistributorSellPrice || broker5DData?.topDistributors?.[0]?.avgSellRate || 0);
+                          return sellPx > 0 ? `Rs. ${sellPx.toFixed(2)}` : '—';
                         }
-                        const sellPx = Number(allTimeBrokerAnalysis?.avgDistributorSellPrice || realBrokerAnalysis?.avgDistributorSellPrice || 0);
-                        return sellPx > 0 ? `Rs. ${sellPx.toFixed(1)}` : (d?.ltp ? `Rs. ${fmt(d.ltp)}` : '—');
+                        const sellPx = Number(
+                          allTimeBrokerAnalysis?.avgDistributorSellPrice ||
+                          computeWeightedSellPrice(allTimeBrokerAnalysis?.topDistributors || allTimeBrokerAnalysis?.topSellers) ||
+                          realBrokerAnalysis?.avgDistributorSellPrice ||
+                          0
+                        );
+                        return sellPx > 0 ? `Rs. ${sellPx.toFixed(2)}` : '—';
                       })()}
                     </div>
                   </div>
@@ -6170,7 +6296,7 @@ export default function StockDetailModal({
                     </span>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(255,255,255,0.05)', paddingBottom: 8 }}>
-                    <span style={{ fontSize: 12.5, color: '#94a3b8' }}>Graham Fair Value</span>
+                    <span style={{ fontSize: 12.5, color: '#94a3b8' }}>Graham Fair Value <span style={{ fontSize: 10.5, color: '#64748b' }}>(Intrinsic Formula)</span></span>
                     <span style={{ fontSize: 13.5, fontWeight: 800, color: (graham?.intrinsicValue && graham.intrinsicValue > d.ltp) ? '#10B981' : '#ffffff', fontFamily: 'var(--font-mono)' }}>
                       {graham?.intrinsicValue ? `Rs. ${fmt(graham.intrinsicValue)}` : '—'}
                     </span>
