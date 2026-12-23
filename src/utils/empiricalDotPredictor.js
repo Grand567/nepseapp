@@ -2,7 +2,7 @@
  * Empirical Dot-Connecting Mathematical Prediction Engine (NEPSE 2020-2026 Calibrated · Combo B3/A1)
  * ---------------------------------------------------------------------------------------------------
  * Empirically calibrated & Blind-OOS verified across 4.7Y of corporate-action adjusted OHLCV and
- * broker floorsheets (T+2 settlement lock, +4% chase cap, 7.5% CGT, non-overlapping 5-slot):
+ * broker floorsheets (T+2 settlement lock, +4% chase cap, 5.0% ST-CGT, non-overlapping 5-slot):
  *
  *   1. Combo B3 Core Leaders (72.7% Full / 75.0% Blind OOS win rate, PF 3.74, -6.1% MaxDD):
  *        D5_RESILIENT_LEADER / TRUE_ALIGNED_PULLBACK / M1_CORE / A+ VCP
@@ -800,6 +800,7 @@ export function evaluateEmpiricalStockPrediction({
       useBreakevenRatchet,
       targetPrice: +(ltp * (1 + planParams.tpPct)).toFixed(2),
       trailArmPrice: +(ltp * (1 + planParams.trailArmPct)).toFixed(2),
+      trailArmPct: +(planParams.trailArmPct * 100).toFixed(1),
       trailDropPct: +(planParams.trailDropPct * 100).toFixed(1),
       stopLossPrice: +(ltp * (1 - planParams.stopPct)).toFixed(2),
       maxHoldDays: planParams.maxHoldDays,

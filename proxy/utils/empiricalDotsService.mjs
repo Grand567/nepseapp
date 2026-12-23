@@ -1051,11 +1051,11 @@ export function formatEmpiricalDotsTelegramSummary(snapshot, options = {}) {
     );
   } else if (fg && fg.exposure === 0.5) {
     lines.push(
-      `⚖️ <b>FastGate_MA20: SELECTIVE (50%)</b> — Breadth ${fmtNum(fg.breadthMa20Pct, 1)}%, Turn ${fmtNum(fg.turnoverRatio10v60, 2)}x | Max ${fg.maxDotsSlots} Dots / 0 S_SD slots (chop defense).`
+      `⚖️ <b>FastGate_MA20: SELECTIVE (50%)</b> — MA20 Breadth ${fmtNum(fg.breadthMa20Pct, 1)}%, Turn ${fmtNum(fg.turnoverRatio10v60, 2)}x | Max ${fg.maxDotsSlots ?? 3} Dots / ${fg.maxSsdSlots ?? 0} S_SD slots (chop defense).`
     );
   } else if (fg && fg.exposure >= 1) {
     lines.push(
-      `🟢 <b>FastGate_MA20: RISK-ON (100%)</b> — Breadth ${fmtNum(fg.breadthMa20Pct, 1)}%, Turn ${fmtNum(fg.turnoverRatio10v60, 2)}x | Max ${fg.maxDotsSlots} Dots / ${fg.maxSsdSlots} S_SD slots.`
+      `🟢 <b>FastGate_MA20: RISK-ON (100%)</b> — MA20 Breadth ${fmtNum(fg.breadthMa20Pct, 1)}%, Turn ${fmtNum(fg.turnoverRatio10v60, 2)}x | Max ${fg.maxDotsSlots ?? 5} Dots / ${fg.maxSsdSlots ?? 10} S_SD slots.`
     );
   }
 
