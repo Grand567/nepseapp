@@ -92,7 +92,7 @@ function calcEmaSimple(vals = [], period = 20) {
 
 /**
  * Upgraded Low-Cap / Low-Float Operator Coil Scanner (LTP <= Rs. 2,000)
- * Empirically verified on 48 NEPSE floorsheet sessions (78.6% WR, 5.11x PF, +3.85% Exp):
+ * Empirically verified on 48 NEPSE floorsheet sessions (66.7% WR, 1.51x PF deduplicated):
  *   - 15D Operator Footprint: Top-3 Buy >= 20%, Lead Retention >= 70%, Match < 15%, SCR3 < 55%
  *   - Add 1: Tight 10D Coil (<= 8.5%) + 3D Volume Dry-Up (VDU <= 0.85x)
  *   - Add 2: Uptrend Stack (Close > 20-EMA > 50-EMA) + 5D RS >= 0
@@ -377,7 +377,7 @@ export function formatLowCapUnder2000TelegramHtml(scan) {
   if (!scan?.candidates || scan.candidates.length === 0) {
     lines.push(
       `🛡️ <b>No Qualified Operator Coil Setups Today</b>`,
-      `<i>Zero non-bank stocks under Rs. 2,000 cleared all 4 Operator Coil gates (TO ≥ 25L, 15D Top3 ≥ 20%, VDU ≤ 0.85x, EMA20 &gt; EMA50, Dispersion ≥ 1.25x).</i>`
+      `<i>Zero non-bank stocks under Rs. 2,000 cleared all Operator Coil gates (TO ≥ 25L, 15D Top3 ≥ 20%, Coil ≤ 8.5%, VDU ≤ 0.85x, EMA20 &gt; EMA50, Dispersion ≥ 1.25x, Match &lt; 15%, SCR3 &lt; 55%, 5D RS ≥ 0, EPS &gt; 0).</i>`
     );
   } else {
     scan.candidates.forEach((c, i) => {
@@ -980,16 +980,28 @@ export function buildUnifiedEodSelection({
   };
 
   const dotTop = Array.isArray(dotSnapshot?.topSignals) ? dotSnapshot.topSignals : [];
+  const filterStats = { highPriceCount: 0, lowSsdCount: 0 };
   for (const s of dotTop) {
     if (s.convictionTier !== 'A+' && s.convictionTier !== 'A') continue;
     const ssdVal = s.ssd?.ssdPct != null && Number.isFinite(Number(s.ssd.ssdPct)) ? Number(s.ssd.ssdPct) : null;
-    if (ssdVal !== null && ssdVal < 70) continue;
-    const tp = s.tradePlan || {};
+    if (ssdVal !== null && ssdVal < 70) {
+      filterStats.lowSsdCount += 1;
+      continue;
+    }
     const ltp = Number(s.ltp || 0);
+    if (maxLtp > 0 && ltp > maxLtp) {
+      filterStats.highPriceCount += 1;
+      continue;
+    }
+    const tp = s.tradePlan || {};
     const slPrice = snapTick(tp.stopLossPrice ?? tp.stopLoss ?? ltp * 0.91);
     const tpPrice = snapTick(tp.targetPrice ?? ltp * 1.15);
-    const trailArmPct = tp.trailArmPct != null ? Number(tp.trailArmPct) : 10;
+    const trailArmPrice = snapTick(tp.trailArmPrice);
+    const trailArmPct = tp.trailArmPct != null && Number.isFinite(Number(tp.trailArmPct))
+      ? round(Number(tp.trailArmPct), 1)
+      : (trailArmPrice && ltp > 0 ? round(((trailArmPrice / ltp) - 1) * 100, 1) : 10);
     const trailDropPct = tp.trailDropPct != null ? Number(tp.trailDropPct) : 5;
+    const chaseCapPrice = snapTick(tp.chaseCapPrice);
     const maxHoldDays = tp.maxHoldDays != null ? Number(tp.maxHoldDays) : 50;
     const netRR = computePickNetRR(ltp, slPrice, tpPrice);
     const fundamentalFreshness = s.fundamentalFreshness
@@ -1008,6 +1020,9 @@ export function buildUnifiedEodSelection({
       ssdPct: ssdVal,
       slPrice,
       tpPrice,
+      trailArmPrice,
+      trailArmPct,
+      chaseCapPrice,
       netRR,
       needsPullback: netRR !== null && netRR < 2.0,
       fundamentalFreshness,
@@ -1107,6 +1122,7 @@ export function buildUnifiedEodSelection({
       cleanSsd: Array.isArray(dotSnapshot?.ssdMomentumTop10) ? dotSnapshot.ssdMomentumTop10.length : 0,
     },
     picks,
+    filterStats,
     tierBSsd85,
     cleanSsdTop5,
     standbySsdTop5,
@@ -1123,7 +1139,7 @@ export function formatUnifiedEodTelegramHtml(selection) {
   const b = selection?.breadth;
   const o = selection?.outlook;
   const fg = selection?.fastGate;
-  const breadthStr = b ? `${b.advToday} Adv / ${b.decToday} Dec (${b.advPctToday}%)` : '';
+  const breadthStr = b ? `1D Adv/Dec: ${b.advToday} Adv / ${b.decToday} Dec (${b.advPctToday}%)` : '';
   const hasLegacyStacks = (selection?.counts?.p2TwoPillar || 0) > 0 || (selection?.counts?.p3SixStage || 0) > 0;
 
   const lines = [
@@ -1132,11 +1148,13 @@ export function formatUnifiedEodTelegramHtml(selection) {
   ];
 
   if (fg) {
+    const dotsSlots = fg.maxDotsSlots ?? (fg.exposure === 0 ? 0 : (fg.exposure >= 1 ? 5 : 3));
+    const ssdSlots = fg.maxSsdSlots ?? (fg.exposure >= 1 ? 10 : 0);
     const fgBadge = fg.exposure === 0
       ? `🛡️ <b>DEFENSIVE CASH (0%)</b> — Auto-entries paused`
       : fg.exposure === 0.5
-        ? `⚖️ <b>SELECTIVE (50%)</b> — Max ${fg.maxDotsSlots} Dots`
-        : `🟢 <b>RISK-ON (100%)</b> — Max ${fg.maxDotsSlots} Dots / ${fg.maxSsdSlots} S_SD`;
+        ? `⚖️ <b>SELECTIVE (50%)</b> — Max ${dotsSlots} Dots / ${ssdSlots} S_SD`
+        : `🟢 <b>RISK-ON (100%)</b> — Max ${dotsSlots} Dots / ${ssdSlots} S_SD`;
     lines.push(`🚦 <b>FastGate_MA20:</b> ${fgBadge} (MA20 Breadth ${round(fg.breadthMa20Pct, 1)}%, Turn ${round(fg.turnoverRatio10v60, 2)}x)`);
   }
 
@@ -1179,17 +1197,26 @@ export function formatUnifiedEodTelegramHtml(selection) {
   }
 
   if (!selection?.picks || selection.picks.length === 0) {
+    const fsStats = selection?.filterStats;
+    const filterParts = [];
+    if (fsStats?.highPriceCount > 0) filterParts.push(`${fsStats.highPriceCount} (&gt; Rs. 1,000)`);
+    if (fsStats?.lowSsdCount > 0) filterParts.push(`${fsStats.lowSsdCount} (S_SD &lt; 70%)`);
+    const filterLine = filterParts.length > 0 ? `\n<i>Filtered: ${filterParts.join(', ')}</i>` : '';
     lines.push(
       `🛡️ <b>NO ENTRY TODAY — Hold Cash</b>`,
-      hasLegacyStacks
+      (hasLegacyStacks
         ? `<i>Zero stocks cleared Empirical Dot Tier A+/A, Two-Pillar v2, or 6-Stage Tier 1 gates.</i>`
-        : `<i>Zero stocks under Rs. 1,000 cleared #5 Empirical Dot Tier A+/A + S_SD ≥ 70% today.</i>`
+        : `<i>Zero stocks under Rs. 1,000 cleared #5 Empirical Dot Tier A+/A + S_SD ≥ 70% today.</i>`) + filterLine
     );
   } else {
+    const planLabel = fg && fg.exposure === 0 ? 'Standby Ref' : 'Plan';
     selection.picks.forEach((p, idx) => {
       const conf = p.engines.length > 1 ? ` | 🔥 <b>${p.engines.length}/3 Confluence</b>` : '';
       const ssdTag = Number.isFinite(Number(p.ssdPct)) ? ` | S_SD ${round(p.ssdPct, 1)}%` : '';
       const hydroTag = p.isHydroRotation ? ` <i>[Hydro Rotation]</i>` : '';
+      const vetoHeaderTag = p.fundamentalHealth?.status === 'FAIL' ? ` 🔴 <b>[FUNDAMENTAL VETO]</b>` : '';
+      const chaseTag = Number.isFinite(Number(p.chaseCapPrice)) ? ` | Chase ≤ Rs. ${p.chaseCapPrice}` : '';
+      const trailPxTag = Number.isFinite(Number(p.trailArmPrice)) ? ` | Trail Rs. ${p.trailArmPrice}` : '';
       const rrTag = Number.isFinite(Number(p.netRR))
         ? ` | Net R:R ${round(p.netRR, 2)}:1${p.needsPullback ? ' (⚠️ Pullback Needed)' : ''}`
         : '';
@@ -1216,9 +1243,9 @@ export function formatUnifiedEodTelegramHtml(selection) {
         }
       }
       lines.push(
-        `<b>#${idx + 1} <code>$${escapeHtml(p.symbol)}</code></b> (${escapeHtml(p.sector)})${hydroTag}`,
+        `<b>#${idx + 1} <code>$${escapeHtml(p.symbol)}</code></b> (${escapeHtml(p.sector)})${hydroTag}${vetoHeaderTag}`,
         `• <b>Engine:</b> ${escapeHtml(p.engineLabel)} (<b>${round(p.winRatePct, 1)}% WR</b>${ssdTag})${conf}`,
-        `• <b>Plan:</b> LTP Rs. ${p.ltp} | SL Rs. ${p.slPrice} | TP Rs. ${p.tpPrice}${rrTag} (<i>${escapeHtml(p.exitNote)}</i>)${freshTag}${healthTag}`,
+        `• <b>${planLabel}:</b> LTP Rs. ${p.ltp}${chaseTag} | SL Rs. ${p.slPrice}${trailPxTag} | TP Rs. ${p.tpPrice}${rrTag} (<i>${escapeHtml(p.exitNote)}</i>)${freshTag}${healthTag}`,
         ``
       );
     });
@@ -1233,9 +1260,9 @@ export function formatUnifiedEodTelegramHtml(selection) {
 
   if (Array.isArray(selection?.cleanSsdTop5) && selection.cleanSsdTop5.length > 0) {
     const ssdLine = selection.cleanSsdTop5.map(
-      (r) => `<code>$${escapeHtml(r.symbol)}</code> ${round(r.ssdPct, 1)}% (≤${round(r.tradePlan?.gapCapPrice, 1)})`
+      (r) => `<code>$${escapeHtml(r.symbol)}</code> ${round(r.ssdPct, 1)}% (Cap ≤ ${round(r.tradePlan?.gapCapPrice, 1)})`
     );
-    lines.push(`🚀 <b>#9 Clean S_SD 20d (Excl. AVOID):</b> ${ssdLine.join(' • ')}`);
+    lines.push(`🚀 <b>#9 Clean S_SD 20d (Excl. AVOID • +1.8% Cap, 20d Hold):</b> ${ssdLine.join(' • ')}`);
   } else if (Array.isArray(selection?.standbySsdTop5) && selection.standbySsdTop5.length > 0) {
     const sbLine = selection.standbySsdTop5.map((r) => `<code>$${escapeHtml(r.symbol)}</code>`);
     lines.push(`🟡 <b>#9 Clean S_SD (STANDBY — Needs RISK-ON 100%):</b> ${sbLine.join(', ')}`);

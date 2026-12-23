@@ -190,7 +190,7 @@ export function computeFastGateMa20(stockSeries = [], asOfDate = null) {
     exposure = 0.5;
     label = 'SELECTIVE_50';
     maxDotsSlots = 3;
-    maxSsdSlots = 5;
+    maxSsdSlots = 0;
     reason = `Partial breadth/turnover support (breadth ${(lastBreadth * 100).toFixed(1)}%, turn ${turnoverRatio10v60.toFixed(2)}x)`;
   } else {
     exposure = 0.0;

@@ -660,7 +660,7 @@ export async function testTelegramConnection(customToken, customChatId) {
   // Always reset auth error on explicit user test to allow fresh verification
   resetTelegramAuthError();
 
-  const text = `🔔 <b>Drabyashree NEPSE Alert System</b>\n\n✅ <b>Connection Test Successful!</b>\nYour smartphone is now configured to receive real-time institutional alerts and 3:45 PM Daily Post-Market Setups.\n\n<i>Time: ${new Date().toLocaleTimeString('en-US', { timeZone: 'Asia/Kathmandu' })} NPT</i>`;
+  const text = `🔔 <b>Drabyashree NEPSE Alert System</b>\n\n✅ <b>Connection Test Successful!</b>\nYour smartphone is now configured to receive real-time institutional alerts and EOD Daily Post-Market Setups.\n\n<i>Time: ${new Date().toLocaleTimeString('en-US', { timeZone: 'Asia/Kathmandu' })} NPT</i>`;
 
   try {
     let activeIsTest = cfg.isTestServer;
@@ -5313,7 +5313,7 @@ export async function handleTelegramCommand(text, {
       `I monitor NEPSE institutional accumulation and send validated setups directly to your lockscreen!`,
       ``,
       `<b>⚡ Quick Commands to Send:</b>`,
-      `• <code>/unified</code> — Unified 3-Tier EOD Picks (#5 Dots / #8 Tier-B / #9 S_SD + Low-Cap)`,
+      `• <code>/unified</code> — Unified EOD Picks + FastGate_MA20 (#5 Dots / #8 Tier-B / #9 Clean S_SD)`,
       `• <code>/lowcap</code> (<code>/lowfloat</code>) — Low-Cap Operator Coil Radar (≤ Rs. 2,000)`,
       `• <code>/dots [SYMBOL]</code> — Empirical Dot Predictor v3 (A+ VCP / Combo B3 / H2)`,
       `• <code>/sniper</code> (<code>/dualtier</code>) — Dual-Tier Sniper Radar (Rs. 100–650 Agile Band)`,
@@ -5337,7 +5337,7 @@ export async function handleTelegramCommand(text, {
       `I monitor NEPSE institutional accumulation and send validated setups directly to your lockscreen!`,
       ``,
       `👑 <b>Automated Unified EOD &amp; On-Demand Scanners:</b>`,
-      `• <code>/unified</code>: Unified 3-Tier EOD Picks + FastGate_MA20 (#5 Dots ≤ Rs. 1,000 → #8 Tier-B → #9 Clean S_SD + Low-Cap ≤ Rs. 2,000)`,
+      `• <code>/unified</code>: Unified EOD Picks + FastGate_MA20 (#5 Dots ≤ Rs. 1,000 → #8 Tier-B → #9 Clean S_SD)`,
       `• <code>/lowcap</code> (<code>/lowfloat</code>, <code>/smallcap</code>): Low-Cap Operator Coil Radar ≤ Rs. 2,000 (excl. Commercial Banks)`,
       `• <code>/dots</code> or <code>/dots SYMBOL</code>: Empirical Dot Predictor v3 — A+ VCP, Combo B3 &amp; H2 Stealth Radar`,
       `• <code>/sniper</code> (<code>/dualtier</code>): Dual-Tier Break &amp; Retest Radar (Rs. 100–650 band) + FastGate_MA20`,
@@ -6241,7 +6241,7 @@ export async function handleTelegramCommand(text, {
     `❓ <b>Unrecognized Request:</b> <code>${escapeHtml(raw)}</code>`,
     `──────────────────────────`,
     `Here are verified commands you can send right now:`,
-    `• <code>/unified</code> — Unified 3-Tier EOD Picks + FastGate_MA20`,
+    `• <code>/unified</code> — Unified EOD Picks + FastGate_MA20 (#5 Dots / #8 Tier-B / #9 Clean S_SD)`,
     `• <code>/lowcap</code> — Low-Cap Operator Coil Radar (≤ Rs. 2,000)`,
     `• <code>/dots</code> — Empirical Dot Predictor v3`,
     `• <code>/sniper</code> — Dual-Tier Sniper Radar (Rs. 100–650)`,

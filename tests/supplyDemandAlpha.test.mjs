@@ -73,6 +73,19 @@ test('computeFastGateMa20 distinguishes RISK_ON_100, SELECTIVE_50, DEFENSIVE_CAS
   assert.equal(fgBear.label, 'DEFENSIVE_CASH_0');
   assert.equal(fgBear.maxDotsSlots, 0);
   assert.equal(fgBear.maxSsdSlots, 0);
+
+  // 4. Selective chop defense: rising turnover ratio >= 1.10x but declining price & breadth < 40%
+  const selectiveSeries = Array.from({ length: 65 }, (_, idx) => {
+    const s = makeSeries(`SEL${idx}`, 'Hydro Power', 65, 500, -0.005, 5_000_000);
+    for (let i = 55; i < 65; i++) {
+      s.adjusted[i].turnover = Math.round(s.adjusted[i].turnover * 1.6);
+    }
+    return s;
+  });
+  const fgSelective = computeFastGateMa20(selectiveSeries);
+  assert.equal(fgSelective.label, 'SELECTIVE_50');
+  assert.equal(fgSelective.maxDotsSlots, 3);
+  assert.equal(fgSelective.maxSsdSlots, 0, 'SELECTIVE_50 must set maxSsdSlots to 0 for chop defense');
 });
 
 test('computeStockSupplyDemandFeatures and rankCrossSectionalSupplyDemand rank clean leaders above churny laggards', () => {

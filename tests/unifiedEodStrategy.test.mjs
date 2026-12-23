@@ -402,4 +402,73 @@ test('Unified EOD allows #9 Clean S_SD only at RISK_ON_100 and marks Half-Risk a
   assert.equal(riskOnSel.cleanSsdTop5.length, 1);
   const riskOnHtml = formatUnifiedEodTelegramHtml(riskOnSel);
   assert.match(riskOnHtml, /#9 Clean S_SD 20d/);
+  assert.match(riskOnHtml, /Cap ≤ 539\.5/);
+  assert.match(riskOnHtml, /\+1\.8% Cap, 20d Hold/);
+});
+
+test('Unified EOD derives Tier A+ trailArmPct (+8.5%), shows rupee Trail/Chase, flags VETO badge, labels 1D Adv/Dec, and explains 0-pick filters', () => {
+  const sel = buildUnifiedEodSelection({
+    dotSnapshot: {
+      asOfDate: '2026-12-22',
+      fastGate: { exposure: 0, label: 'DEFENSIVE_CASH_0', breadthMa20Pct: 28.4, turnoverRatio10v60: 0.85 },
+      topSignals: [
+        {
+          symbol: 'GBBL',
+          convictionTier: 'A+',
+          historicalWinRatePct: 75.0,
+          dotScore: 93,
+          sector: 'Development Banks',
+          ltp: 400,
+          ssd: { ssdPct: 82.0 },
+          fundamentalHealth: { status: 'FAIL', vetoes: ['NPL > 5%'], warnings: [] },
+          tradePlan: {
+            chaseCapPrice: 416.0,
+            stopLossPrice: 364.0,
+            targetPrice: 460.0,
+            trailArmPrice: 434.0, // +8.5% (no trailArmPct field)
+            trailDropPct: 4.5,
+            maxHoldDays: 45,
+          },
+        },
+      ],
+    },
+    twoPillarScan: {
+      sessionDate: '2026-12-22',
+      marketBreadth: { advToday: 120, decToday: 100, advPctToday: 54.5 },
+      pillar1BearBounce: [],
+      pillar2AllWeatherLeaders: [],
+    },
+  });
+
+  const pick = sel.picks[0];
+  assert.equal(pick.trailArmPct, 8.5, 'Must derive +8.5% from trailArmPrice when trailArmPct is absent');
+  assert.equal(pick.trailArmPrice, 434.0);
+  assert.equal(pick.chaseCapPrice, 416.0);
+  assert.match(pick.exitNote, /\+8\.5% → -4\.5% Trail \| 45d/);
+
+  const html = formatUnifiedEodTelegramHtml(sel);
+  assert.match(html, /\[FUNDAMENTAL VETO\]/);
+  assert.match(html, /Standby Ref:/);
+  assert.match(html, /Chase ≤ Rs\. 416/);
+  assert.match(html, /Trail Rs\. 434/);
+  assert.match(html, /1D Adv\/Dec:/);
+
+  const emptySel = buildUnifiedEodSelection({
+    dotSnapshot: {
+      asOfDate: '2026-12-22',
+      topSignals: [
+        { symbol: 'HIGHPX', convictionTier: 'A+', ltp: 1500, ssd: { ssdPct: 90 } },
+        { symbol: 'LOWSSD', convictionTier: 'A', ltp: 400, ssd: { ssdPct: 55 } },
+      ],
+    },
+  });
+  assert.equal(emptySel.picks.length, 0);
+  assert.equal(emptySel.filterStats.highPriceCount, 1);
+  assert.equal(emptySel.filterStats.lowSsdCount, 1);
+  const emptyHtml = formatUnifiedEodTelegramHtml(emptySel);
+  assert.match(emptyHtml, /Filtered: 1 \(&gt; Rs\. 1,000\), 1 \(S_SD &lt; 70%\)/);
+
+  const lowCapEmptyHtml = formatLowCapUnder2000TelegramHtml({ sessionDate: '2026-12-22', breadthPct: 45, breadthGatePassed: true, candidates: [] });
+  assert.doesNotMatch(lowCapEmptyHtml, /all 4 Operator Coil gates/);
+  assert.match(lowCapEmptyHtml, /Match &lt; 15%/);
 });
