@@ -13,6 +13,11 @@ import { SessionDateDropdown } from './SessionDateDropdown';
 import { triggerHaptic } from '../utils/haptics';
 import LoadingShimmerBar from './LoadingShimmerBar';
 import { getCumulativeBrokerData } from '../utils/historyCache.js';
+import {
+  computeBrokerSideVwaps,
+  computeCanonicalDailyInstNetFlow,
+  buildZeroSumRows
+} from '../utils/sharedBrokerAggregationEngine.js';
 
 function safeNum(val, fallback = 0) {
   const n = Number(val);
@@ -89,10 +94,12 @@ function StockBrokerAnalysisTabInner({
     const cum = getCumulativeBrokerData(symbol);
     if (!cum) return {};
     const map = {};
-    const list = cum.allHoldings || cum.topHoldings || cum.topAccumulators || [];
+    const posList = cum.allHoldings || cum.topHoldings || cum.topAccumulators || [];
+    const negList = cum.allDistributors || cum.topDistributors || [];
+    const list = [...posList, ...negList];
     for (const b of list) {
       const id = String(b.brokerId || b.broker || b.id || b.brokerNo || '').replace(/^0+/, '');
-      if (!id) continue;
+      if (!id || map[id]) continue;
       const buyQty = Number(b.buyQty ?? b.buyVol ?? b.buyKitta ?? b.volume ?? 0);
       const sellQty = Number(b.sellQty ?? b.sellVol ?? b.sellKitta ?? 0);
       const netQty = Number(b.netQty ?? b.netKitta ?? b.signedHoldQty ?? b.netVol ?? b.remainingQty ?? b.holdKitta ?? (buyQty - sellQty));
@@ -100,7 +107,7 @@ function StockBrokerAnalysisTabInner({
       const sellAmt = Number(b.sellAmt ?? b.sellAmount ?? b.sellTurnoverNpr ?? 0);
       const avgBuy = Number(b.avgBuyRate ?? b.avgBuyPrice ?? (buyQty > 0 ? buyAmt / buyQty : 0));
       const avgSell = Number(b.avgSellRate ?? b.avgSellPrice ?? (sellQty > 0 ? sellAmt / sellQty : 0));
-      const holdAmt = netQty > 0 ? (b.holdAmt || b.totalHeldAmt || (buyAmt - sellAmt > 0 ? buyAmt - sellAmt : netQty * (avgBuy || ltp || 100))) : 0;
+      const holdAmt = netQty > 0 ? (b.holdAmt || b.totalHeldAmt || (buyAmt - sellAmt > 0 ? buyAmt - sellAmt : netQty * (avgBuy || ltp || 100))) : (netQty < 0 ? netQty * (avgSell || ltp || 100) : 0);
       const retention = buyQty > 0 ? Number(((Math.max(0, netQty) / buyQty) * 100).toFixed(1)) : (b.retentionPct !== undefined ? Number(b.retentionPct) : 0);
       map[id] = {
         id,
@@ -117,6 +124,7 @@ function StockBrokerAnalysisTabInner({
     }
     return map;
   });
+  const [zeroSumShowAll, setZeroSumShowAll] = useState(false);
   const [totalCumulativeHoldingKitta, setTotalCumulativeHoldingKitta] = useState(() => {
     const cum = getCumulativeBrokerData(symbol);
     if (!cum) return 0;
@@ -180,12 +188,13 @@ function StockBrokerAnalysisTabInner({
     setMultiDayDailyFlow([]);
     setTotalCumulativeHoldingKitta(0);
 
-    const parseAndSetHoldings = (bList, dateList = [], flowList = []) => {
+    const parseAndSetHoldings = (bList, dateList = [], flowList = [], distList = []) => {
       if (!Array.isArray(bList) || bList.length === 0) return false;
       const map = {};
-      for (const b of bList) {
+      const combined = [...bList, ...(Array.isArray(distList) ? distList : [])];
+      for (const b of combined) {
         const id = String(b.brokerId || b.broker || b.id || b.brokerNo || '').replace(/^0+/, '');
-        if (!id) continue;
+        if (!id || map[id]) continue;
         const buyQty = Number(b.buyQty ?? b.buyVol ?? b.buyKitta ?? b.volume ?? 0);
         const sellQty = Number(b.sellQty ?? b.sellVol ?? b.sellKitta ?? 0);
         const netQty = Number(b.netQty ?? b.netKitta ?? b.signedHoldQty ?? b.netVol ?? b.remainingQty ?? b.holdKitta ?? (buyQty - sellQty));
@@ -193,7 +202,7 @@ function StockBrokerAnalysisTabInner({
         const sellAmt = Number(b.sellAmt ?? b.sellAmount ?? b.sellTurnoverNpr ?? 0);
         const avgBuy = Number(b.avgBuyRate ?? b.avgBuyPrice ?? (buyQty > 0 ? buyAmt / buyQty : 0));
         const avgSell = Number(b.avgSellRate ?? b.avgSellPrice ?? (sellQty > 0 ? sellAmt / sellQty : 0));
-        const holdAmt = netQty > 0 ? (b.holdAmt || b.totalHeldAmt || (buyAmt - sellAmt > 0 ? buyAmt - sellAmt : netQty * (avgBuy || ltp || 100))) : 0;
+        const holdAmt = netQty > 0 ? (b.holdAmt || b.totalHeldAmt || (buyAmt - sellAmt > 0 ? buyAmt - sellAmt : netQty * (avgBuy || ltp || 100))) : (netQty < 0 ? netQty * (avgSell || ltp || 100) : 0);
         const retention = buyQty > 0 ? Number(((Math.max(0, netQty) / buyQty) * 100).toFixed(1)) : (b.retentionPct !== undefined ? Number(b.retentionPct) : 0);
         map[id] = {
           id,
@@ -223,31 +232,31 @@ function StockBrokerAnalysisTabInner({
 
     // Immediate hydration from allTimeHoldingData prop or bundled cumulative ledger
     const allTimeProp = allTimeHoldingData?.data || allTimeHoldingData;
+    const bundledCum = getCumulativeBrokerData(symbol);
+    const bundledDist = bundledCum?.allDistributors || bundledCum?.topDistributors || [];
     if (allTimeProp) {
       const propBrokers = (Array.isArray(allTimeProp.allHoldings) && allTimeProp.allHoldings.length > 0)
         ? allTimeProp.allHoldings
         : ((Array.isArray(allTimeProp.topHoldings) && allTimeProp.topHoldings.length > 0)
             ? allTimeProp.topHoldings
             : (allTimeProp.brokers || []));
+      const propDists = allTimeProp.allDistributors || allTimeProp.topDistributors || bundledDist;
       const propDates = allTimeProp.availableDates || [];
       const propFlow = allTimeProp.dailyFlow || [];
       if (propBrokers.length > 0) {
-        parseAndSetHoldings(propBrokers, propDates, propFlow);
+        parseAndSetHoldings(propBrokers, propDates, propFlow, propDists);
       }
       const sumPropHeld = propBrokers.reduce((sum, b) => sum + (Number(b.totalHeldQty || b.netQty || 0) > 0 ? Number(b.totalHeldQty || b.netQty || 0) : 0), 0);
       const effectivePropHeld = Number(allTimeProp.totalSharesHeldTillNow || sumPropHeld || 0);
       if (effectivePropHeld > 0) {
         setTotalCumulativeHoldingKitta(effectivePropHeld);
       }
-    } else {
-      const cum = getCumulativeBrokerData(symbol);
-      if (cum) {
-        const cumList = cum.allHoldings || cum.topHoldings || cum.topAccumulators || [];
-        if (cumList.length > 0) {
-          parseAndSetHoldings(cumList);
-          const sumCumHeld = cumList.reduce((sum, b) => sum + (Number(b.netQty || b.totalHeldQty || 0) > 0 ? Number(b.netQty || b.totalHeldQty || 0) : 0), 0);
-          setTotalCumulativeHoldingKitta(Number(cum.totalSharesHeldTillNow || sumCumHeld || 0));
-        }
+    } else if (bundledCum) {
+      const cumList = bundledCum.allHoldings || bundledCum.topHoldings || bundledCum.topAccumulators || [];
+      if (cumList.length > 0) {
+        parseAndSetHoldings(cumList, [], [], bundledDist);
+        const sumCumHeld = cumList.reduce((sum, b) => sum + (Number(b.netQty || b.totalHeldQty || 0) > 0 ? Number(b.netQty || b.totalHeldQty || 0) : 0), 0);
+        setTotalCumulativeHoldingKitta(Number(bundledCum.totalSharesHeldTillNow || sumCumHeld || 0));
       }
     }
 
@@ -296,7 +305,9 @@ function StockBrokerAnalysisTabInner({
           const bcr3 = Number(f.bcr3BuyPct || (vol > 0 ? +((bQty / vol) * 100).toFixed(1) : 0));
           const scr3 = Number(f.scr3SellPct || f.bcr3SellPct || (vol > 0 ? +((sQty / vol) * 100).toFixed(1) : 0));
           const sig = f.adSignal || (bcr3 > scr3 + 5 ? 'Accumulation' : (scr3 > bcr3 + 5 ? 'Distribution' : 'Neutral'));
-          const net = f.netFlow !== undefined ? f.netFlow : (bQty - sQty);
+          const net = (Array.isArray(f.brokers) && f.brokers.length > 0)
+            ? computeCanonicalDailyInstNetFlow(f.brokers)
+            : (f.netFlow !== undefined ? f.netFlow : (bQty - sQty));
 
           combinedFlowMap.set(f.date, {
             ...f,
@@ -354,10 +365,11 @@ function StockBrokerAnalysisTabInner({
         : (Array.isArray(resSm?.brokers) ? resSm.brokers : []);
       const list30 = res30?.allHoldings || res30?.brokers || [];
       const primaryList = (listAll.length > 0) ? listAll : ((Array.isArray(listSm) && listSm.length > 0) ? listSm : list30);
+      const distFallback = resAll?.allDistributors || resAll?.topDistributors || resSm?.allDistributors || resSm?.topDistributors || bundledDist;
 
-      const parsed = parseAndSetHoldings(primaryList, dates, flow);
+      const parsed = parseAndSetHoldings(primaryList, dates, flow, distFallback);
       if (!parsed && list30.length > 0) {
-        parseAndSetHoldings(list30, dates, flow);
+        parseAndSetHoldings(list30, dates, flow, distFallback);
       }
 
       // If symbol's all-time historical floorsheet is still syncing in the background, poll every 4s until complete
@@ -966,6 +978,7 @@ function StockBrokerAnalysisTabInner({
       const hasCumData = cumulativeHoldingMap && Object.keys(cumulativeHoldingMap).length > 0;
       const cum = cumulativeHoldingMap[idKey] || cumulativeHoldingMap[String(r.id)] || null;
       const rawCumHold = cum ? (cum.totalHeldQty || (cum.netQty > 0 ? cum.netQty : 0)) : 0;
+      const rawCumNet = cum && cum.netQty !== undefined ? Number(cum.netQty) : (hasCumData ? 0 : undefined);
       // Invariant: TOTAL HELD TILL TODAY always reflects authentic cumulative multi-session holding from archive
       const effectiveCumHold = hasCumData
         ? rawCumHold
@@ -995,6 +1008,7 @@ function StockBrokerAnalysisTabInner({
         buyMktShare: +((r.buyQty / totalBuyVol) * 100).toFixed(2),
         sellMktShare: +((r.sellQty / totalSellVol) * 100).toFixed(2),
         cumHoldQty: effectiveCumHold,
+        cumNetQty: rawCumNet,
         cumHoldAmt: cumAmt,
         cumAvgBuy: cumBuyPx,
         cumAvgSell: cumSellPx,
@@ -1006,21 +1020,23 @@ function StockBrokerAnalysisTabInner({
     return list.sort((a, b) => b.signedHoldQty - a.signedHoldQty || b.totalTrade - a.totalTrade);
   }, [floorsheetData, activeBrokerData, ltp, cumulativeHoldingMap, effectiveDate, effectiveDays, allStoredDates]);
 
-  // Top Chart Data (TOP HOLDINGS | TOP BUYERS | TOP SELLERS) dynamically driven by rankingMetric
+  // Top Chart Data (TOP HOLDINGS | TOP BUYERS | TOP SELLERS) dynamically driven by rankingMetric (BUG-BF6)
   const chartItems = useMemo(() => {
-    const isAmountMetric = rankingMetric === 'netFlow' || rankingMetric === 'grossAmt';
-    const isSingleSession = Boolean(
-      (effectiveDate && effectiveDate !== 'all' && effectiveDate !== 'ALL') ||
-      (effectiveDays === 1 || Number(effectiveDays) === 1)
+    const isAllTimeChart = Boolean(
+      !effectiveDate &&
+      (effectiveDays === 'all' || effectiveDays === 'ALL' || Number(effectiveDays) >= 300)
     );
+    const activeRows = brokerRecords.filter(b => isAllTimeChart || !b.isHistoricalHolderOnly);
 
     if (chartTab === 'holdings') {
       if (rankingMetric === 'netFlow') {
-        const enriched = brokerRecords.map(b => ({
+        const enriched = activeRows.map(b => ({
           ...b,
-          effectiveHoldAmt: isSingleSession ? Math.max(0, b.netAmt || 0) : ((b.cumHoldAmt !== undefined && b.cumHoldAmt > 0) ? b.cumHoldAmt : Math.max(0, b.netAmt || 0))
+          effectiveHoldAmt: isAllTimeChart
+            ? ((b.cumHoldAmt !== undefined && b.cumHoldAmt > 0) ? b.cumHoldAmt : Math.max(0, b.netAmt || 0))
+            : Math.max(0, b.netAmt || 0)
         })).filter(b => b.effectiveHoldAmt > 0);
-        const list = enriched.length > 0 ? enriched : brokerRecords;
+        const list = enriched.length > 0 ? enriched : activeRows;
         return [...list]
           .sort((a, b) => b.effectiveHoldAmt - a.effectiveHoldAmt)
           .slice(0, 10)
@@ -1033,7 +1049,7 @@ function StockBrokerAnalysisTabInner({
           }));
       }
       if (rankingMetric === 'grossAmt') {
-        return [...brokerRecords]
+        return [...activeRows]
           .sort((a, b) => (b.buyAmt + b.sellAmt) - (a.buyAmt + a.sellAmt))
           .slice(0, 10)
           .map(b => ({
@@ -1045,7 +1061,7 @@ function StockBrokerAnalysisTabInner({
           }));
       }
       if (rankingMetric === 'grossQty') {
-        return [...brokerRecords]
+        return [...activeRows]
           .sort((a, b) => (b.buyQty + b.sellQty) - (a.buyQty + a.sellQty))
           .slice(0, 10)
           .map(b => ({
@@ -1056,12 +1072,14 @@ function StockBrokerAnalysisTabInner({
             color: '#0284c7'
           }));
       }
-      // Default: netQty (Actual Total Kitta Held Till Today or in this session!)
-      const enriched = brokerRecords.map(b => ({
+      // Default: netQty (Window net kitta for 1D/5D/1M/3M/6M/1Y; cumulative pool for All-Time)
+      const enriched = activeRows.map(b => ({
         ...b,
-        effectiveHoldQty: isSingleSession ? Math.max(0, b.signedHoldQty || 0) : ((b.cumHoldQty !== undefined && b.cumHoldQty > 0) ? b.cumHoldQty : (b.signedHoldQty > 0 ? b.signedHoldQty : (b.totalHeldQty || 0)))
+        effectiveHoldQty: isAllTimeChart
+          ? ((b.cumHoldQty !== undefined && b.cumHoldQty > 0) ? b.cumHoldQty : (b.signedHoldQty > 0 ? b.signedHoldQty : (b.totalHeldQty || 0)))
+          : Math.max(0, b.signedHoldQty || 0)
       })).filter(b => b.effectiveHoldQty > 0);
-      const list = enriched.length > 0 ? enriched : brokerRecords;
+      const list = enriched.length > 0 ? enriched : activeRows;
       return [...list]
         .sort((a, b) => b.effectiveHoldQty - a.effectiveHoldQty)
         .slice(0, 10)
@@ -1075,8 +1093,34 @@ function StockBrokerAnalysisTabInner({
     }
 
     if (chartTab === 'buyers') {
-      if (isAmountMetric) {
-        return [...brokerRecords]
+      if (rankingMetric === 'netFlow') {
+        const netBuyers = activeRows.filter(b => (b.netAmt || 0) > 0);
+        return [...netBuyers]
+          .sort((a, b) => b.netAmt - a.netAmt)
+          .slice(0, 10)
+          .map(b => ({
+            id: b.id,
+            name: b.name,
+            value: b.netAmt,
+            displayVal: `+${formatShareHubCurrency(b.netAmt)}`,
+            color: '#10b981'
+          }));
+      }
+      if (rankingMetric === 'netQty') {
+        const netBuyers = activeRows.filter(b => (b.signedHoldQty || 0) > 0);
+        return [...netBuyers]
+          .sort((a, b) => b.signedHoldQty - a.signedHoldQty)
+          .slice(0, 10)
+          .map(b => ({
+            id: b.id,
+            name: b.name,
+            value: b.signedHoldQty,
+            displayVal: `+${formatCompactQty(b.signedHoldQty)}`,
+            color: '#10b981'
+          }));
+      }
+      if (rankingMetric === 'grossAmt') {
+        return [...activeRows]
           .filter(b => b.buyAmt > 0)
           .sort((a, b) => b.buyAmt - a.buyAmt)
           .slice(0, 10)
@@ -1088,7 +1132,7 @@ function StockBrokerAnalysisTabInner({
             color: '#10b981'
           }));
       }
-      return [...brokerRecords]
+      return [...activeRows]
         .filter(b => b.buyQty > 0)
         .sort((a, b) => b.buyQty - a.buyQty)
         .slice(0, 10)
@@ -1101,32 +1145,61 @@ function StockBrokerAnalysisTabInner({
         }));
     }
 
-    // Sellers
-    if (isAmountMetric) {
-      return [...brokerRecords]
-        .filter(b => b.sellAmt > 0)
-        .sort((a, b) => b.sellAmt - a.sellAmt)
+    // Sellers (respect Net Outflow / Net Shares vs Gross Turnover / Gross Shares)
+    if (chartTab === 'sellers') {
+      if (rankingMetric === 'netFlow') {
+        const netSellers = activeRows.filter(b => (b.netAmt || 0) < 0);
+        return [...netSellers]
+          .sort((a, b) => a.netAmt - b.netAmt)
+          .slice(0, 10)
+          .map(b => ({
+            id: b.id,
+            name: b.name,
+            value: Math.abs(b.netAmt),
+            displayVal: `-${formatShareHubCurrency(Math.abs(b.netAmt))}`,
+            color: '#f43f5e'
+          }));
+      }
+      if (rankingMetric === 'netQty') {
+        const netSellers = activeRows.filter(b => (b.signedHoldQty || 0) < 0);
+        return [...netSellers]
+          .sort((a, b) => a.signedHoldQty - b.signedHoldQty)
+          .slice(0, 10)
+          .map(b => ({
+            id: b.id,
+            name: b.name,
+            value: Math.abs(b.signedHoldQty),
+            displayVal: `-${formatCompactQty(Math.abs(b.signedHoldQty))}`,
+            color: '#f43f5e'
+          }));
+      }
+      if (rankingMetric === 'grossAmt') {
+        return [...activeRows]
+          .filter(b => b.sellAmt > 0)
+          .sort((a, b) => b.sellAmt - a.sellAmt)
+          .slice(0, 10)
+          .map(b => ({
+            id: b.id,
+            name: b.name,
+            value: b.sellAmt,
+            displayVal: formatShareHubCurrency(b.sellAmt),
+            color: '#f43f5e'
+          }));
+      }
+      return [...activeRows]
+        .filter(b => b.sellQty > 0)
+        .sort((a, b) => b.sellQty - a.sellQty)
         .slice(0, 10)
         .map(b => ({
           id: b.id,
           name: b.name,
-          value: b.sellAmt,
-          displayVal: formatShareHubCurrency(b.sellAmt),
+          value: b.sellQty,
+          displayVal: formatCompactQty(b.sellQty),
           color: '#f43f5e'
         }));
     }
-    return [...brokerRecords]
-      .filter(b => b.sellQty > 0)
-      .sort((a, b) => b.sellQty - a.sellQty)
-      .slice(0, 10)
-      .map(b => ({
-        id: b.id,
-        name: b.name,
-        value: b.sellQty,
-        displayVal: formatCompactQty(b.sellQty),
-        color: '#f43f5e'
-      }));
-  }, [brokerRecords, chartTab, rankingMetric]);
+    return [];
+  }, [brokerRecords, chartTab, rankingMetric, effectiveDate, effectiveDays]);
 
   const maxChartVal = useMemo(() => {
     const m = chartItems.reduce((max, item) => Math.max(max, Math.abs(item.value)), 0);
@@ -1268,8 +1341,10 @@ function StockBrokerAnalysisTabInner({
       cumHold = totalCumulativeHoldingKitta;
     }
 
-    const weightedAvgBuy = sessionBuy > 0 ? +(totalBuyAmt / sessionBuy).toFixed(2) : 0;
-    const weightedAvgSell = sessionSell > 0 ? +(totalSellAmt / sessionSell).toFixed(2) : 0;
+    const sideVwaps = computeBrokerSideVwaps(brokerRecords);
+    const weightedAvgBuy = sideVwaps.netAccumulatorsVwap || (sessionBuy > 0 ? +(totalBuyAmt / sessionBuy).toFixed(2) : 0);
+    const weightedAvgSell = sideVwaps.netDistributorsVwap || (sessionSell > 0 ? +(totalSellAmt / sessionSell).toFixed(2) : 0);
+    const marketVwap = sideVwaps.marketVwap || (sessionBuy > 0 ? +(totalBuyAmt / sessionBuy).toFixed(2) : 0);
     const overallRetention = sessionBuy > 0 ? Math.round((sessionHold / sessionBuy) * 100) : 0;
 
     const cumulativeWeightedAvgBuy = cumTotalBuyVol > 0 ? +(cumTotalBuyAmt / cumTotalBuyVol).toFixed(2) : 0;
@@ -1286,6 +1361,7 @@ function StockBrokerAnalysisTabInner({
       sessionHold,
       cumHold: effectiveTotalCumHold,
       cumHoldAmt,
+      marketVwap,
       weightedAvgBuy,
       weightedAvgSell,
       overallRetention,
@@ -2101,17 +2177,25 @@ function StockBrokerAnalysisTabInner({
           }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span style={{ fontSize: 22 }}>{effectiveDate ? '📅' : '🏆'}</span>
+                <span style={{ fontSize: 22 }}>{(effectiveDate || effectiveDays === 1 || Number(effectiveDays) === 1) ? '📅' : '🏆'}</span>
                 <div>
                   <div style={{ fontSize: 15, fontWeight: 900, color: '#ffffff', letterSpacing: '-0.01em' }}>
                     {effectiveDate
                       ? `Session Broker Flow Footprint (${effectiveDate}) — ${symbol}`
-                      : `Total Holding Till Today: Multi-Year Accumulator Pool (${symbol})`}
+                      : (effectiveDays === 1 || Number(effectiveDays) === 1)
+                        ? `Latest Session Accumulators (${activeDateDisplay || '1D'}) — ${symbol}`
+                        : (effectiveDays === 'all' || effectiveDays === 'ALL' || Number(effectiveDays) >= 300)
+                          ? `Total Holding Till Today: Multi-Year Accumulator Pool (${symbol})`
+                          : `${effectiveDays}D Rolling Accumulator Pool (${symbol})`}
                   </div>
                   <div style={{ fontSize: 11.5, color: '#94a3b8' }}>
                     {effectiveDate
                       ? `Authentic exchange session flow for ${effectiveDate}`
-                      : 'Authentic NEPSE Floorsheet Archive • Full Session History since 2022'}
+                      : (effectiveDays === 1 || Number(effectiveDays) === 1)
+                        ? 'Single-session NEPSE broker accumulation • Select All-Time for multi-year pool'
+                        : (effectiveDays === 'all' || effectiveDays === 'ALL' || Number(effectiveDays) >= 300)
+                          ? `Authentic NEPSE Floorsheet Archive • ${holdingCoverage?.label || 'Multi-Session Archive (unadjusted for bonus shares)'}`
+                          : `Rolling ${effectiveDays}-day net broker accumulation`}
                   </div>
                 </div>
               </div>
@@ -2330,7 +2414,13 @@ function StockBrokerAnalysisTabInner({
                 })}
               </div>
               <div style={{ fontSize: 10.5, color: '#64748b', fontStyle: 'italic' }}>
-                {rankingMetric === 'grossAmt' ? 'Matching ShareSansar turnover table' : rankingMetric === 'netFlow' ? 'Matching Smart Money institutional accumulation' : 'Volume-based ranking'}
+                {rankingMetric === 'grossAmt'
+                  ? 'Matching ShareSansar gross turnover table'
+                  : rankingMetric === 'netFlow'
+                    ? (chartTab === 'sellers'
+                        ? 'Matching Smart Money net institutional outflow'
+                        : 'Matching Smart Money net institutional inflow')
+                    : (chartTab === 'sellers' ? 'Net / gross share distribution ranking' : 'Volume-based ranking')}
               </div>
             </div>
 
@@ -2441,80 +2531,6 @@ function StockBrokerAnalysisTabInner({
               <div style={{ fontSize: 14, fontWeight: 900, color: '#ffffff', fontFamily: 'var(--font-mono)' }}>
                 {safeFmtInt(totalTransactions)}
               </div>
-            </div>
-          </div>
-
-          {/* Quick Timeframe & Session Date Selector (Always visible directly above table/cards) */}
-          <div style={{
-            background: '#111827',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
-            borderRadius: 12,
-            padding: '8px 12px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: 8
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', marginRight: 2 }}>
-                Timeframe:
-              </span>
-              {[
-                { days: 1, label: '1D' },
-                { days: 5, label: '5D' },
-                { days: 15, label: '15D' },
-                { days: 30, label: '1M (30D)' },
-                { days: 60, label: '2M' },
-                { days: 90, label: '3M' },
-                { days: 'all', label: '🏆 All-Time (Till Today)' }
-              ].map(item => {
-                const isAll = item.days === 'all' || item.days === 'ALL';
-                const isActive = !effectiveDate && !localFromDate && !localToDate && (
-                  isAll
-                    ? (effectiveDays === 'all' || effectiveDays === 'ALL' || Number(effectiveDays) >= 300)
-                    : (Number(effectiveDays) === item.days)
-                );
-                return (
-                  <button
-                    key={item.days}
-                    type="button"
-                    onClick={() => handleDaysSelect(item.days)}
-                    style={{
-                      padding: '4px 9px',
-                      borderRadius: 6,
-                      border: isActive ? (isAll ? '1.5px solid #10b981' : '1px solid #38bdf8') : '1px solid rgba(255,255,255,0.08)',
-                      background: isActive ? (isAll ? 'rgba(16, 185, 129, 0.28)' : 'rgba(2, 132, 199, 0.25)') : (isAll ? 'rgba(16, 185, 129, 0.08)' : 'rgba(255,255,255,0.03)'),
-                      color: isActive ? (isAll ? '#34d399' : '#38bdf8') : (isAll ? '#6ee7b7' : '#94a3b8'),
-                      fontSize: 11,
-                      fontWeight: 800,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    {item.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              {(() => {
-                const actualSessionDate = String(activeBrokerData?.businessDate || activeBrokerData?.toDate || activeBrokerData?.date || availableDates[0] || '').slice(0, 10);
-                const hasNewerMarketDate = Boolean(availableDates[0] && actualSessionDate && availableDates[0] > actualSessionDate);
-                const singleDayLabel = actualSessionDate
-                  ? (hasNewerMarketDate ? `Latest Disclosed (${actualSessionDate})` : `Latest Session (${actualSessionDate})`)
-                  : 'Latest Trading Session';
-                return (
-                  <SessionDateDropdown
-                    selectedSessionDate={effectiveDate || ''}
-                    onSelectDate={dt => handleDateSelect(dt)}
-                    availableDates={availableDates}
-                    label="Session:"
-                    latestLabel={effectiveDays > 1 ? `Multi-Day Window (${effectiveDays}D Cumulative)` : singleDayLabel}
-                    compact={true}
-                  />
-                );
-              })()}
             </div>
           </div>
 
@@ -2889,10 +2905,12 @@ function StockBrokerAnalysisTabInner({
                               {formatShareHubCurrency(b.netAmt)}
                             </div>
                           </td>
-                          <td style={{ padding: '8px 6px', textAlign: 'right', fontWeight: 800, color: '#38bdf8', fontFamily: 'var(--font-mono)' }}>
+                          <td style={{ padding: '8px 6px', textAlign: 'right', fontWeight: 800, color: (b.cumNetQty !== undefined && b.cumNetQty < 0) ? '#f43f5e' : '#38bdf8', fontFamily: 'var(--font-mono)' }}>
                             {b.cumHoldQty !== undefined && b.cumHoldQty > 0
                               ? `+${safeFmtInt(b.cumHoldQty)}`
-                              : (b.cumHoldQty === 0 ? '—' : (cumulativeHoldingMap && Object.keys(cumulativeHoldingMap).length > 0 ? '—' : '...'))}
+                              : (b.cumNetQty !== undefined && b.cumNetQty < 0
+                                  ? safeFmtInt(b.cumNetQty)
+                                  : (b.cumHoldQty === 0 ? '—' : (cumulativeHoldingMap && Object.keys(cumulativeHoldingMap).length > 0 ? '—' : '...')))}
                           </td>
                           <td style={{ padding: '8px 6px', textAlign: 'right', color: '#e2e8f0', fontFamily: 'var(--font-mono)' }}>
                             {safeNum(b.avgBuy) > 0 ? safeNum(b.avgBuy).toFixed(2) : (b.buyQty > 0 && b.buyAmt > 0 ? (b.buyAmt / b.buyQty).toFixed(2) : '—')}
@@ -2945,10 +2963,13 @@ function StockBrokerAnalysisTabInner({
                       <td style={{ padding: '10px 6px', textAlign: 'right', color: '#10b981', fontFamily: 'var(--font-mono)' }}>{safeFmtInt(brokerHoldingTotals?.sessionBuy)}</td>
                       <td style={{ padding: '10px 6px', textAlign: 'right', color: '#f43f5e', fontFamily: 'var(--font-mono)' }}>{safeFmtInt(brokerHoldingTotals?.sessionSell)}</td>
                       <td style={{ padding: '10px 6px', textAlign: 'right', color: '#cbd5e1', fontFamily: 'var(--font-mono)' }}>{safeFmtInt(brokerHoldingTotals?.sessionMatched)}</td>
-                      <td style={{ padding: '10px 6px', textAlign: 'right', color: '#38bdf8', fontFamily: 'var(--font-mono)' }}>+{safeFmtInt(brokerHoldingTotals?.sessionHold)}</td>
+                      <td style={{ padding: '10px 6px', textAlign: 'right', color: '#38bdf8', fontFamily: 'var(--font-mono)' }}>
+                        <div>+{safeFmtInt(brokerHoldingTotals?.sessionHold)}</div>
+                        <div style={{ fontSize: 9.5, color: '#94a3b8', fontWeight: 600 }}>Net: 0 (Zero-Sum)</div>
+                      </td>
                       <td style={{ padding: '10px 6px', textAlign: 'right', color: '#10b981', fontWeight: 900, fontFamily: 'var(--font-mono)' }}>+{safeFmtInt(brokerHoldingTotals?.cumHold)}</td>
-                      <td style={{ padding: '10px 6px', textAlign: 'right', color: '#e2e8f0', fontFamily: 'var(--font-mono)' }}>{safeNum(brokerHoldingTotals?.weightedAvgBuy) > 0 ? safeNum(brokerHoldingTotals?.weightedAvgBuy).toFixed(2) : '—'}</td>
-                      <td style={{ padding: '10px 6px', textAlign: 'right', color: '#e2e8f0', fontFamily: 'var(--font-mono)' }}>{safeNum(brokerHoldingTotals?.weightedAvgSell) > 0 ? safeNum(brokerHoldingTotals?.weightedAvgSell).toFixed(2) : '—'}</td>
+                      <td title="Net Accumulators Volume-Weighted Avg Buy" style={{ padding: '10px 6px', textAlign: 'right', color: '#34d399', fontFamily: 'var(--font-mono)' }}>{safeNum(brokerHoldingTotals?.weightedAvgBuy) > 0 ? safeNum(brokerHoldingTotals?.weightedAvgBuy).toFixed(2) : '—'}</td>
+                      <td title="Net Distributors Volume-Weighted Avg Sell" style={{ padding: '10px 6px', textAlign: 'right', color: '#fb7185', fontFamily: 'var(--font-mono)' }}>{safeNum(brokerHoldingTotals?.weightedAvgSell) > 0 ? safeNum(brokerHoldingTotals?.weightedAvgSell).toFixed(2) : '—'}</td>
                     </tr>
                   </tfoot>
                 ) : (
@@ -3032,7 +3053,7 @@ function StockBrokerAnalysisTabInner({
                       }}
                     >
                       <Download style={{ width: 11, height: 11 }} />
-                      <span>#{b.id} Trades</span>
+                      <span>#{b.id} CSV</span>
                     </button>
                   </div>
                 </div>
@@ -3092,17 +3113,24 @@ function StockBrokerAnalysisTabInner({
                   borderTop: '1px solid rgba(255,255,255,0.06)'
                 }}>
                   <div style={{
-                    background: (b.cumHoldQty > 0 || b.signedHoldQty > 0) ? 'rgba(16, 185, 129, 0.1)' : 'transparent',
-                    border: (b.cumHoldQty > 0 || b.signedHoldQty > 0) ? '1px solid rgba(16, 185, 129, 0.25)' : 'none',
+                    background: (b.cumHoldQty > 0 || b.signedHoldQty > 0) ? 'rgba(16, 185, 129, 0.1)' : ((b.cumNetQty !== undefined && b.cumNetQty < 0) ? 'rgba(244, 63, 94, 0.08)' : 'transparent'),
+                    border: (b.cumHoldQty > 0 || b.signedHoldQty > 0) ? '1px solid rgba(16, 185, 129, 0.25)' : ((b.cumNetQty !== undefined && b.cumNetQty < 0) ? '1px solid rgba(244, 63, 94, 0.25)' : 'none'),
                     borderRadius: 8,
                     padding: '4px 6px'
                   }}>
-                    <div style={{ fontSize: 10.5, color: '#10b981', fontWeight: 800 }}>🏆 Total Held Till Today</div>
-                    <div style={{ fontSize: 14, fontWeight: 900, color: '#10b981', fontFamily: 'var(--font-mono)' }}>
+                    <div style={{ fontSize: 10.5, color: (b.cumNetQty !== undefined && b.cumNetQty < 0) ? '#fb7185' : '#10b981', fontWeight: 800 }}>🏆 Total Held Till Today</div>
+                    <div style={{ fontSize: 14, fontWeight: 900, color: (b.cumNetQty !== undefined && b.cumNetQty < 0) ? '#f43f5e' : '#10b981', fontFamily: 'var(--font-mono)' }}>
                       {b.cumHoldQty !== undefined && b.cumHoldQty > 0
                         ? `+${safeFmtInt(b.cumHoldQty)} kitta`
-                        : (b.cumHoldQty === 0 ? '0 kitta' : (effectiveDays === 'all' ? `+${safeFmtInt(Math.max(0, safeNum(b.signedHoldQty)))} kitta` : '...'))}
+                        : (b.cumNetQty !== undefined && b.cumNetQty < 0
+                            ? `${safeFmtInt(b.cumNetQty)} kitta`
+                            : (b.cumHoldQty === 0 ? '0 kitta' : (effectiveDays === 'all' ? `+${safeFmtInt(Math.max(0, safeNum(b.signedHoldQty)))} kitta` : '...')))}
                     </div>
+                    {b.cumHoldAmt ? (
+                      <div style={{ fontSize: 9.5, color: '#cbd5e1', marginTop: 1, fontFamily: 'var(--font-mono)' }}>
+                        All-Time Val: {formatShareHubCurrency(Math.abs(b.cumHoldAmt))}
+                      </div>
+                    ) : null}
                     {effectiveDays !== 'all' && (
                       <div style={{ fontSize: 9.5, color: '#94a3b8', marginTop: 1 }}>
                         Session: {isNetPositive ? '+' : ''}{safeFmtInt(b.signedHoldQty)}
@@ -3110,9 +3138,9 @@ function StockBrokerAnalysisTabInner({
                     )}
                   </div>
                   <div style={{ textAlign: 'center' }}>
-                    <div style={{ fontSize: 11, color: '#94a3b8' }}>Hold Amount</div>
+                    <div style={{ fontSize: 11, color: '#94a3b8' }}>Session Net Value</div>
                     <div style={{ fontSize: 13, fontWeight: 800, color: isNetPositive ? '#38bdf8' : '#f43f5e', fontFamily: 'var(--font-mono)' }}>
-                      {formatShareHubCurrency(b.holdAmt)}
+                      {safeNum(b.netAmt) > 0 ? '+' : ''}{formatShareHubCurrency(b.netAmt)}
                     </div>
                   </div>
                   <div style={{ textAlign: 'right' }}>
@@ -3209,7 +3237,7 @@ function StockBrokerAnalysisTabInner({
             <div style={{ padding: 10, borderRadius: 12, background: 'rgba(56, 189, 248, 0.08)', border: '1px solid rgba(56, 189, 248, 0.2)' }}>
               <div style={{ fontSize: 11, color: '#38bdf8', fontWeight: 700 }}>
                 {effectiveDays === 'all' || effectiveDays === 'ALL' || Number(effectiveDays) >= 300
-                  ? `Net Broker Accumulation (${holdingCoverage?.sessionCount ? `${holdingCoverage.sessionCount} Sessions` : '42 Sessions'})`
+                  ? `Net Broker Accumulation (${holdingCoverage?.sessionCount ? `${holdingCoverage.sessionCount.toLocaleString()} Sessions` : 'Covered Archive'})`
                   : 'Total Net Held Float'}
               </div>
               <div style={{ fontSize: 16, fontWeight: 900, color: '#ffffff', fontFamily: 'var(--font-mono)', marginTop: 2 }}>
@@ -3227,17 +3255,17 @@ function StockBrokerAnalysisTabInner({
             <div style={{ padding: 10, borderRadius: 12, background: 'rgba(168, 85, 247, 0.08)', border: '1px solid rgba(168, 85, 247, 0.2)' }}>
               <div style={{ fontSize: 11, color: '#c084fc', fontWeight: 700 }}>Market VWAP</div>
               <div style={{ fontSize: 16, fontWeight: 900, color: '#ffffff', fontFamily: 'var(--font-mono)', marginTop: 2 }}>
-                Rs. {safeNum(activeBrokerData?.vwap || (activeBrokerData?.totalAmount && activeBrokerData?.totalVolume ? +(activeBrokerData.totalAmount / activeBrokerData.totalVolume).toFixed(2) : brokerHoldingTotals?.weightedAvgBuy)).toFixed(2)}
+                Rs. {safeNum(activeBrokerData?.vwap || (activeBrokerData?.totalAmount && activeBrokerData?.totalVolume ? +(activeBrokerData.totalAmount / activeBrokerData.totalVolume).toFixed(2) : brokerHoldingTotals?.marketVwap)).toFixed(2)}
               </div>
             </div>
             <div style={{ padding: 10, borderRadius: 12, background: 'rgba(59, 130, 246, 0.08)', border: '1px solid rgba(59, 130, 246, 0.2)' }}>
-              <div style={{ fontSize: 11, color: '#60a5fa', fontWeight: 700 }}>Weighted Avg Buy</div>
+              <div style={{ fontSize: 11, color: '#60a5fa', fontWeight: 700 }}>Net Buyers Avg Entry</div>
               <div style={{ fontSize: 16, fontWeight: 900, color: '#ffffff', fontFamily: 'var(--font-mono)', marginTop: 2 }}>
                 {safeNum(brokerHoldingTotals?.weightedAvgBuy) > 0 ? `Rs. ${safeNum(brokerHoldingTotals.weightedAvgBuy).toFixed(2)}` : '—'}
               </div>
             </div>
             <div style={{ padding: 10, borderRadius: 12, background: 'rgba(244, 63, 94, 0.08)', border: '1px solid rgba(244, 63, 94, 0.2)' }}>
-              <div style={{ fontSize: 11, color: '#fb7185', fontWeight: 700 }}>Weighted Avg Sell</div>
+              <div style={{ fontSize: 11, color: '#fb7185', fontWeight: 700 }}>Net Sellers Avg Exit</div>
               <div style={{ fontSize: 16, fontWeight: 900, color: '#ffffff', fontFamily: 'var(--font-mono)', marginTop: 2 }}>
                 {safeNum(brokerHoldingTotals?.weightedAvgSell) > 0 ? `Rs. ${safeNum(brokerHoldingTotals.weightedAvgSell).toFixed(2)}` : '—'}
               </div>
@@ -3245,7 +3273,12 @@ function StockBrokerAnalysisTabInner({
             <div style={{ padding: 10, borderRadius: 12, background: 'rgba(245, 158, 11, 0.08)', border: '1px solid rgba(245, 158, 11, 0.2)' }}>
               <div style={{ fontSize: 11, color: '#fbbf24', fontWeight: 700 }}>A/D Signal ({activeBrokerData?.period || (String(effectiveDays).toLowerCase() === 'all' ? 'All-Time' : `${effectiveDays}D`)})</div>
               <div style={{ fontSize: 15, fontWeight: 900, color: '#ffffff', fontFamily: 'var(--font-mono)', marginTop: 2 }}>
-                {activeBrokerData?.adSignal || 'Neutral'} {activeBrokerData?.adStrength ? `(${activeBrokerData.adStrength})` : ''}
+                {(() => {
+                  const baseSig = activeBrokerData?.adSignal || 'Neutral';
+                  const isThin1D = (effectiveDays === 1 || Number(effectiveDays) === 1 || Boolean(effectiveDate)) && totalAmount > 0 && totalAmount < 6000000;
+                  const labelSig = (isThin1D && (baseSig === 'Accumulation' || baseSig === 'Distribution')) ? `Thin Vol — ${baseSig}` : baseSig;
+                  return `${labelSig}${activeBrokerData?.adStrength ? ` (${activeBrokerData.adStrength})` : ''}`;
+                })()}
               </div>
             </div>
           </div>
@@ -3269,10 +3302,10 @@ function StockBrokerAnalysisTabInner({
             }}>
               <div>
                 <span style={{ color: '#38bdf8', fontWeight: 800 }}>
-                  {holdingCoverage?.label || 'Since 2026-08-27 (42 sessions)'}
+                  {holdingCoverage?.label || 'Multi-Session Archive'}
                 </span>
                 <span style={{ marginLeft: 6 }}>
-                  • Pre-{holdingCoverage?.startDate || '2026-08-27'} baseline unknown • Unadjusted for splits / bonus shares
+                  • {holdingCoverage?.startDate ? `Pre-${holdingCoverage.startDate} baseline unknown` : 'Pre-archive baseline unknown'} • Unadjusted for splits / bonus shares
                 </span>
               </div>
               <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: '#64748b' }}>
@@ -3370,7 +3403,9 @@ function StockBrokerAnalysisTabInner({
                   </thead>
                   <tbody>
                     {dailyFlowList.map(df => {
-                      const net = Number(df.netFlow !== undefined ? df.netFlow : ((df.topAccumulator?.netQty || df.topBuyer?.buyQty || 0) - (df.topDistributor?.sellQty || df.topSeller?.sellQty || 0)));
+                      const net = (Array.isArray(df.brokers) && df.brokers.length > 0)
+                        ? computeCanonicalDailyInstNetFlow(df.brokers)
+                        : Number(df.netFlow !== undefined ? df.netFlow : ((df.topAccumulator?.netQty || df.topBuyer?.buyQty || 0) - Math.abs(df.topDistributor?.netQty || df.topDistributor?.sellQty || df.topSeller?.sellQty || 0)));
                       const isSelectedSession = effectiveDate === df.date;
                       const sessionVwap = df.vwap || (df.turnover && df.buyVol ? (df.turnover / df.buyVol).toFixed(2) : null);
                       return (
@@ -3420,7 +3455,7 @@ function StockBrokerAnalysisTabInner({
                                   distId = String(dist.broker || dist.brokerId || dist.id);
                                 }
                               }
-                              const distVal = dist ? (dist.sellQty || dist.sellVol || Math.abs(dist.netQty || 0)) : 0;
+                              const distVal = dist ? (dist.netQty != null && dist.netQty < 0 ? Math.abs(dist.netQty) : (dist.sellQty || dist.sellVol || Math.abs(dist.netQty || 0))) : 0;
                               return distId ? `#${distId} (-${formatCompactQty(Math.abs(distVal))})` : '—';
                             })()}
                           </td>
@@ -3428,29 +3463,38 @@ function StockBrokerAnalysisTabInner({
                             {(() => {
                               const bcr = Number(df.bcr3BuyPct || 0);
                               const scr = Number(df.scr3SellPct || df.bcr3SellPct || 0);
-                              const sig = df.adSignal || (bcr > scr + 5 ? 'Accumulation' : (scr > bcr + 5 ? 'Distribution' : 'Neutral'));
-                              const pct = sig === 'Accumulation' ? bcr : sig === 'Distribution' ? scr : Math.max(bcr, scr);
-                              const isAcc = sig === 'Accumulation';
-                              const isDist = sig === 'Distribution';
+                              const spread = Number((bcr - scr).toFixed(1));
+                              const rawSig = df.adSignal || (spread > 5 ? 'Accumulation' : (spread < -5 ? 'Distribution' : 'Neutral'));
+                              const isThinDay = Number(df.turnover || 0) > 0 && Number(df.turnover || 0) < 6000000;
+                              const sig = (isThinDay && (rawSig === 'Accumulation' || rawSig === 'Distribution')) ? `Thin ${rawSig.slice(0, 5)}.` : rawSig;
+                              const isAcc = rawSig === 'Accumulation';
+                              const isDist = rawSig === 'Distribution';
                               const bg = isAcc ? 'rgba(16, 185, 129, 0.15)' : isDist ? 'rgba(244, 63, 94, 0.15)' : 'rgba(245, 158, 11, 0.15)';
                               const border = isAcc ? 'rgba(16, 185, 129, 0.3)' : isDist ? 'rgba(244, 63, 94, 0.3)' : 'rgba(245, 158, 11, 0.3)';
                               const textCol = isAcc ? '#10b981' : isDist ? '#f43f5e' : '#fbbf24';
                               return (
-                                <span style={{
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: 4,
-                                  padding: '2px 8px',
-                                  borderRadius: 9999,
-                                  background: bg,
-                                  border: `1px solid ${border}`,
-                                  color: textCol,
-                                  fontSize: 11,
-                                  fontWeight: 800
-                                }}>
+                                <span
+                                  title={`Top-3 Buy Concentration: ${bcr}% vs Top-3 Sell Concentration: ${scr}% (Spread: ${spread > 0 ? '+' : ''}${spread}%)`}
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    padding: '2px 8px',
+                                    borderRadius: 9999,
+                                    background: bg,
+                                    border: `1px solid ${border}`,
+                                    color: textCol,
+                                    fontSize: 11,
+                                    fontWeight: 800
+                                  }}
+                                >
                                   <span>{isAcc ? '🟢' : isDist ? '🔴' : '🟡'}</span>
                                   <span>{sig}</span>
-                                  {pct > 0 && <span style={{ fontFamily: 'var(--font-mono)', opacity: 0.9 }}>({pct}%)</span>}
+                                  {(bcr > 0 || scr > 0) && (
+                                    <span style={{ fontFamily: 'var(--font-mono)', opacity: 0.9 }}>
+                                      (Δ{spread > 0 ? '+' : ''}{spread}%)
+                                    </span>
+                                  )}
                                 </span>
                               );
                             })()}
@@ -3546,61 +3590,144 @@ function StockBrokerAnalysisTabInner({
             Zero Sum Floorsheet isolates net institutional capital inflow:
           </div>
 
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5, textAlign: 'left' }}>
-              <thead>
-                <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.1)', color: '#94a3b8', fontSize: 11 }}>
-                  <th style={{ padding: '8px 6px' }}>BROKER</th>
-                  <th style={{ padding: '8px 6px', textAlign: 'right' }}>BUY {zeroSumUnit === 'amount' ? '(RS.)' : '(KITTA)'}</th>
-                  <th style={{ padding: '8px 6px', textAlign: 'right' }}>SELL {zeroSumUnit === 'amount' ? '(RS.)' : '(KITTA)'}</th>
-                  <th style={{ padding: '8px 6px', textAlign: 'right' }}>MATCHED</th>
-                  <th style={{ padding: '8px 6px', textAlign: 'right' }}>NET FLOW {zeroSumUnit === 'amount' ? '(RS.)' : '(KITTA)'}</th>
-                  <th style={{ padding: '8px 6px', textAlign: 'right' }}>STATUS</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(brokerRecords || []).slice(0, 30).map((b, idx) => {
-                  const netQty = safeNum(b.buyQty) - safeNum(b.sellQty);
-                  const isNetBuy = zeroSumUnit === 'amount' ? (safeNum(b.netAmt) > 0) : (netQty > 0);
-                  const buyDisplay = zeroSumUnit === 'amount' ? formatShareHubCurrency(b.buyAmt) : safeFmtInt(b.buyQty);
-                  const sellDisplay = zeroSumUnit === 'amount' ? formatShareHubCurrency(b.sellAmt) : safeFmtInt(b.sellQty);
-                  const matchedDisplay = zeroSumUnit === 'amount' ? formatShareHubCurrency(b.matchedAmt || (safeNum(b.matchedQty) * (safeNum(b.avgBuy) || ltp || 100))) : safeFmtInt(b.matchedQty);
-                  const netDisplay = zeroSumUnit === 'amount'
-                    ? ((safeNum(b.netAmt) >= 0 ? '+' : '') + formatShareHubCurrency(b.netAmt))
-                    : ((netQty >= 0 ? '+' : '') + safeFmtInt(netQty));
+          {(() => {
+            const { rows: zsRows, hiddenCount, totals: zsTotals } = buildZeroSumRows(brokerRecords, zeroSumShowAll);
+            const hasRawFloorsheet = Boolean(
+              (Array.isArray(floorsheetData?.rows) && floorsheetData.rows.length > 0) ||
+              (Array.isArray(floorsheetData) && floorsheetData.length > 0) ||
+              zsTotals.matchedQty > 0
+            );
+            return (
+              <>
+                <div style={{ overflowX: 'auto' }}>
+                  <table style={{ width: '100%', minWidth: 540, borderCollapse: 'collapse', fontSize: 12.5, textAlign: 'left' }}>
+                    <thead>
+                      <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.1)', color: '#94a3b8', fontSize: 11 }}>
+                        <th style={{ padding: '8px 6px' }}>BROKER</th>
+                        <th style={{ padding: '8px 6px', textAlign: 'right' }}>BUY {zeroSumUnit === 'amount' ? '(RS.)' : '(KITTA)'}</th>
+                        <th style={{ padding: '8px 6px', textAlign: 'right' }}>SELL {zeroSumUnit === 'amount' ? '(RS.)' : '(KITTA)'}</th>
+                        <th title="Same-broker self-matched trades (Buyer === Seller). Shows '—' when tick-level floorsheet is unavailable." style={{ padding: '8px 6px', textAlign: 'right' }}>SELF-MATCH</th>
+                        <th style={{ padding: '8px 6px', textAlign: 'right' }}>NET FLOW {zeroSumUnit === 'amount' ? '(RS.)' : '(KITTA)'}</th>
+                        <th style={{ padding: '8px 6px', textAlign: 'right' }}>STATUS</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {zsRows.map((b, idx) => {
+                        const netQty = safeNum(b.buyQty) - safeNum(b.sellQty);
+                        const isNetBuy = zeroSumUnit === 'amount' ? (safeNum(b.netAmt) >= 0) : (netQty >= 0);
+                        const buyDisplay = zeroSumUnit === 'amount' ? formatShareHubCurrency(b.buyAmt) : safeFmtInt(b.buyQty);
+                        const sellDisplay = zeroSumUnit === 'amount' ? formatShareHubCurrency(b.sellAmt) : safeFmtInt(b.sellQty);
+                        const matchedDisplay = !hasRawFloorsheet
+                          ? '—'
+                          : (zeroSumUnit === 'amount'
+                              ? formatShareHubCurrency(b.matchedAmt || (safeNum(b.matchedQty) * (safeNum(b.avgBuy) || ltp || 100)))
+                              : safeFmtInt(b.matchedQty));
+                        const netDisplay = zeroSumUnit === 'amount'
+                          ? ((safeNum(b.netAmt) >= 0 ? '+' : '') + formatShareHubCurrency(b.netAmt))
+                          : ((netQty >= 0 ? '+' : '') + safeFmtInt(netQty));
 
-                  return (
-                    <tr key={b.id || idx} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
-                      <td style={{ padding: '8px 6px', color: '#ffffff', fontWeight: 600 }}>
-                        {formatBrokerDisplay(b.id, b.name)}
-                      </td>
-                      <td style={{ padding: '8px 6px', textAlign: 'right', color: '#10b981', fontFamily: 'var(--font-mono)' }}>
-                        {buyDisplay}
-                      </td>
-                      <td style={{ padding: '8px 6px', textAlign: 'right', color: '#f43f5e', fontFamily: 'var(--font-mono)' }}>
-                        {sellDisplay}
-                      </td>
-                      <td style={{ padding: '8px 6px', textAlign: 'right', color: '#cbd5e1', fontFamily: 'var(--font-mono)' }}>
-                        {matchedDisplay}
-                      </td>
-                      <td style={{ padding: '8px 6px', textAlign: 'right', fontWeight: 800, color: isNetBuy ? '#10b981' : '#f43f5e', fontFamily: 'var(--font-mono)' }}>
-                        {netDisplay}
-                      </td>
-                      <td style={{ padding: '8px 6px', textAlign: 'right' }}>
-                        <span style={{
-                          fontSize: 10, fontWeight: 800, padding: '2px 6px', borderRadius: 6,
-                          background: isNetBuy ? 'rgba(16, 185, 129, 0.15)' : 'rgba(244, 63, 94, 0.15)',
-                          color: isNetBuy ? '#10b981' : '#f43f5e'
-                        }}>
-                          {isNetBuy ? 'ACCUMULATOR' : 'DISTRIBUTOR'}
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                        return (
+                          <tr key={b.id || idx} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+                            <td style={{ padding: '8px 6px', color: '#ffffff', fontWeight: 600 }}>
+                              {formatBrokerDisplay(b.id, b.name)}
+                            </td>
+                            <td style={{ padding: '8px 6px', textAlign: 'right', color: '#10b981', fontFamily: 'var(--font-mono)' }}>
+                              {buyDisplay}
+                            </td>
+                            <td style={{ padding: '8px 6px', textAlign: 'right', color: '#f43f5e', fontFamily: 'var(--font-mono)' }}>
+                              {sellDisplay}
+                            </td>
+                            <td style={{ padding: '8px 6px', textAlign: 'right', color: '#94a3b8', fontFamily: 'var(--font-mono)' }}>
+                              {matchedDisplay}
+                            </td>
+                            <td style={{ padding: '8px 6px', textAlign: 'right', fontWeight: 800, color: isNetBuy ? '#10b981' : '#f43f5e', fontFamily: 'var(--font-mono)' }}>
+                              {netDisplay}
+                            </td>
+                            <td style={{ padding: '8px 6px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                              <span style={{
+                                fontSize: 10, fontWeight: 800, padding: '2px 7px', borderRadius: 6,
+                                display: 'inline-block',
+                                whiteSpace: 'nowrap',
+                                background: isNetBuy ? 'rgba(16, 185, 129, 0.15)' : 'rgba(244, 63, 94, 0.15)',
+                                color: isNetBuy ? '#10b981' : '#f43f5e'
+                              }}>
+                                {isNetBuy ? 'NET BUY' : 'NET SELL'}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                    <tfoot>
+                      <tr style={{ borderTop: '2px solid rgba(16, 185, 129, 0.45)', background: 'rgba(15, 23, 42, 0.92)', fontWeight: 800 }}>
+                        <td style={{ padding: '10px 6px', color: '#10b981' }}>
+                          TOTAL (All {zsTotals.brokerCount} Brokers — Zero-Sum Proof)
+                        </td>
+                        <td style={{ padding: '10px 6px', textAlign: 'right', color: '#10b981', fontFamily: 'var(--font-mono)' }}>
+                          {zeroSumUnit === 'amount' ? formatShareHubCurrency(zsTotals.buyAmt) : safeFmtInt(zsTotals.buyQty)}
+                        </td>
+                        <td style={{ padding: '10px 6px', textAlign: 'right', color: '#f43f5e', fontFamily: 'var(--font-mono)' }}>
+                          {zeroSumUnit === 'amount' ? formatShareHubCurrency(zsTotals.sellAmt) : safeFmtInt(zsTotals.sellQty)}
+                        </td>
+                        <td style={{ padding: '10px 6px', textAlign: 'right', color: '#94a3b8', fontFamily: 'var(--font-mono)' }}>
+                          {!hasRawFloorsheet ? '—' : (zeroSumUnit === 'amount' ? formatShareHubCurrency(zsTotals.matchedAmt) : safeFmtInt(zsTotals.matchedQty))}
+                        </td>
+                        <td style={{ padding: '10px 6px', textAlign: 'right', color: '#38bdf8', fontFamily: 'var(--font-mono)' }}>
+                          {zeroSumUnit === 'amount' ? formatShareHubCurrency(Math.abs(zsTotals.netAmt) < 1 ? 0 : zsTotals.netAmt) : safeFmtInt(zsTotals.netQty)}
+                        </td>
+                        <td style={{ padding: '10px 6px', textAlign: 'right', color: '#10b981', fontSize: 10, whiteSpace: 'nowrap' }}>
+                          {zsTotals.netQty === 0 ? '✓ BALANCED' : '∑ PARTIAL'}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+                {hiddenCount > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 10, gap: 8, flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: 11, color: '#94a3b8' }}>
+                      Showing Top 15 Net Buyers &amp; Top 15 Net Sellers ({hiddenCount} mid-tier brokers hidden; Totals include all {zsTotals.brokerCount} brokers).
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setZeroSumShowAll(true)}
+                      style={{
+                        padding: '5px 10px',
+                        borderRadius: 7,
+                        border: '1px solid rgba(56, 189, 248, 0.4)',
+                        background: 'rgba(2, 132, 199, 0.2)',
+                        color: '#38bdf8',
+                        fontSize: 11,
+                        fontWeight: 800,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      Show All {zsTotals.brokerCount} Brokers
+                    </button>
+                  </div>
+                )}
+                {zeroSumShowAll && zsTotals.brokerCount > 30 && (
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 10 }}>
+                    <button
+                      type="button"
+                      onClick={() => setZeroSumShowAll(false)}
+                      style={{
+                        padding: '5px 10px',
+                        borderRadius: 7,
+                        border: '1px solid rgba(148, 163, 184, 0.35)',
+                        background: 'rgba(255,255,255,0.05)',
+                        color: '#cbd5e1',
+                        fontSize: 11,
+                        fontWeight: 700,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      Collapse to Top 15 Buyers / Top 15 Sellers
+                    </button>
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </div>
       )}
     </div>

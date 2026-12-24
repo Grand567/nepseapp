@@ -15,7 +15,7 @@
  */
 
 import { isPureNepseEquity } from './nepseEquityFilter.js';
-import { calculateSellDetails } from './calculations.js';
+import { calculateSellDetails, NEPSE_CIRCUIT_LIMIT_PCT } from './calculations.js';
 
 function num(v, fallback = 0) {
   const n = Number(v);
@@ -401,10 +401,46 @@ export function computeTrendStructureMetrics(rawCandles = [], currentLtp = 0, st
   const atr20 = trs.slice(-20).reduce((a, b) => a + b, 0) / Math.min(20, trs.length);
   const atrRatio = atr20 > 0 ? round2(atr5 / atr20) : 1;
 
-  const tr14 = trs.slice(-14).reduce((a, b) => a + b, 0) || 1;
-  const plusDi = round1((plusDMs.slice(-14).reduce((a, b) => a + b, 0) / tr14) * 100);
-  const minusDi = round1((minusDMs.slice(-14).reduce((a, b) => a + b, 0) / tr14) * 100);
-  const adx14 = (plusDi + minusDi) > 0 ? round1((Math.abs(plusDi - minusDi) / (plusDi + minusDi)) * 100) : 0;
+  // True 14-period Wilder-smoothed +DI, -DI, and ADX (BUG-MD2: replaces unsmoothed single-window DX)
+  const adxPeriod = 14;
+  let plusDi = 0;
+  let minusDi = 0;
+  let adx14 = 0;
+  if (trs.length > adxPeriod) {
+    let smTR = 0;
+    let smPlus = 0;
+    let smMinus = 0;
+    for (let i = 1; i <= adxPeriod; i++) {
+      smTR += trs[i];
+      smPlus += plusDMs[i];
+      smMinus += minusDMs[i];
+    }
+    const dxSeries = [];
+    for (let i = adxPeriod; i < trs.length; i++) {
+      if (i > adxPeriod) {
+        smTR = smTR - (smTR / adxPeriod) + trs[i];
+        smPlus = smPlus - (smPlus / adxPeriod) + plusDMs[i];
+        smMinus = smMinus - (smMinus / adxPeriod) + minusDMs[i];
+      }
+      const pdi = smTR > 0 ? (smPlus / smTR) * 100 : 0;
+      const mdi = smTR > 0 ? (smMinus / smTR) * 100 : 0;
+      const dx = (pdi + mdi) > 0 ? (Math.abs(pdi - mdi) / (pdi + mdi)) * 100 : 0;
+      dxSeries.push(dx);
+      plusDi = pdi;
+      minusDi = mdi;
+    }
+    plusDi = round1(plusDi);
+    minusDi = round1(minusDi);
+    if (dxSeries.length >= adxPeriod) {
+      let smAdx = dxSeries.slice(0, adxPeriod).reduce((a, b) => a + b, 0) / adxPeriod;
+      for (let j = adxPeriod; j < dxSeries.length; j++) {
+        smAdx = ((smAdx * (adxPeriod - 1)) + dxSeries[j]) / adxPeriod;
+      }
+      adx14 = round1(smAdx);
+    } else if (dxSeries.length > 0) {
+      adx14 = round1(dxSeries.reduce((a, b) => a + b, 0) / dxSeries.length);
+    }
+  }
 
   const sumVol20 = vols.slice(-20).reduce((a, b) => a + b, 0);
   const cmf20 = sumVol20 > 0 ? round2(mfvs.slice(-20).reduce((a, b) => a + b, 0) / sumVol20) : 0;
@@ -606,6 +642,7 @@ export function evaluateMarketDepthDecision({
   const isLockInCliff = Boolean(lockInRisk?.isCliff || lockInRisk?.isTrap || lockInRisk === true);
   const turnover = num(stock?.turnover ?? stock?.totalTurnover, 0);
   const isLowLiquidity = turnover > 0 && turnover < 2500000;
+  const isThinTurnover = turnover > 0 && turnover < 6000000;
   const isPriceSweetSpot = ltp > 0 && ltp < 650;
 
   // Slippage / Market Impact Warning for Holders
@@ -615,12 +652,12 @@ export function evaluateMarketDepthDecision({
     slippageWarning = `Your ${pos.kitta.toLocaleString()} kitta is ${ratio}x the entire Top-5 bid queue (${micro.top5BidQty.toLocaleString()} kitta). Split exits into staged limit orders; do not dump at market.`;
   }
 
-  // Exact Net P&L Calculation (Statutory NEPSE Brokerage + SEBON + DP + 5.0%/3.75% CGT)
+  // Exact Net P&L Calculation (Statutory NEPSE Brokerage + SEBON + DP + 5.0%/3.75% CGT — BUG-MD1)
   let netPnlSummary = null;
   if (pos.isHolding && pos.kitta > 0 && pos.wacc > 0 && ltp > 0) {
     const exitPx = micro.bestBid > 0 ? micro.bestBid : ltp;
     const sellCalc = calculateSellDetails(pos.kitta, exitPx, pos.wacc, pos.holdingPeriod === 'LONG_TERM' ? 'long' : 'short');
-    const netProfit = num(sellCalc?.netProfit, (exitPx - pos.wacc) * pos.kitta);
+    const netProfit = num(sellCalc?.netProfitLoss ?? sellCalc?.netProfit, (exitPx - pos.wacc) * pos.kitta);
     const totalCost = pos.kitta * pos.wacc;
     const netPct = totalCost > 0 ? round2((netProfit / totalCost) * 100) : 0;
     netPnlSummary = {
@@ -654,8 +691,8 @@ export function evaluateMarketDepthDecision({
   // Collect empirical vetoes & signals
   if (!isEquity) vetoes.push(`Non-equity instrument (${cleanSym}) — swing depth desk is calibrated for pure NEPSE equities only.`);
   if (isLockInCliff) vetoes.push('Promoter lock-in expiry supply cliff active within 30 days.');
-  if (micro.isCircuitLockedUp) vetoes.push('Locked at +9.9% Upper Circuit (0 asks) — cannot fill safely.');
-  if (micro.isCircuitLockedDown) vetoes.push('Locked at -9.9% Lower Circuit (0 bids) — exit liquidity frozen.');
+  if (micro.isCircuitLockedUp) vetoes.push(`Locked at +${NEPSE_CIRCUIT_LIMIT_PCT}% Upper Circuit (0 asks) — cannot fill safely.`);
+  if (micro.isCircuitLockedDown) vetoes.push(`Locked at -${NEPSE_CIRCUIT_LIMIT_PCT}% Lower Circuit (0 bids) — exit liquidity frozen.`);
   if (micro.hasLiveBook && micro.isWideSpread) vetoes.push(`Wide bid-ask spread (${micro.spreadPct}% > 1.5%) — high slippage cost.`);
   if (micro.wallPulledWarning) vetoes.push(`Spoof alert: ${micro.wallPulledDetails}.`);
   if (h5.status === 'DISTRIBUTION') vetoes.push(`5D institutional distribution active (Net Flow ${h5.netFlowPct}%, SCR3 ${h5.scr3}% vs BCR3 ${h5.bcr3}%).`);
@@ -735,8 +772,11 @@ export function evaluateMarketDepthDecision({
     reasons.push(`Caution: Negative/zero EPS (${epsVal}).`);
   }
   if (isLowLiquidity) {
-    score -= 6;
-    reasons.push('Low daily turnover (< Rs. 25 Lakh) — stick to small limit orders.');
+    score -= 16;
+    reasons.push('Very low daily turnover (< Rs. 25 Lakh) — stick to small limit orders.');
+  } else if (isThinTurnover) {
+    score -= 12;
+    reasons.push('Thin daily turnover (< Rs. 60 Lakh) — wait for institutional volume confirmation before sizing up.');
   }
 
   // Live Top-5 Book Microstructure Adjustment
@@ -765,7 +805,7 @@ export function evaluateMarketDepthDecision({
     }
   }
 
-  score = Math.max(0, Math.min(100, Math.round(score)));
+  score = Math.max(0, Math.min(isThinTurnover ? 74 : 100, Math.round(score)));
 
   // ── DECISION STATE MACHINE (HOLDER vs NON-HOLDER) ──
   let action = 'WATCH';
@@ -803,6 +843,7 @@ export function evaluateMarketDepthDecision({
     );
     const isStrongAdd = Boolean(
       isTierAQualified &&
+      !isThinTurnover &&
       isQuietVdu &&
       (trend.isVcpSqueeze || trend.cmf20 > 0 || h30.status === 'ACCUMULATION') &&
       !isNegativeEps &&
@@ -858,7 +899,7 @@ export function evaluateMarketDepthDecision({
       title = 'STAND ASIDE — TRAP OR DISTRIBUTION VETO';
       tone = 'red';
       guidance = vetoes[0] || 'Hard risk veto triggered. Stand aside and preserve cash.';
-    } else if (isTierAQualified && isQuietVdu && !isNegativeEps && score >= 70) {
+    } else if (isTierAQualified && isQuietVdu && !isNegativeEps && !isThinTurnover && score >= 70) {
       const hasImmediateAskCap = micro.hasLiveBook && micro.askWalls.some((w) => w.level === 0);
       if (sessionMode === 'OFF_MARKET_AMO' || hasImmediateAskCap || distFromFloorPct > 2.5) {
         action = 'LIMIT_BUY';

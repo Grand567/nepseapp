@@ -22,7 +22,8 @@ import crypto from 'crypto';
 import dns from 'dns';
 import dnsPromises from 'dns/promises';
 import { fileURLToPath } from 'url';
-import { getDetailedMarketStatus, formatNptDateIso, isMarketOpen } from '../src/utils/nepseCalendar.js';
+import { getDetailedMarketStatus, formatNptDateIso, isMarketOpen, countNepseTradingSessionsBetween } from '../src/utils/nepseCalendar.js';
+import { computeCanonicalSessionBreadth } from './utils/unifiedEodStrategy.mjs';
 import { auditAntiDematDumpGuard, db } from './db/ledgerStore.js';
 import {
   getTelegramConfigFromDb,
@@ -148,22 +149,33 @@ function resolveSettledCloseFromSqlite(symbol) {
 function computeHoldingT2AndNetPnl(holding, curPrice) {
   const buy = Number(holding?.buyPrice || holding?.ltp || 0);
   const qty = Math.max(1, Number(holding?.kitta || 100));
-  const entryTime = new Date(holding?.triggeredAt || Date.now()).getTime();
-  const daysHeld = Math.max(0, Math.floor((Date.now() - entryTime) / (24 * 60 * 60 * 1000)));
-  const isT2Cleared = holding?.isSettled === true || holding?.t2Cleared === true || daysHeld >= 2;
-  const t2StatusLabel = isT2Cleared ? '✅ T+2 Settled' : `⏳ T+2 Lock (Day ${daysHeld})`;
+  const entryDateObj = new Date(holding?.triggeredAt || Date.now());
+  const entryTime = entryDateObj.getTime();
+  const calendarDaysHeld = Math.max(0, Math.floor((Date.now() - entryTime) / (24 * 60 * 60 * 1000)));
+  const entryIso = formatNptDateIso(entryDateObj);
+  const todayIso = formatNptDateIso(new Date());
+  // BUG-TG8: Count authentic NEPSE trading sessions (Mon-Fri, excl. holidays) for CDSC T+2 settlement
+  const tradingDaysHeld = entryIso && todayIso && todayIso > entryIso
+    ? Math.max(0, countNepseTradingSessionsBetween(entryIso, todayIso))
+    : 0;
+  const isT2Cleared = holding?.isSettled === true || holding?.t2Cleared === true || tradingDaysHeld >= 2;
+  const t2StatusLabel = isT2Cleared ? '✅ T+2 Settled' : `⏳ T+2 Lock (Session ${tradingDaysHeld}/2)`;
   const grossPnlPct = buy > 0 ? +(((curPrice - buy) / buy) * 100).toFixed(2) : 0;
   const grossPnlRs = Math.round((curPrice - buy) * qty);
+  // BUG-TG9: Auto-apply 3.75% Long-Term CGT when held >= 365 days or explicitly LONG_TERM
+  const isLongTerm = holding?.holdingPeriod === 'LONG_TERM' || calendarDaysHeld >= 365;
+  const cgtRate = isLongTerm ? 0.0375 : 0.05;
+  const cgtRatePct = isLongTerm ? 3.75 : 5.0;
   let netPnlPct = grossPnlPct;
   let netPnlRs = grossPnlRs;
   if (buy > 0 && curPrice > 0) {
-    const { netReturnPct } = calculateNepseNetReturn(buy, curPrice, Math.max(buy * qty, buy * 10), 0.05);
+    const { netReturnPct } = calculateNepseNetReturn(buy, curPrice, Math.max(buy * qty, buy * 10), cgtRate);
     if (Number.isFinite(netReturnPct)) {
       netPnlPct = netReturnPct;
       netPnlRs = Math.round((netReturnPct / 100) * (buy * qty));
     }
   }
-  return { buy, qty, daysHeld, isT2Cleared, t2StatusLabel, grossPnlPct, grossPnlRs, netPnlPct, netPnlRs };
+  return { buy, qty, daysHeld: tradingDaysHeld, calendarDaysHeld, isT2Cleared, t2StatusLabel, grossPnlPct, grossPnlRs, netPnlPct, netPnlRs, cgtRatePct };
 }
 
 export function cleanBotToken(raw) {
@@ -511,44 +523,73 @@ export function escapeHtml(str) {
 
 /**
  * Splits long Telegram messages into chunks <= maxLen (default 3900)
- * preserving clean section dividers (\n──────────────────────────\n) or double-newlines.
- * Prevents Telegram HTTP 400 Bad Request "message is too long" (limit 4096 chars).
+ * preserving clean section dividers and balancing open HTML tags across chunks (BUG-TG5).
+ * Prevents Telegram HTTP 400 Bad Request "message is too long" or malformed HTML.
  */
 export function splitMessageIntoTelegramChunks(text, maxLen = 3900) {
   if (!text || text.length <= maxLen) return [text];
 
-  const chunks = [];
-  const delimiter = '\n──────────────────────────\n';
-  const parts = text.includes(delimiter) ? text.split(delimiter) : text.split('\n\n');
+  const rawChunks = [];
+  const delimiter = text.includes('\n──────────────────────────\n')
+    ? '\n──────────────────────────\n'
+    : (text.includes('\n━━━━━━━━━━━━━━━━━━━━━━━━━━\n') ? '\n━━━━━━━━━━━━━━━━━━━━━━━━━━\n' : '\n\n');
+  const parts = text.split(delimiter);
+  const softLimit = Math.max(200, maxLen - 64); // Reserve headroom for auto-closed/reopened tags
 
   let currentChunk = '';
   for (let i = 0; i < parts.length; i++) {
     const part = parts[i];
-    const separator = currentChunk ? (text.includes(delimiter) ? delimiter : '\n\n') : '';
-    if ((currentChunk + separator + part).length <= maxLen) {
+    const separator = currentChunk ? delimiter : '';
+    if ((currentChunk + separator + part).length <= softLimit) {
       currentChunk += separator + part;
     } else {
       if (currentChunk) {
-        chunks.push(currentChunk);
+        rawChunks.push(currentChunk);
         currentChunk = '';
       }
-      if (part.length <= maxLen) {
+      if (part.length <= softLimit) {
         currentChunk = part;
       } else {
         const lines = part.split('\n');
         for (const line of lines) {
-          if ((currentChunk + '\n' + line).length <= maxLen) {
-            currentChunk = currentChunk ? currentChunk + '\n' + line : line;
+          if ((currentChunk + (currentChunk ? '\n' : '') + line).length <= softLimit) {
+            currentChunk = currentChunk ? `${currentChunk}\n${line}` : line;
           } else {
-            if (currentChunk) chunks.push(currentChunk);
-            currentChunk = line.length > maxLen ? line.slice(0, maxLen) : line;
+            if (currentChunk) rawChunks.push(currentChunk);
+            currentChunk = line.length > softLimit ? line.slice(0, softLimit) : line;
           }
         }
       }
     }
   }
-  if (currentChunk) chunks.push(currentChunk);
-  return chunks.length > 0 ? chunks : [text.slice(0, maxLen)];
+  if (currentChunk) rawChunks.push(currentChunk);
+  if (rawChunks.length <= 1) return rawChunks.length > 0 ? rawChunks : [text.slice(0, maxLen)];
+
+  // Balance Telegram HTML formatting tags (b, i, u, s, code, pre) across chunk boundaries
+  const TAG_RE = /<(\/?)(b|i|u|s|code|pre)\b[^>]*>/gi;
+  let openStack = [];
+  const balanced = [];
+  for (let c = 0; c < rawChunks.length; c++) {
+    const prefix = openStack.map((t) => `<${t}>`).join('');
+    const body = rawChunks[c];
+    const nextStack = [...openStack];
+    TAG_RE.lastIndex = 0;
+    let m;
+    while ((m = TAG_RE.exec(body)) !== null) {
+      const isClose = m[1] === '/';
+      const tag = m[2].toLowerCase();
+      if (!isClose) {
+        nextStack.push(tag);
+      } else {
+        const idx = nextStack.lastIndexOf(tag);
+        if (idx >= 0) nextStack.splice(idx, 1);
+      }
+    }
+    const suffix = [...nextStack].reverse().map((t) => `</${t}>`).join('');
+    balanced.push(`${prefix}${body}${suffix}`);
+    openStack = nextStack;
+  }
+  return balanced;
 }
 
 /**
@@ -5079,24 +5120,42 @@ export function formatMorningDigestHtml(buyPicks = [], watchPicks = [], sessionD
   const normalizedBuy = (Array.isArray(buyPicks) ? buyPicks : []).map(p => p.result || p);
   const normalizedWatch = (Array.isArray(watchPicks) ? watchPicks : []).map(p => p.result || p);
 
-  const topBuys = normalizedBuy.slice(0, 5);
+  const fg = options?.fastGate || null;
+  const isCashGate = Boolean(fg && typeof fg.exposure === 'number' && fg.exposure === 0);
+  const topBuys = isCashGate ? normalizedBuy.slice(0, 3) : normalizedBuy.slice(0, 5);
   const topWatch = normalizedWatch.slice(0, 5);
 
   const sections = [];
 
   // Header
+  const fgHeaderLine = fg && typeof fg.exposure === 'number'
+    ? `\n🚦 <b>FastGate_MA20:</b> ${isCashGate ? '🛡️ DEFENSIVE CASH (0%) — STANDBY ONLY' : (fg.exposure >= 1 ? '🟢 RISK-ON (100%)' : '⚖️ SELECTIVE (50%)')}`
+    : '';
   sections.push(
     `🌅 <b>DRABYASHREE NEPSE: MORNING STOCK SELECTION DIGEST</b>\n` +
-    `📅 <b>Target Session:</b> <code>${dateStr}</code> | ⏰ <b>Dispatch:</b> Pre-Market (10:45 AM NPT)\n` +
+    `📅 <b>Target Session:</b> <code>${dateStr}</code> | ⏰ <b>Dispatch:</b> Pre-Market (10:45 AM NPT)${fgHeaderLine}\n` +
     `──────────────────────────`
   );
 
-  // Buy Candidates Section
+  // Buy Candidates Section (BUG-TG6: Respect FastGate 0% Defensive Cash instead of blasting active BUY picks)
   if (topBuys.length === 0) {
     sections.push(
       `🛡️ <b>CAPITAL PRESERVATION DIRECTIVE</b>\n` +
       `• No scrips cleared the strict <b>Score ≥ 70</b> quantitative confluence gate today.\n` +
       `• <b>Action:</b> Hold 100% Cash. Capital protected; do not force trades in uncertain regimes.`
+    );
+  } else if (isCashGate) {
+    const standbyRows = topBuys.map((res, idx) => {
+      const sym = res.symbol || 'STOCK';
+      const sector = res.sector || 'Equities';
+      const score = res.compositeScore ?? 70;
+      const ltp = res.executionPlan?.entryLtp ?? res.executionPlan?.entryZone?.[0] ?? '-';
+      return `• <b>#${idx + 1} <code>${sym}</code></b> (${sector}) — Score ${score}/100 (LTP Rs. ${ltp})`;
+    }).join('\n');
+    sections.push(
+      `🟡 <b>STANDBY ONLY (FastGate_MA20 = DEFENSIVE CASH 0%):</b>\n` +
+      `<i>Auto-entries paused. Do NOT chase morning buys until FastGate unlocks ≥ 50% (verify via <code>/unified</code> &amp; <code>/analyze SYMBOL</code>).</i>\n` +
+      standbyRows
     );
   } else {
     sections.push(`🎯 <b>TOP QUALIFIED BUY SETUPS (Score ≥ 70):</b>`);
@@ -5424,24 +5483,10 @@ export async function handleTelegramCommand(text, {
     lower === '/tier1' || lower === 'tier1'
   ) {
     const scan = scanDualTierCandidates({ db, maxPrice: 650, minTurnover: 2500000, limit: 10 });
-    let realBreadthPct = Number(scan.breadthPct || 0);
+    // BUG-TG3: Use canonical pure-equity close-vs-prevClose breadth (never intraday close > open)
+    const canonicalBr = computeCanonicalSessionBreadth(db);
+    let realBreadthPct = canonicalBr ? Number(canonicalBr.advPctToday) : Number(scan.breadthPct || 0);
     let realNepseClose = scan.nepseClose;
-    if (realBreadthPct <= 0 && db) {
-      try {
-        const dtRow = db.prepare(`SELECT MAX(trade_date) as dt FROM daily_stock_summary WHERE COALESCE(is_quarantined, 0) = 0`).get();
-        if (dtRow?.dt) {
-          const bRow = db.prepare(`
-            SELECT
-              SUM(CASE WHEN close_price > open_price THEN 1 ELSE 0 END) as adv,
-              SUM(CASE WHEN close_price < open_price THEN 1 ELSE 0 END) as dec
-            FROM daily_stock_summary
-            WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0
-          `).get(dtRow.dt);
-          const tot = Number(bRow?.adv || 0) + Number(bRow?.dec || 0);
-          if (tot > 0) realBreadthPct = +((Number(bRow.adv) / tot) * 100).toFixed(1);
-        }
-      } catch (_) {}
-    }
     try {
       const basePath = path.resolve(__dirname, '../src/data/nepse_index_baseline.json');
       if (fs.existsSync(basePath)) {
@@ -6186,6 +6231,15 @@ export async function handleTelegramCommand(text, {
     }
 
     // Scenario B: User provided an explicit purchase price
+    // BUG-TG9: Reject invalid Stop-Loss >= Buy Price to prevent inverted risk defense
+    if (!isNaN(inputStopLoss) && inputStopLoss >= inputBuyPrice) {
+      return await sendTelegramMessage([
+        `❌ <b>Invalid Stop-Loss for <code>${sym}</code></b>`,
+        `──────────────────────────`,
+        `Stop-Loss (<b>Rs. ${inputStopLoss.toFixed(2)}</b>) must be strictly <b>BELOW</b> your Buy Price (<b>Rs. ${inputBuyPrice.toFixed(2)}</b>).`,
+        `Example: <code>/track ${sym} ${inputBuyPrice} ${(inputBuyPrice * 0.95).toFixed(1)} ${kitta}</code>`
+      ].join('\n'), { chatId });
+    }
     let effectiveSl = (!isNaN(inputStopLoss) && inputStopLoss > 0)
       ? inputStopLoss
       : Math.round(inputBuyPrice * 0.95 * 10) / 10;

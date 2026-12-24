@@ -12,7 +12,7 @@
  * 7. Wyckoff phase classification & Safe Buy Zone bounds
  */
 
-import { aggregateBrokerMicrostructure, TOP_NEPSE_BROKERS, PHASE_DEFINITIONS, getBrokerName } from './sharedBrokerAggregationEngine.js';
+import { aggregateBrokerMicrostructure, computeCanonicalDailyInstNetFlow, TOP_NEPSE_BROKERS, PHASE_DEFINITIONS, getBrokerName } from './sharedBrokerAggregationEngine.js';
 
 export { TOP_NEPSE_BROKERS, PHASE_DEFINITIONS, getBrokerName };
 
@@ -184,7 +184,12 @@ export function calculateMultiDayDiagnostics(dailyHistory, days = 1) {
     const topDist = [...dayBrokers].filter(b => b.netQty < 0).sort((a, b) => a.netQty - b.netQty)[0] || dayTopSellers[0] || null;
     const dayVol = Math.max(Number(day.totalVolume || 0), dayBrokers.reduce((s, b) => s + b.buyQty, 0));
     const dayTurnover = Number(day.totalTurnover || day.turnover || (dayVol * Number(day.closePrice || day.close || 0)));
-    const netFlow = (topAcc?.netQty || 0) - Math.abs(topDist?.netQty || 0);
+    const netFlow = computeCanonicalDailyInstNetFlow(dayBrokers);
+    const top3BuyQty = dayTopBuyers.slice(0, 3).reduce((s, b) => s + b.buyQty, 0);
+    const top3SellQty = dayTopSellers.slice(0, 3).reduce((s, b) => s + b.sellQty, 0);
+    const bcr3BuyPct = dayVol > 0 ? Number(((top3BuyQty / dayVol) * 100).toFixed(1)) : 0;
+    const scr3SellPct = dayVol > 0 ? Number(((top3SellQty / dayVol) * 100).toFixed(1)) : 0;
+    const adSignal = bcr3BuyPct > scr3SellPct + 5 ? 'Accumulation' : (scr3SellPct > bcr3BuyPct + 5 ? 'Distribution' : 'Neutral');
 
     return {
       date: day.date,
@@ -194,6 +199,9 @@ export function calculateMultiDayDiagnostics(dailyHistory, days = 1) {
       totalVolume: dayVol,
       vwap: dayVol > 0 ? Number((dayTurnover / dayVol).toFixed(2)) : Number(day.closePrice || 0),
       netFlow,
+      bcr3BuyPct,
+      scr3SellPct,
+      adSignal,
       topBuyer: dayTopBuyers[0] || null,
       topSeller: dayTopSellers[0] || null,
       topHolder: topAcc,

@@ -89,8 +89,14 @@ import {
 } from '../utils/accumulationDistributionEngine';
 import { calculateMultiDayDiagnostics, buildDailyHistoryFromStockData } from '../utils/microstructureEngine';
 import { calculateStockSignals } from '../utils/stockSignals';
-import { calculateStockMetrics, formatNprMoney } from '../utils/stockMetrics';
-import { evaluateOrderFlowVeto, evaluateOperatorOffloadWarning } from '../utils/sharedBrokerAggregationEngine';
+import { calculateStockMetrics, computeCalendarPeriodReturn, formatNprMoney } from '../utils/stockMetrics';
+import {
+  evaluateOrderFlowVeto,
+  evaluateOperatorOffloadWarning,
+  computeTopBrokerSideVwap,
+  resolveCumulativeSessionCount,
+  computeCanonicalDailyInstNetFlow
+} from '../utils/sharedBrokerAggregationEngine';
 import { getCumulativeBrokerData } from '../utils/historyCache';
 import StockSignalsCard from './StockSignalsCard';
 import StockFundamentalsTab from './StockFundamentalsTab';
@@ -198,7 +204,7 @@ function StockEntryExitCard({ entryExitPlan, d, isPrimePick, onOpenAnalyzer, onO
   const verdictUpper = String(verdict).toUpperCase();
   const isExtremeValuation = verdictUpper.includes('EXTREME VALUATION') || verdictUpper.includes('ELEVATED VALUATION') || verdictUpper.includes('AVOID CHASING');
   const isLossMaking = verdictUpper.includes('OPERATING LOSS') || entryExitPlan?.riskGate?.isLossMaking;
-  const isLowLiquidity = verdictUpper.includes('LOW LIQUIDITY') || Boolean(entryExitPlan?.riskGate?.isLowLiquidity);
+  const isLowLiquidity = verdictUpper.includes('LOW LIQUIDITY') || Boolean(entryExitPlan?.riskGate?.isLowLiquidity || entryExitPlan?.riskGate?.isLowLiquidityGate);
   const isBull = (verdictUpper.includes('BUY') || verdictUpper.includes('ACCUMULATE') || verdictUpper.includes('STRONG ENTRY') || verdictUpper.includes('HIGH-CONVICTION')) && !verdictUpper.startsWith('HOLD') && !verdictUpper.startsWith('REDUCE') && !verdictUpper.startsWith('NO TRADE') && !verdictUpper.startsWith('EXIT');
   const isAvoid = (verdictUpper.startsWith('NO TRADE') || verdictUpper.startsWith('REDUCE') || verdictUpper.startsWith('EXIT') || (verdictUpper.startsWith('AVOID') && !verdictUpper.startsWith('HOLD')) || rawSetupScore < 40) && !isExtremeValuation;
   const setupScore = isAvoid ? Math.min(45, rawSetupScore) : rawSetupScore;
@@ -452,10 +458,10 @@ function StockEntryExitCard({ entryExitPlan, d, isPrimePick, onOpenAnalyzer, onO
         })()}
 
 
-        {/* Box 2: Target 1 / Resistance 1 */}
+        {/* Box 2: Target 1 / Swing Reference */}
         <div>
           <div style={{ fontSize: 12, color: '#94a3b8', fontWeight: 700, textTransform: 'uppercase' }}>
-            {isExtremeValuation ? 'Target 1 (Trailing Target)' : isAvoid ? 'Overhead Resistance (T1)' : isHoldWait ? 'Target 1 (Post-Trigger 1.5R)' : 'Target 1 (Swing 1.5R)'}
+            {isExtremeValuation ? 'Target 1 (Trailing Target)' : isAvoid ? 'Target 1 (1.5R Reference)' : isHoldWait ? 'Target 1 (Post-Trigger 1.5R)' : 'Target 1 (Swing 1.5R)'}
           </div>
           <div style={{
             fontSize: 13,
@@ -464,23 +470,21 @@ function StockEntryExitCard({ entryExitPlan, d, isPrimePick, onOpenAnalyzer, onO
             fontFamily: 'var(--font-mono)',
             marginTop: 2
           }}>
-            {t1Price != null ? `Rs. ${fmt(t1Price)}${t1GrossPct != null ? ` (${t1GrossPct >= 0 ? '+' : ''}${t1GrossPct}%)` : ''}` : '—'}
+            {t1Price != null ? `Rs. ${fmt(t1Price)}${t1GrossPct != null ? ` (${t1GrossPct >= 0 ? '+' : ''}${t1GrossPct}% gross)` : ''}` : '—'}
           </div>
           <div style={{ fontSize: 12, fontWeight: 700, color: isAvoid ? '#94a3b8' : '#34d399', marginTop: 1 }}>
-            {isAvoid ? (
-              <span style={{ color: '#94a3b8', fontSize: 12 }}>Profit-Taking / Trim Resistance</span>
-            ) : t1NetPct != null ? (
-              <>Net: {t1NetPct >= 0 ? '+' : ''}{t1NetPct}% <span style={{ fontSize: 12, color: '#64748b', fontWeight: 400 }}>(-5.0% ST CGT+fees)</span></>
+            {t1NetPct != null ? (
+              <>Net: {t1NetPct >= 0 ? '+' : ''}{t1NetPct}% <span style={{ fontSize: 11, color: '#64748b', fontWeight: 400 }}>(-5.0% ST CGT+fees)</span></>
             ) : (
               <span style={{ color: '#64748b', fontSize: 12 }}>—</span>
             )}
           </div>
         </div>
 
-        {/* Box 3: Target 2 / Supply Ceiling */}
+        {/* Box 3: Target 2 / Extension Reference */}
         <div>
           <div style={{ fontSize: 12, color: '#94a3b8', fontWeight: 700, textTransform: 'uppercase' }}>
-            {isAvoid ? 'Supply Ceiling (T2)' : isExtremeValuation ? 'Target 2 (Resistance Ceiling)' : isHoldWait ? 'Target 2 (Post-Trigger 3.0R)' : 'Target 2 (Runner 3.0R)'}
+            {isAvoid ? 'Target 2 (3.0R Extension)' : isExtremeValuation ? 'Target 2 (Resistance Ceiling)' : isHoldWait ? 'Target 2 (Post-Trigger 3.0R)' : 'Target 2 (Runner 3.0R)'}
           </div>
           <div style={{
             fontSize: 13,
@@ -489,13 +493,11 @@ function StockEntryExitCard({ entryExitPlan, d, isPrimePick, onOpenAnalyzer, onO
             fontFamily: 'var(--font-mono)',
             marginTop: 2
           }}>
-            {t2Price != null ? `Rs. ${fmt(t2Price)}${t2GrossPct != null ? ` (${t2GrossPct >= 0 ? '+' : ''}${t2GrossPct}%)` : ''}` : '—'}
+            {t2Price != null ? `Rs. ${fmt(t2Price)}${t2GrossPct != null ? ` (${t2GrossPct >= 0 ? '+' : ''}${t2GrossPct}% gross)` : ''}` : '—'}
           </div>
           <div style={{ fontSize: 12, fontWeight: 700, color: isAvoid ? '#64748b' : '#c084fc', marginTop: 1 }}>
-            {isAvoid ? (
-              <span style={{ color: '#64748b', fontSize: 12 }}>Heavy Overhead Supply</span>
-            ) : t2NetPct != null ? (
-              <>Net: {t2NetPct >= 0 ? '+' : ''}{t2NetPct}% <span style={{ fontSize: 12, color: '#64748b', fontWeight: 400 }}>(-5.0% ST CGT+fees)</span></>
+            {t2NetPct != null ? (
+              <>Net: {t2NetPct >= 0 ? '+' : ''}{t2NetPct}% <span style={{ fontSize: 11, color: '#64748b', fontWeight: 400 }}>(-5.0% ST CGT+fees)</span></>
             ) : (
               <span style={{ color: '#64748b', fontSize: 12 }}>—</span>
             )}
@@ -562,7 +564,7 @@ function StockEntryExitCard({ entryExitPlan, d, isPrimePick, onOpenAnalyzer, onO
             {entryExitPlan?.riskGate?.isInstitutionalDumping ? (
               <>Institutional Distribution Warning: Top brokers are net distributing inventory ({entryExitPlan?.riskGate?.warning || 'Heavy broker offloading detected'}). Despite a technical setup score of {setupScore}/100, fresh buy positions should be avoided to prevent getting trapped in institutional supply.</>
             ) : isLowLiquidity ? (
-              <>Liquidity Gate Active: Session turnover is below the Rs. 60L institutional liquidity floor ({verdict}). Low turnover increases slippage and exit friction — stand aside on fresh entries until liquidity expands (Score: {setupScore}/100{winRate != null ? `, Analog Win Rate: ${winRate}%` : ''}).</>
+              <>Liquidity Gate Active: 20-day median turnover is below the Rs. 60L institutional liquidity floor ({verdict}). Thin sustained turnover increases slippage and exit friction — stand aside on fresh entries until liquidity expands (Score: {setupScore}/100{winRate != null ? `, Analog Win Rate: ${winRate}%` : ''}).</>
             ) : entryExitPlan?.riskGate?.isCircuitTrap ? (
               <>Circuit Ceiling Trap: Asset is within proximity of the daily circuit ceiling. Upside is mechanically capped against sudden gap-down risk.</>
             ) : entryExitPlan?.riskGate?.isLossMaking ? (
@@ -791,12 +793,16 @@ function BeginnerConfidenceCard({
 }) {
   const [selectedCapital, setSelectedCapital] = useState(25000);
 
-  // Check 1: Financial Health
+  // Check 1: Financial Health (EPS, Book Value, P/E valuation prudence & BFI NPL guard)
   const epsVal = Number(d?.eps);
   const bvVal = Number(d?.bookValue || d?.bv || 0);
+  const peVal = Number(d?.pe || (epsVal > 0 && Number(d?.ltp || 0) > 0 ? Number(d.ltp) / epsVal : 0));
+  const nplVal = d?.npl != null && d?.npl !== '' && !isNaN(Number(d?.npl)) ? Number(d.npl) : null;
   const hasEpsData = d?.eps !== undefined && d?.eps !== null && !isNaN(epsVal) && epsVal !== 0;
   const isLossMaking = hasEpsData && epsVal < 0;
-  const isGoodEps = hasEpsData && epsVal > 10 && bvVal >= 100;
+  const isHighNplRisk = nplVal != null && nplVal > 5.0;
+  const isExpensivePe = peVal > 60;
+  const isGoodEps = hasEpsData && epsVal > 10 && bvVal >= 100 && !isHighNplRisk && !isExpensivePe;
   const isModEps = hasEpsData && epsVal > 0;
 
   let check1Badge = '⚪ Data Pending / Filing Interim';
@@ -811,15 +817,27 @@ function BeginnerConfidenceCard({
     check1Color = '#f43f5e';
     check1Bg = 'rgba(244, 63, 94, 0.08)';
     check1Border = 'rgba(244, 63, 94, 0.25)';
+  } else if (isHighNplRisk) {
+    check1Badge = '🟠 Credit Quality Risk (High NPL)';
+    check1Desc = `Profitable (EPS Rs. ${epsVal.toFixed(1)}), but NPL (${nplVal.toFixed(2)}%) exceeds NRB 5% tolerance.`;
+    check1Color = '#f59e0b';
+    check1Bg = 'rgba(245, 158, 11, 0.08)';
+    check1Border = 'rgba(245, 158, 11, 0.25)';
+  } else if (isExpensivePe) {
+    check1Badge = '🟡 Profitable • Rich Valuation';
+    check1Desc = `Profitable (EPS Rs. ${epsVal.toFixed(1)}, BV Rs. ${bvVal.toFixed(1)}), but trades at elevated P/E (${peVal.toFixed(1)}x).`;
+    check1Color = '#f59e0b';
+    check1Bg = 'rgba(245, 158, 11, 0.08)';
+    check1Border = 'rgba(245, 158, 11, 0.25)';
   } else if (isGoodEps) {
-    check1Badge = '🟢 Strong & Profitable';
-    check1Desc = `Profitable company earning Rs. ${epsVal.toFixed(1)} per share with a solid Rs. ${bvVal.toFixed(1)} Book Value.`;
+    check1Badge = '🟢 Profitable & Solvent';
+    check1Desc = `Profitable company earning Rs. ${epsVal.toFixed(1)} per share with Rs. ${bvVal.toFixed(1)} Book Value${peVal > 0 ? ` (P/E ${peVal.toFixed(1)}x)` : ''}.`;
     check1Color = '#10b981';
     check1Bg = 'rgba(16, 185, 129, 0.08)';
     check1Border = 'rgba(16, 185, 129, 0.25)';
   } else if (isModEps) {
     check1Badge = '🟡 Moderate Earnings';
-    check1Desc = `Company is profitable (EPS Rs. ${epsVal.toFixed(1)}), though earnings growth is moderate.`;
+    check1Desc = `Company is profitable (EPS Rs. ${epsVal.toFixed(1)}), though earnings base is modest.`;
     check1Color = '#f59e0b';
     check1Bg = 'rgba(245, 158, 11, 0.08)';
     check1Border = 'rgba(245, 158, 11, 0.25)';
@@ -1099,7 +1117,7 @@ function BeginnerConfidenceCard({
       ? '⚠️ Caution: Entry Blocked (Low Liquidity)'
       : '⚠️ Caution: Entry Blocked by Consensus';
     check3Desc = _isLowLiqCheck3
-      ? `Price (Rs. ${ltp}) sits inside the Rs. ${entryLow}–${entryHigh} range, but fresh entry is blocked by "${entryExitPlan?.verdict || 'LOW LIQUIDITY'}". Thin daily turnover increases slippage — wait for liquidity above Rs. 60L.`
+      ? `Price (Rs. ${ltp}) sits inside the Rs. ${entryLow}–${entryHigh} range, but fresh entry is blocked by "${entryExitPlan?.verdict || 'LOW LIQUIDITY'}". 20-day median turnover is below Rs. 60L, increasing slippage — wait for liquidity expansion.`
       : `Price (Rs. ${ltp}) is inside the Rs. ${entryLow}–${entryHigh} range, but the Entry/Exit Analyzer verdict is "${entryExitPlan?.verdict || 'AVOID'}". A price inside the buy zone is NOT a safe entry when the quantitative engine blocks fresh entries.`;
     check3Color = '#f59e0b';
     check3Bg = 'rgba(245, 158, 11, 0.08)';
@@ -1264,8 +1282,8 @@ function BeginnerConfidenceCard({
                   ? 'Synthetic VAP Depth'
                   : isCardBrokerCrossSession
                   ? `Prev Session (${cardBrokerDate})`
-                  : brokerDays === 1 
-                  ? (realBrokerAnalysis ? '🟢 1D Live Intraday Tape' : 'Last 1 Day Floorsheet') 
+                  : brokerDays === 1
+                  ? (isMarketOpen() && realBrokerAnalysis ? '🟢 1D Live Intraday Tape' : `🌙 1D Settled EOD${cardBrokerDate ? ` (${cardBrokerDate})` : ' Floorsheet'}`)
                   : diag?.timeframeDays && diag.timeframeDays < brokerDays
                   ? `Showing ${diag.timeframeDays} Real Trading Days Loaded (${diag.timeframeDays}/${brokerDays}d)`
                   : `Last ${brokerDays} Trading Days Cumulative`}
@@ -1314,7 +1332,7 @@ function BeginnerConfidenceCard({
               3. Entry Timing & Price
             </span>
             <span style={{ fontSize: 9.5, fontWeight: 700, padding: '1.5px 6px', borderRadius: 4, background: 'rgba(255, 255, 255, 0.06)', color: '#cbd5e1', border: '1px solid rgba(255, 255, 255, 0.1)', whiteSpace: 'nowrap' }}>
-              20-Day Institutional VWAP & Support Zone
+              {brokerDays === 1 ? '1D Session VWAP & Support Zone' : `${brokerDays}-Day Institutional VWAP & Support Zone`}
             </span>
           </div>
           <div style={{ fontSize: 12, fontWeight: 800, color: check3Color, marginBottom: 4 }}>
@@ -2333,14 +2351,22 @@ export default function StockDetailModal({
     };
   }, [resolvedStock, liveDetail, realPriceHistory, liveQuote, modalSessionDate]);
 
+  // Corporate-action-adjusted price history shared by returns, signals, metrics (ADJ), technical gauges, CMF & oscillators
+  const adjustedPriceHistory = useMemo(() => {
+    const baseHist = (realPriceHistory && realPriceHistory.length > 0) ? realPriceHistory : (history || []);
+    if (!baseHist.length) return [];
+    const corpActions = dividendHistory?.dividends || dividendHistory?.actions || [];
+    return corpActions.length > 0 ? adjustPricesForCorporateActions(baseHist, corpActions) : baseHist;
+  }, [realPriceHistory, history, dividendHistory]);
+
   // ── Share Hub Parity: Algorithmic Observations & Metric Suite ──
   const calculatedSignals = useMemo(() => {
-    return calculateStockSignals(d?.symbol, d, realPriceHistory || history || []);
-  }, [d?.symbol, d, realPriceHistory, history]);
+    return calculateStockSignals(d?.symbol, d, adjustedPriceHistory.length > 0 ? adjustedPriceHistory : (realPriceHistory || history || []));
+  }, [d?.symbol, d, adjustedPriceHistory, realPriceHistory, history]);
 
   const stockMetrics = useMemo(() => {
-    return calculateStockMetrics(d, realPriceHistory || history || []);
-  }, [d, realPriceHistory, history]);
+    return calculateStockMetrics(d, realPriceHistory || history || [], adjustedPriceHistory);
+  }, [d, realPriceHistory, history, adjustedPriceHistory]);
 
   // Live chart update: when d.ltp changes during active trading session, keep 1D chart tail in sync
   useEffect(() => {
@@ -2523,20 +2549,12 @@ export default function StockDetailModal({
     if (typeof setGlobalActiveTab === 'function') setGlobalActiveTab('predictor');
   }, [d?.symbol, onClose, setGlobalActiveTab]);
 
-  // Corporate-action-adjusted price history shared by returns, CMF, and oscillators
-  const adjustedPriceHistory = useMemo(() => {
-    const baseHist = (realPriceHistory && realPriceHistory.length > 0) ? realPriceHistory : (history || []);
-    if (!baseHist.length) return [];
-    const corpActions = dividendHistory?.dividends || dividendHistory?.actions || [];
-    return corpActions.length > 0 ? adjustPricesForCorporateActions(baseHist, corpActions) : baseHist;
-  }, [realPriceHistory, history, dividendHistory]);
-
-  // Helper: compute performance return for N days using corporate-action-adjusted history
-  const computePerformance = useCallback((days) => {
+  // Helper: compute performance return for N trading sessions using corporate-action-adjusted history
+  const computePerformance = useCallback((sessions) => {
     const hist = adjustedPriceHistory;
     if (!hist || hist.length < 2) return null;
     const latest = hist[hist.length - 1]?.close;
-    const idx = Math.max(0, hist.length - 1 - days);
+    const idx = Math.max(0, hist.length - 1 - sessions);
     const past = hist[idx]?.close;
     if (!latest || !past || past === 0) return null;
     const pct = ((latest - past) / past) * 100;
@@ -2986,8 +3004,9 @@ export default function StockDetailModal({
     return {
       symbol: sym,
       timeframe: 'ALL',
-      tradingDays: Number(cumData.sessionsCount || 42),
-      timeframeDays: Number(cumData.sessionsCount || 42),
+      tradingDays: resolveCumulativeSessionCount(cumData) || Number(cumData.tradingDays || 0),
+      timeframeDays: resolveCumulativeSessionCount(cumData) || Number(cumData.tradingDays || 0),
+      coverage: cumData.coverage || null,
       totalVolume: Number(cumData.totalVolume || 0),
       totalSharesHeldTillNow: topAccs.reduce((s, b) => s + Math.max(0, b.netQty), 0),
       topHoldings: topAccs,
@@ -3219,10 +3238,10 @@ export default function StockDetailModal({
       if ((!realFloorsheet || !realFloorsheet.rows || realFloorsheet.rows.length === 0 || (realFloorsheet.totalElements > realFloorsheet.rows.length && realFloorsheet.rows.length <= 50)) && !floorsheetLoading) {
         fetchFloorsheetData(1, { date: brokerDate || modalSessionDate || '', size: 500 });
       }
-      // Ensure dedicated 5D swing broker analysis is loaded for the 5-day judgment card
+      // Ensure dedicated 5D swing broker analysis is loaded for the 5-day judgment card (BUG-MD13: avoid Tier-0 truncated top-5 drift vs backend)
       if (!broker5DData && !broker5DLoading) {
         setBroker5DLoading(true);
-        fetchRealBrokerAnalysis(d.symbol, 5, { refresh: false })
+        fetchRealBrokerAnalysis(d.symbol, 5, { refresh: true })
           .then(b5 => { if (!isCancelled && b5) setBroker5DData(b5); })
           .catch(() => {})
           .finally(() => { if (!isCancelled) setBroker5DLoading(false); });
@@ -3691,22 +3710,26 @@ export default function StockDetailModal({
 
   const peerStocks = useMemo(() => getPeerStocks(d, allStocks), [d, allStocks]);
 
-  // Real performance values from actual price history
+  // Real performance values from actual price history (1 Year uses true 365 calendar days, NOT 365 trading sessions)
   const performanceValues = useMemo(() => {
-    const computeVal = (days, label) => {
-      const real = computePerformance(days);
+    const computeVal = (sessions, label) => {
+      const real = computePerformance(sessions);
       if (real) return { label, val: `${real.bull ? '+' : ''}${real.pct}%`, bull: real.bull, isReal: true };
       return { label, val: '—', bull: true, isReal: false };
     };
+    const oneYearCal = computeCalendarPeriodReturn(adjustedPriceHistory, 365);
+    const oneYearChip = oneYearCal
+      ? { label: '1 Year', val: `${oneYearCal.bull ? '+' : ''}${oneYearCal.pct}%`, bull: oneYearCal.bull, isReal: true }
+      : { label: '1 Year', val: '—', bull: true, isReal: false };
     return [
       computeVal(3, '3 Sessions'),
       computeVal(7, '7 Sessions'),
       computeVal(30, '30 Sessions'),
       computeVal(90, '90 Sessions'),
       computeVal(180, '180 Sessions'),
-      computeVal(365, '1 Year'),
+      oneYearChip,
     ];
-  }, [computePerformance]);
+  }, [computePerformance, adjustedPriceHistory]);
 
   // Floorsheet filter state
   const [brokerFilter, setBrokerFilter] = useState('');
@@ -3981,10 +4004,12 @@ export default function StockDetailModal({
     // Fast-path: Prioritize authentic bundled multi-session ledger audit data
     const cum = realBrokerAnalysis?.cumulative || getCumulativeBrokerData(d.symbol);
     if (cum && Array.isArray(cum.topAccumulators) && cum.topAccumulators.length > 0) {
-      const topDom = Number(cum.bcr3Cumulative || 35);
+      const topDom = Number(cum.bcr3Cumulative || 0);
+      const resolvedSessions = resolveCumulativeSessionCount(cum);
       return {
         symbol: d.symbol,
-        totalSessions: cum.sessionsCount || 39,
+        totalSessions: resolvedSessions,
+        coverage: cum.coverage || null,
         totalVolume: cum.totalVolume,
         totalTurnover: cum.totalVolume * (cum.institutionalCostBasis || d.ltp || 100),
         netAccumulators: cum.topAccumulators.map(a => ({
@@ -4016,9 +4041,9 @@ export default function StockDetailModal({
           retentionPct: 0
         })),
         smartMoneyStance: cum.smartMoneyNetFlowPct >= 5.0 ? 'OPERATOR_ACCUMULATION' : cum.smartMoneyNetFlowPct <= -5.0 ? 'OPERATOR_DISTRIBUTION' : 'RETAIL_FRAGMENTED',
-        stanceExplanation: `Multi-Session Ledger Audit: Top accumulators control ${cum.bcr3Cumulative}% concentration with institutional cost basis at Rs. ${cum.institutionalCostBasis}.`,
+        stanceExplanation: `Multi-Session Ledger Audit${resolvedSessions > 0 ? ` (${resolvedSessions.toLocaleString()} sessions)` : ''}: Top-3 accumulators hold ${cum.bcr3Cumulative}% vs Top-3 distributors ${cum.scr3Cumulative ?? 0}% (institutional cost basis Rs. ${cum.institutionalCostBasis}).`,
         topBrokerDominancePct: topDom,
-        washTradingRisk: cum.bcr3Cumulative >= 35 && cum.scr3Cumulative >= 35 ? 'MODERATE_CHURN' : 'LOW'
+        washTradingRisk: (cum.bcr3Cumulative >= 35 && cum.scr3Cumulative >= 35) ? 'MODERATE_CHURN' : false
       };
     }
 
@@ -4060,7 +4085,14 @@ export default function StockDetailModal({
     const allT = Array.isArray(allTimeBrokerAnalysis?.dailyFlow) ? allTimeBrokerAnalysis.dailyFlow : [];
     const best = [primary, multi, fiveD, allT].sort((a, b) => b.length - a.length)[0] || [];
     if (best.length > 0) {
-      return [...best].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+      return [...best]
+        .map(row => {
+          const canonicalNet = Array.isArray(row?.brokers) && row.brokers.length > 0
+            ? computeCanonicalDailyInstNetFlow(row.brokers)
+            : Number(row?.netFlow || 0);
+          return { ...row, netFlow: canonicalNet };
+        })
+        .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
     }
     if (Array.isArray(multiSessionFootprint?.sessions) && multiSessionFootprint.sessions.length > 0) {
       return [...multiSessionFootprint.sessions]
@@ -4633,10 +4665,12 @@ export default function StockDetailModal({
           const overviewStopLoss = hasValidLtp ? (entryExitPlan?.levels?.stopLoss || horizonTargets?.stopLoss || null) : null;
           const overviewTarget1 = hasValidLtp ? (entryExitPlan?.levels?.target1 || horizonTargets?.target1 || null) : null;
           const topAccumulators = cumLedger?.topAccumulators || [];
+          const cumWindowTag = cumLedger?.sessionsCount ? `${cumLedger.sessionsCount}S` : 'Multi-Session';
           const leadBrokerStr = topAccumulators.length > 0
             ? topAccumulators.slice(0, 2).map(a => {
                 const ret = a.buyVol > 0 ? Math.round((a.netQty / a.buyVol) * 100) : 100;
-                return `Broker #${a.broker} (${(a.netQty / 1000).toFixed(0)}k • ${ret}% kept)`;
+                const retNote = ret < 35 ? `${ret}% kept · partial rotation` : `${ret}% kept`;
+                return `Broker #${a.broker} (${(a.netQty / 1000).toFixed(0)}k • ${retNote})`;
               }).join(', ')
             : 'Multi-Session Accumulators';
 
@@ -4885,7 +4919,7 @@ export default function StockDetailModal({
                         }
                         const settledDate = d.businessDate || d.date || marketStatus?.lastTradingDay;
                         const dateFormatted = settledDate ? new Date(settledDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'Market Closed';
-                        return dateFormatted === 'Market Closed' ? 'Market Closed' : `${dateFormatted}, 15:00 NPT`;
+                        return dateFormatted === 'Market Closed' ? 'Market Closed' : `${dateFormatted}, Market Close (15:00 NPT)`;
                       })()}
                     </div>
                   </div>
@@ -4943,7 +4977,7 @@ export default function StockDetailModal({
                       </span>
                     </div>
                     <div style={{ fontSize: 11.5, color: '#94a3b8' }}>
-                      Cumulative Accumulators (Multi-Session): <strong style={{ color: '#e2e8f0' }}>{leadBrokerStr}</strong>
+                      Cumulative Accumulators ({cumWindowTag}): <strong style={{ color: '#e2e8f0' }}>{leadBrokerStr}</strong>
                     </div>
                   </div>
 
@@ -4977,7 +5011,12 @@ export default function StockDetailModal({
                       <div style={{ fontSize: 10.5, color: operatorPremiumPct > 10 ? '#f59e0b' : '#38bdf8', fontWeight: 600 }}>
                         {operatorFloor > 0 && hasValidLtp ? `${operatorPremiumPct >= 0 ? '+' : ''}${operatorPremiumPct.toFixed(1)}% vs cost` : 'Multi-session VWAP'}
                         {netCashBreakeven > 0 && Math.abs(netCashBreakeven - operatorFloor) >= 1 && (
-                          <span style={{ color: '#94a3b8', marginLeft: 4 }}>• Net Breakeven: Rs. {fmt(netCashBreakeven)}</span>
+                          <span
+                            title="Effective breakeven on remaining shares after offsetting realized swing profits from prior partial sells"
+                            style={{ color: '#94a3b8', marginLeft: 4, textDecoration: 'underline dotted' }}
+                          >
+                            • Net Breakeven: Rs. {fmt(netCashBreakeven)}
+                          </span>
                         )}
                       </div>
                     </div>
@@ -5025,7 +5064,7 @@ export default function StockDetailModal({
                         {isOrderFlowVeto
                           ? `Order Flow Veto Law Active: Heavy institutional distribution detected. All accumulation signals are strictly overridden. DO NOT BUY!`
                           : (isLiquidityVeto
-                              ? `Fresh Entry Blocked (${entryExitPlan?.verdict || 'LOW LIQUIDITY'}): Turnover is below the minimum liquidity threshold. Existing holders are not flagged for whale dump — stand aside on new entries until liquidity recovers.`
+                              ? `Fresh Entry Blocked (${entryExitPlan?.verdict || 'LOW LIQUIDITY'}): 20-day median turnover is below the Rs. 60L liquidity floor. Existing holders are not flagged for whale dump — stand aside on new entries until liquidity recovers.`
                               : (isVetoed
                                   ? `Avoid Entry: ${entryExitPlan?.verdict || 'Unfavorable quantitative risk-reward or consolidation'}. Await confirmed setup.`
                                   : (!hasValidLtp
@@ -5315,7 +5354,7 @@ export default function StockDetailModal({
               <div style={{ marginBottom: 14 }}>
                 <StockTechnicalGaugeCard
                   stock={d}
-                  history={realPriceHistory && realPriceHistory.length > 0 ? realPriceHistory : (history || [])}
+                  history={adjustedPriceHistory && adjustedPriceHistory.length > 0 ? adjustedPriceHistory : (realPriceHistory && realPriceHistory.length > 0 ? realPriceHistory : (history || []))}
                   brokerData={realBrokerAnalysis || d?.realBrokerAnalysis || d?.brokerAnalysis || d?.brokerData || null}
                 />
               </div>
@@ -5354,7 +5393,7 @@ export default function StockDetailModal({
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(255,255,255,0.05)', paddingBottom: 8 }}>
                     <span style={{ fontSize: 12.5, color: '#94a3b8' }}>Face Value</span>
                     <span style={{ fontSize: 13.5, fontWeight: 800, color: '#f8fafc', fontFamily: 'var(--font-mono)' }}>
-                      Rs. 100
+                      Rs. {stockMetrics.faceValue || 100}
                     </span>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(255,255,255,0.05)', paddingBottom: 8 }}>
@@ -5422,9 +5461,12 @@ export default function StockDetailModal({
 
               {/* ── 5. Technical Momentum Quick-Strip (Clear 5-column Strip, $\ge 12$px Fonts) ── */}
               {(() => {
-                const closes = (realPriceHistory && realPriceHistory.length >= 15)
-                  ? realPriceHistory.map(c => Number(c.close || c.ltp || 0)).filter(Boolean)
-                  : (history && history.length >= 15 ? history.map(c => Number(c.close || c.ltp || 0)).filter(Boolean) : []);
+                const techHist = (adjustedPriceHistory && adjustedPriceHistory.length >= 15)
+                  ? adjustedPriceHistory
+                  : ((realPriceHistory && realPriceHistory.length >= 15) ? realPriceHistory : (history || []));
+                const closes = techHist.length >= 15
+                  ? techHist.map(c => Number(c.close || c.ltp || 0)).filter(Boolean)
+                  : [];
                 
                 let rsiVal = entryExitPlan?.technical?.momentum?.rsi14 ?? d?.rsi;
                 if (rsiVal == null && closes.length >= 15) rsiVal = calculateRSI(closes, 14);
@@ -5432,10 +5474,12 @@ export default function StockDetailModal({
                 const rsiColor = rsi < 30 ? '#10b981' : rsi > 70 ? '#f43f5e' : '#38bdf8';
 
                 let macdObj = entryExitPlan?.technical?.momentum?.macd ?? d?.macd;
-                if ((!macdObj || macdObj.histogram == null) && closes.length >= 26) macdObj = calculateMACD(closes, 12, 26, 9);
+                if ((!macdObj || macdObj.histogram == null) && closes.length >= 35) macdObj = calculateMACD(closes, 12, 26, 9);
                 const macdHist = macdObj?.histogram != null ? Number(Number(macdObj.histogram).toFixed(2)) : null;
 
-                const ema20Val = d.ema20 || entryExitPlan?.levels?.pullbackAnchor || (closes.length >= 20 ? closes.slice(-20).reduce((a,b)=>a+b,0)/20 : null);
+                const realEma20Arr = closes.length >= 20 ? calculateEMA(closes, 20) : [];
+                const realEma20Last = realEma20Arr.length > 0 ? realEma20Arr[realEma20Arr.length - 1] : null;
+                const ema20Val = d.ema20 || entryExitPlan?.technical?.trend?.ema?.ema20 || realEma20Last || null;
                 const isAboveEma = ema20Val != null && d.ltp >= ema20Val;
 
                 let bbObj = entryExitPlan?.technical?.volatility?.bollinger ?? d?.bollinger;
@@ -5537,7 +5581,7 @@ export default function StockDetailModal({
                 const brokerAccum = !masterOrderFlowVeto.isVetoed && Boolean(realBrokerAnalysis?.adSignal === 'Accumulation' && !brokerDumping);
                 const isQuietInstitutionalRetest = brokerAccum && rvolNow <= 0.75 && pChangeNow >= -2.0 && pChangeNow <= 3.5;
                 let zoneSignal = 'NEUTRAL';
-                if (brokerDumping || (pChangeNow >= 8 && rvolNow < 1.2)) zoneSignal = 'AVOID';
+                if (brokerDumping || (pChangeNow >= NEPSE_RULES.CIRCUIT_NEAR_THRESHOLD_PCT && rvolNow < 1.2)) zoneSignal = 'AVOID';
                 else if (brokerAccum && rvolNow >= 1.3 && pChangeNow >= 0) zoneSignal = 'BUY';
                 else if (rvolNow >= 1.4 && pChangeNow >= 2) zoneSignal = 'BUY';
                 else if (isQuietInstitutionalRetest) zoneSignal = 'HOLD';
@@ -5561,7 +5605,7 @@ export default function StockDetailModal({
                   const eeIsLowLiquidity = String(eeVerdict || '').toUpperCase().includes('LOW LIQUIDITY');
                   if (eeIsLowLiquidity && !brokerDumping) {
                     label = 'NO FRESH ENTRY (LOW LIQUIDITY)';
-                    sublabel = 'Daily turnover is below the Rs. 60L liquidity floor. Stand aside on new entries until volume expands — not a whale-dump exit signal.';
+                    sublabel = '20-day median turnover is below the Rs. 60L liquidity floor. Stand aside on new entries until sustained volume expands — not a whale-dump exit signal.';
                     bg = 'rgba(245, 158, 11, 0.09)'; border = 'rgba(245, 158, 11, 0.35)'; color = '#fbbf24'; icon = '⚠️';
                   } else {
                     label = 'AVOID / EXIT';
@@ -5661,7 +5705,7 @@ export default function StockDetailModal({
               {/* ── Drabyashree Pro Analytics Suite: Aggressive Holding, Dominance & Parallel Channel ── */}
               <StockYanAnalyticsCard
                 stock={d}
-                history={realPriceHistory && realPriceHistory.length > 0 ? realPriceHistory : (history || [])}
+                history={adjustedPriceHistory && adjustedPriceHistory.length > 0 ? adjustedPriceHistory : (realPriceHistory && realPriceHistory.length > 0 ? realPriceHistory : (history || []))}
                 brokerData={realBrokerAnalysis}
                 floorsheet={realFloorsheet}
               />
@@ -5813,8 +5857,9 @@ export default function StockDetailModal({
                         : overviewBrokerTapeMode === '5D_SWING'
                           ? (broker5DData?.adSignal === 'Distribution')
                           : (allTimeSignal.includes('Distribution') || allTimeSignal.includes('Offloading'));
+                      const isOpenNow = isMarketOpen();
                       const label = overviewBrokerTapeMode === '1D_LIVE'
-                        ? (isMasked1D ? 'Live Intraday Tape' : (pure1DBa?.adSignal ? `Live: ${pure1DBa.adSignal}` : 'Live: Syncing...'))
+                        ? (isMasked1D ? 'Live Intraday Tape' : (pure1DBa?.adSignal ? `${isOpenNow ? 'Live' : 'EOD'}: ${pure1DBa.adSignal}` : (isOpenNow ? 'Live: Syncing...' : 'EOD: Syncing...')))
                         : overviewBrokerTapeMode === '5D_SWING'
                           ? (broker5DData?.adSignal ? `5D: ${broker5DData.adSignal}` : '5D: Syncing...')
                           : allTimeSignal;
@@ -5949,34 +5994,14 @@ export default function StockDetailModal({
 
                   <div style={{ background: 'rgba(59, 130, 246, 0.08)', border: '1px solid rgba(59, 130, 246, 0.25)', borderRadius: 10, padding: '8px 10px' }}>
                     <div style={{ fontSize: 10, fontWeight: 800, color: '#60a5fa', textTransform: 'uppercase' }}>
-                      {overviewBrokerTapeMode === '5D_SWING' ? "5D Whale VWAP" : "Avg Buying Price"}
+                      {overviewBrokerTapeMode === '5D_SWING' ? "5D Avg Buying Price (Top-5 VWAP)" : "Avg Buying Price (Top-5 VWAP)"}
                     </div>
                     <div style={{ fontSize: 13, fontWeight: 900, color: '#ffffff', marginTop: 2, fontFamily: 'var(--font-mono)' }}>
                       {(() => {
-                        const computeWeightedBrokerPrice = (rows, side) => {
-                          if (!Array.isArray(rows) || rows.length === 0) return 0;
-                          let amtSum = 0;
-                          let volSum = 0;
-                          for (const b of rows.slice(0, 5)) {
-                            const amt = Number(side === 'buy' ? (b?.buyAmt ?? b?.buyTurnoverNpr ?? b?.buyAmount) : (b?.sellAmt ?? b?.sellTurnoverNpr ?? b?.sellAmount)) || 0;
-                            const vol = Number(side === 'buy' ? (b?.buyVol ?? b?.buyQty ?? b?.buyVolume) : (b?.sellVol ?? b?.sellQty ?? b?.sellVolume)) || 0;
-                            if (amt > 0 && vol > 0) {
-                              amtSum += amt;
-                              volSum += vol;
-                            } else {
-                              const px = Number(side === 'buy' ? (b?.avgBuyPrice ?? b?.avgBuyRate ?? b?.buyVwap ?? b?.avgPrice) : (b?.avgSellPrice ?? b?.avgSellRate ?? b?.sellVwap ?? b?.avgPrice)) || 0;
-                              const wt = Math.abs(Number(b?.netQty ?? b?.netVolume ?? vol) || 0);
-                              if (px > 0 && wt > 0) {
-                                amtSum += px * wt;
-                                volSum += wt;
-                              }
-                            }
-                          }
-                          return volSum > 0 ? amtSum / volSum : 0;
-                        };
+                        const computeWeightedBrokerPrice = (rows, side) => computeTopBrokerSideVwap(rows, side, 5);
                         if (overviewBrokerTapeMode === '1D_LIVE') {
                           const weightedBuyVwap = computeWeightedBrokerPrice(
-                            pure1DBa?.topAccumulators || pure1DBa?.topNetAccumulators || pure1DBa?.topBuyers,
+                            pure1DBa?.allBrokers || pure1DBa?.brokers || pure1DBa?.topAccumulators || pure1DBa?.topNetAccumulators || pure1DBa?.topBuyers,
                             'buy'
                           );
                           const buyPx = Number(
@@ -5991,7 +6016,7 @@ export default function StockDetailModal({
                           return buyPx > 0 ? `Rs. ${buyPx.toFixed(2)}` : '—';
                         } else if (overviewBrokerTapeMode === '5D_SWING') {
                           const weightedBuyVwap = computeWeightedBrokerPrice(
-                            broker5DData?.topAccumulators || broker5DData?.topNetAccumulators || broker5DData?.topBuyers,
+                            broker5DData?.allBrokers || broker5DData?.brokers || broker5DData?.topAccumulators || broker5DData?.topNetAccumulators || broker5DData?.topBuyers,
                             'buy'
                           );
                           const buyPx = Number(weightedBuyVwap || broker5DData?.bigBrokerVWAP || broker5DData?.avgAccumulatorBuyPrice || broker5DData?.topAccumulators?.[0]?.avgBuyRate || 0);
@@ -6001,7 +6026,7 @@ export default function StockDetailModal({
                           allTimeBrokerAnalysis?.avgBuyingPrice ||
                           allTimeBrokerAnalysis?.avgAccumulatorBuyPrice ||
                           allTimeBrokerAnalysis?.topHoldingBroker?.avgBuyPrice ||
-                          computeWeightedBrokerPrice(allTimeBrokerAnalysis?.topAccumulators || allTimeBrokerAnalysis?.allHoldings, 'buy') ||
+                          computeWeightedBrokerPrice(allTimeBrokerAnalysis?.allBrokers || allTimeBrokerAnalysis?.topAccumulators || allTimeBrokerAnalysis?.allHoldings, 'buy') ||
                           0
                         );
                         if (avgBuyAllTime > 0) return `Rs. ${avgBuyAllTime.toFixed(2)}`;
@@ -6013,33 +6038,13 @@ export default function StockDetailModal({
                   </div>
 
                   <div style={{ background: 'rgba(244, 63, 94, 0.08)', border: '1px solid rgba(244, 63, 94, 0.25)', borderRadius: 10, padding: '8px 10px' }}>
-                    <div style={{ fontSize: 10, fontWeight: 800, color: '#fb7185', textTransform: 'uppercase' }}>Avg Selling Price</div>
+                    <div style={{ fontSize: 10, fontWeight: 800, color: '#fb7185', textTransform: 'uppercase' }}>Avg Selling Price (Top-5 VWAP)</div>
                     <div style={{ fontSize: 13, fontWeight: 900, color: '#ffffff', marginTop: 2, fontFamily: 'var(--font-mono)' }}>
                       {(() => {
-                        const computeWeightedSellPrice = (rows) => {
-                          if (!Array.isArray(rows) || rows.length === 0) return 0;
-                          let amtSum = 0;
-                          let volSum = 0;
-                          for (const b of rows.slice(0, 5)) {
-                            const amt = Number(b?.sellAmt ?? b?.sellTurnoverNpr ?? b?.sellAmount) || 0;
-                            const vol = Number(b?.sellVol ?? b?.sellQty ?? b?.sellVolume) || 0;
-                            if (amt > 0 && vol > 0) {
-                              amtSum += amt;
-                              volSum += vol;
-                            } else {
-                              const px = Number(b?.avgSellPrice ?? b?.avgSellRate ?? b?.sellVwap ?? b?.avgPrice) || 0;
-                              const wt = Math.abs(Number(b?.netQty ?? b?.netVolume ?? vol) || 0);
-                              if (px > 0 && wt > 0) {
-                                amtSum += px * wt;
-                                volSum += wt;
-                              }
-                            }
-                          }
-                          return volSum > 0 ? amtSum / volSum : 0;
-                        };
+                        const computeWeightedSellPrice = (rows) => computeTopBrokerSideVwap(rows, 'sell', 5);
                         if (overviewBrokerTapeMode === '1D_LIVE') {
                           const weightedSellVwap = computeWeightedSellPrice(
-                            pure1DBa?.topDistributors || pure1DBa?.topNetDistributors || pure1DBa?.topSellers
+                            pure1DBa?.allBrokers || pure1DBa?.brokers || pure1DBa?.topDistributors || pure1DBa?.topNetDistributors || pure1DBa?.topSellers
                           );
                           const sellPx = Number(
                             weightedSellVwap ||
@@ -6052,14 +6057,14 @@ export default function StockDetailModal({
                           return sellPx > 0 ? `Rs. ${sellPx.toFixed(2)}` : '—';
                         } else if (overviewBrokerTapeMode === '5D_SWING') {
                           const weightedSellVwap = computeWeightedSellPrice(
-                            broker5DData?.topDistributors || broker5DData?.topNetDistributors || broker5DData?.topSellers
+                            broker5DData?.allBrokers || broker5DData?.brokers || broker5DData?.topDistributors || broker5DData?.topNetDistributors || broker5DData?.topSellers
                           );
                           const sellPx = Number(weightedSellVwap || broker5DData?.avgDistributorSellPrice || broker5DData?.topDistributors?.[0]?.avgSellRate || 0);
                           return sellPx > 0 ? `Rs. ${sellPx.toFixed(2)}` : '—';
                         }
                         const sellPx = Number(
                           allTimeBrokerAnalysis?.avgDistributorSellPrice ||
-                          computeWeightedSellPrice(allTimeBrokerAnalysis?.topDistributors || allTimeBrokerAnalysis?.topSellers) ||
+                          computeWeightedSellPrice(allTimeBrokerAnalysis?.allBrokers || allTimeBrokerAnalysis?.topDistributors || allTimeBrokerAnalysis?.topSellers) ||
                           realBrokerAnalysis?.avgDistributorSellPrice ||
                           0
                         );
@@ -6296,14 +6301,19 @@ export default function StockDetailModal({
                     </span>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(255,255,255,0.05)', paddingBottom: 8 }}>
-                    <span style={{ fontSize: 12.5, color: '#94a3b8' }}>Graham Fair Value <span style={{ fontSize: 10.5, color: '#64748b' }}>(Intrinsic Formula)</span></span>
+                    <span style={{ fontSize: 12.5, color: '#94a3b8' }}>
+                      Graham Fair Value{' '}
+                      <span style={{ fontSize: 10.5, color: '#64748b' }}>
+                        {(/bank|finance|microfinance|laghubitta/i.test(String(d.sector || '')) ? '(Industrial 22.5x — conservative for BFIs)' : '(Intrinsic Formula)')}
+                      </span>
+                    </span>
                     <span style={{ fontSize: 13.5, fontWeight: 800, color: (graham?.intrinsicValue && graham.intrinsicValue > d.ltp) ? '#10B981' : '#ffffff', fontFamily: 'var(--font-mono)' }}>
                       {graham?.intrinsicValue ? `Rs. ${fmt(graham.intrinsicValue)}` : '—'}
                     </span>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(255,255,255,0.05)', paddingBottom: 8 }}>
                     <span style={{ fontSize: 12.5, color: '#94a3b8' }}>Face Value</span>
-                    <span style={{ fontSize: 13.5, fontWeight: 800, color: '#ffffff', fontFamily: 'var(--font-mono)' }}>Rs. 100</span>
+                    <span style={{ fontSize: 13.5, fontWeight: 800, color: '#ffffff', fontFamily: 'var(--font-mono)' }}>Rs. {stockMetrics.faceValue || 100}</span>
                   </div>
                 </div>
               </div>
@@ -6731,7 +6741,15 @@ export default function StockDetailModal({
             (pure1DBa?.isBrokerMaskedIntraday ||
               (String(pure1DBa?.source || '').startsWith('live_intraday') && liveAccums.length === 0 && liveDists.length === 0))
           );
-          const isSyntheticOrderFlow = Boolean(pure1DBa?.isSyntheticVap || d?.isSyntheticVap || marketDepth?.isSynthetic);
+          // Separate book synthetic VAP fallback from authentic settled floorsheet broker flow (BUG-MD3)
+          const isSyntheticOrderFlow = Boolean(pure1DBa?.isSyntheticVap || d?.isSyntheticVap || (marketDepth?.isSynthetic && liveAccums.length === 0 && liveDists.length === 0));
+          const isMarketLiveOpen = isMarketOpen() && !marketDepth?.isOffMarket;
+          const stripDuplicateBrokerTag = (id, name) => {
+            const raw = String(name || getBrokerName(id) || '').trim();
+            if (!id) return raw;
+            const esc = String(id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            return raw.replace(new RegExp(`\\s*\\(#?${esc}\\)\\s*$`, 'i'), '').replace(new RegExp(`^#?${esc}\\s+`, 'i'), '').trim() || `Broker #${id}`;
+          };
 
           // Total session volume: compute strictly against matching broker dataset's totalVolume when available
           const matchingBrokerVol = Number(pure1DBa?.totalVolume || 0);
@@ -6742,9 +6760,9 @@ export default function StockDetailModal({
             0
           );
 
-          // Net volume calculations
-          const liveNetBuyShares = liveAccums.reduce((s, b) => s + Math.max(0, Number(b.netQty !== undefined ? b.netQty : ((b.buyQty || b.volume || 0) - (b.sellQty || 0)))), 0);
-          const liveNetSellShares = liveDists.reduce((s, b) => s + Math.abs(Math.min(0, Number(b.netQty !== undefined ? b.netQty : ((b.buyQty || 0) - (b.sellQty || b.volume || 0))))), 0);
+          // Symmetric Top-5 Net Flow Balance (BUG-MD5: immune to local 5-broker vs backend 10-broker refresh drift)
+          const liveNetBuyShares = liveAccums.slice(0, 5).reduce((s, b) => s + Math.max(0, Number(b.netQty !== undefined ? b.netQty : ((b.buyQty || b.volume || 0) - (b.sellQty || 0)))), 0);
+          const liveNetSellShares = liveDists.slice(0, 5).reduce((s, b) => s + Math.abs(Math.min(0, Number(b.netQty !== undefined ? b.netQty : ((b.buyQty || 0) - (b.sellQty || b.volume || 0))))), 0);
           const liveTotFlow = liveNetBuyShares + liveNetSellShares;
           const liveBuyPct = liveTotFlow > 0 ? Math.round((liveNetBuyShares / liveTotFlow) * 100) : (pure1DBa?.smartMoneyNetFlowPct != null ? Math.max(10, Math.min(90, Math.round(50 + (pure1DBa.smartMoneyNetFlowPct / 2)))) : null);
           const liveSellPct = liveBuyPct != null ? (100 - liveBuyPct) : null;
@@ -6977,7 +6995,7 @@ export default function StockDetailModal({
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <span style={{ fontSize: 16 }}>⚡</span>
                     <span style={{ fontSize: 15, fontWeight: 900, color: '#ffffff' }}>
-                      Live Market Depth & Investment Verdict
+                      {isMarketLiveOpen ? 'Live Market Depth & Investment Verdict' : 'Session Order Flow & Investment Verdict'}
                     </span>
                     <span style={{
                       fontSize: 11,
@@ -7037,9 +7055,9 @@ export default function StockDetailModal({
                         alignItems: 'center',
                         gap: 4
                       }}
-                      title="Refresh live order flow & depth analysis"
+                      title="Refresh order flow & depth analysis"
                     >
-                      🔄 Live Refresh
+                      {isMarketLiveOpen ? '🔄 Live Refresh' : '🔄 Refresh Data'}
                     </button>
                   </div>
                 </div>
@@ -7126,9 +7144,11 @@ export default function StockDetailModal({
                     </div>
                   </div>
 
-                  {/* Metric 4: Live Order Flow Balance */}
+                  {/* Metric 4: Live / Session Order Flow Balance */}
                   <div style={{ background: 'rgba(0,0,0,0.25)', borderRadius: 10, padding: '10px 12px', border: '1px solid rgba(255,255,255,0.06)' }}>
-                    <div style={{ fontSize: 10.5, color: '#94a3b8', fontWeight: 800, textTransform: 'uppercase' }}>Live Flow Balance</div>
+                    <div style={{ fontSize: 10.5, color: '#94a3b8', fontWeight: 800, textTransform: 'uppercase' }}>
+                      {isMarketLiveOpen ? 'Live Flow Balance' : 'Session Flow Balance'}
+                    </div>
                     <div style={{
                       fontSize: 16,
                       fontWeight: 900,
@@ -7148,10 +7168,10 @@ export default function StockDetailModal({
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, fontWeight: 800, marginBottom: 6 }}>
                     <span style={{ color: '#10b981' }}>
-                      🟢 Top Net Accumulators: {liveNetBuyShares > 0 ? `+${liveNetBuyShares.toLocaleString()}` : '0'} shs ({liveBuyPct != null ? `${liveBuyPct}%` : '—'})
+                      🟢 Top-5 Net Accumulators: {liveNetBuyShares > 0 ? `+${liveNetBuyShares.toLocaleString()}` : '0'} shs ({liveBuyPct != null ? `${liveBuyPct}%` : '—'})
                     </span>
                     <span style={{ color: '#f43f5e' }}>
-                      🔴 Top Net Distributors: {liveNetSellShares > 0 ? `-${liveNetSellShares.toLocaleString()}` : '0'} shs ({liveSellPct != null ? `${liveSellPct}%` : '—'})
+                      🔴 Top-5 Net Distributors: {liveNetSellShares > 0 ? `-${liveNetSellShares.toLocaleString()}` : '0'} shs ({liveSellPct != null ? `${liveSellPct}%` : '—'})
                     </span>
                   </div>
                   <div style={{ display: 'flex', height: 10, borderRadius: 6, overflow: 'hidden', background: 'rgba(255,255,255,0.06)' }}>
@@ -7188,7 +7208,7 @@ export default function StockDetailModal({
                       </div>
                     ) : liveAccums.slice(0, 3).map((b, idx) => {
                       const id = b.broker || b.brokerId || b.id || (idx + 1);
-                      const bName = b.brokerName || b.name || getBrokerName(id);
+                      const bName = stripDuplicateBrokerTag(id, b.brokerName || b.name || getBrokerName(id));
                       const buyQty = Number(b.buyQty || b.volume || 0);
                       const netKitta = Number(b.netQty !== undefined ? b.netQty : (buyQty - (b.sellQty || 0)));
                       const avgRate = Number(b.avgBuyRate || (b.buyAmt && buyQty ? (b.buyAmt / buyQty) : 0));
@@ -7233,7 +7253,7 @@ export default function StockDetailModal({
                       </div>
                     ) : liveDists.slice(0, 3).map((s, idx) => {
                       const id = s.broker || s.brokerId || s.id || (idx + 1);
-                      const bName = s.brokerName || s.name || getBrokerName(id);
+                      const bName = stripDuplicateBrokerTag(id, s.brokerName || s.name || getBrokerName(id));
                       const sellQty = Number(s.sellQty || s.volume || 0);
                       const netKitta = Math.abs(Number(s.netQty !== undefined ? s.netQty : (sellQty - (s.buyQty || 0))));
                       const avgRate = Number(s.avgSellRate || (s.sellAmt && sellQty ? (s.sellAmt / sellQty) : 0));
@@ -7552,15 +7572,15 @@ export default function StockDetailModal({
                           Rs. {b5WhaleVwap > 0 ? b5WhaleVwap : '--'}
                         </div>
                         <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 1 }}>
-                          5D Mkt VWAP: <strong style={{ color: '#e2e8f0' }}>Rs. {b5?.vwap > 0 ? b5.vwap : '--'}</strong> ({diff5DVwap >= 0 ? '+' : ''}{diff5DVwap}%)
+                          LTP vs Whale: <strong style={{ color: diff5DVwap >= 0 ? '#34d399' : '#38bdf8' }}>{diff5DVwap >= 0 ? '+' : ''}{diff5DVwap}%</strong> • Mkt: <strong style={{ color: '#e2e8f0' }}>Rs. {b5?.vwap > 0 ? b5.vwap : '--'}</strong>
                         </div>
                       </div>
 
                       {/* Metric 3: Top 5D Accumulator */}
                       <div style={{ background: 'rgba(0,0,0,0.25)', borderRadius: 10, padding: '10px 12px', border: '1px solid rgba(255,255,255,0.06)' }}>
                         <div style={{ fontSize: 10.5, color: '#94a3b8', fontWeight: 800, textTransform: 'uppercase' }}>Top 5D Buyer</div>
-                        <div style={{ fontSize: 14, fontWeight: 900, color: '#10b981', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={b5TopAccum ? `#${b5TopAccum.broker || b5TopAccum.brokerId} ${b5TopAccum.brokerName || b5TopAccum.name || ''}` : 'None'}>
-                          {b5TopAccum ? `#${b5TopAccum.broker || b5TopAccum.brokerId} ${b5TopAccum.brokerName || b5TopAccum.name || ''}` : '—'}
+                        <div style={{ fontSize: 14, fontWeight: 900, color: '#10b981', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={b5TopAccum ? `#${b5TopAccum.broker || b5TopAccum.brokerId} ${stripDuplicateBrokerTag(b5TopAccum.broker || b5TopAccum.brokerId, b5TopAccum.brokerName || b5TopAccum.name)}` : 'None'}>
+                          {b5TopAccum ? `#${b5TopAccum.broker || b5TopAccum.brokerId} ${stripDuplicateBrokerTag(b5TopAccum.broker || b5TopAccum.brokerId, b5TopAccum.brokerName || b5TopAccum.name)}` : '—'}
                         </div>
                         <div style={{ fontSize: 10.5, color: '#10b981', marginTop: 1, fontFamily: 'var(--font-mono)', fontWeight: 800 }}>
                           {b5TopAccum ? `+${Number(b5TopAccum.netQty !== undefined ? b5TopAccum.netQty : ((b5TopAccum.buyQty || 0) - (b5TopAccum.sellQty || 0))).toLocaleString()} sh` : 'No net buys'}
@@ -7573,8 +7593,8 @@ export default function StockDetailModal({
                       {/* Metric 4: Top 5D Distributor */}
                       <div style={{ background: 'rgba(0,0,0,0.25)', borderRadius: 10, padding: '10px 12px', border: '1px solid rgba(255,255,255,0.06)' }}>
                         <div style={{ fontSize: 10.5, color: '#94a3b8', fontWeight: 800, textTransform: 'uppercase' }}>Top 5D Seller</div>
-                        <div style={{ fontSize: 14, fontWeight: 900, color: '#f43f5e', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={b5TopDist ? `#${b5TopDist.broker || b5TopDist.brokerId} ${b5TopDist.brokerName || b5TopDist.name || ''}` : 'None'}>
-                          {b5TopDist ? `#${b5TopDist.broker || b5TopDist.brokerId} ${b5TopDist.brokerName || b5TopDist.name || ''}` : '—'}
+                        <div style={{ fontSize: 14, fontWeight: 900, color: '#f43f5e', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={b5TopDist ? `#${b5TopDist.broker || b5TopDist.brokerId} ${stripDuplicateBrokerTag(b5TopDist.broker || b5TopDist.brokerId, b5TopDist.brokerName || b5TopDist.name)}` : 'None'}>
+                          {b5TopDist ? `#${b5TopDist.broker || b5TopDist.brokerId} ${stripDuplicateBrokerTag(b5TopDist.broker || b5TopDist.brokerId, b5TopDist.brokerName || b5TopDist.name)}` : '—'}
                         </div>
                         <div style={{ fontSize: 10.5, color: '#f43f5e', marginTop: 1, fontFamily: 'var(--font-mono)', fontWeight: 800 }}>
                           {b5TopDist ? `-${Math.abs(Number(b5TopDist.netQty !== undefined ? b5TopDist.netQty : ((b5TopDist.sellQty || 0) - (b5TopDist.buyQty || 0)))).toLocaleString()} sh` : 'No net sells'}
@@ -7634,8 +7654,13 @@ export default function StockDetailModal({
                     )}
                   </div>
                   <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4, display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
-                    <span>Real-time NEPSE top 5 bid/ask price levels & order queue depth</span>
+                    <span>
+                      {(marketDepth?.isOffMarket || marketDepth?.isSynthetic || marketDepth?.source === 'floorsheet_vap_depth')
+                        ? 'Settled session Volume-at-Price (VAP) liquidity levels (Market Closed)'
+                        : 'Real-time NEPSE top 5 bid/ask price levels & order queue depth'}
+                    </span>
                     {(() => {
+                      if (marketDepth?.isOffMarket || marketDepth?.isSynthetic) return null;
                       const fetched = marketDepth?.fetchedAt || realMarketDepth?.fetchedAt;
                       if (!fetched) return null;
                       try {
@@ -7834,11 +7859,17 @@ export default function StockDetailModal({
                 ? Math.max(...netDists.map(s => Math.abs(Number(s.netQty !== undefined ? s.netQty : (s.sellQty !== undefined ? (s.sellQty - (s.buyQty || 0)) : (s.volume || 0))))))
                 : 1;
 
-              const bias = ba?.smartMoneyBias || bc?.smartMoneyBias || (ba?.adSignal ? (ba.adSignal === 'Accumulation' ? 'Institutional Accumulation' : ba.adSignal === 'Distribution' ? 'Operator Distribution' : 'Balanced Flow') : '');
+              const rawBias = ba?.smartMoneyBias || bc?.smartMoneyBias || (ba?.adSignal ? (ba.adSignal === 'Accumulation' ? 'Institutional Accumulation' : ba.adSignal === 'Distribution' ? 'Operator Distribution' : 'Balanced Flow') : '');
+              const periodTurnover = Number(ba?.totalTurnover || ba?.totalAmount || (Number(ba?.totalVolume || 0) * Number(d?.ltp || 0)) || 0);
+              const isThin1DPeriod = (brokerAccumPeriod === '1D' || Number(ba?.tradingDays || 1) === 1) && periodTurnover > 0 && periodTurnover < 6000000;
+              const bias = (isThin1DPeriod && (rawBias.includes('Cornering') || rawBias.includes('Accumulation')))
+                ? 'Thin Vol — Concentrated Buying'
+                : rawBias;
               const bcr3Buy = Number(ba?.bcr3BuyPct ?? bc?.bcr3BuyPct ?? 0);
-              const bcr3Sell = Number(ba?.bcr3SellPct ?? bc?.bcr3SellPct ?? 0);
-              const netAccumSum = netAccums.reduce((s, b) => s + Math.max(0, Number(b.netQty !== undefined ? b.netQty : ((b.buyQty || b.volume || 0) - (b.sellQty || 0)))), 0);
-              const netDistSum = netDists.reduce((s, b) => s + Math.abs(Math.min(0, Number(b.netQty !== undefined ? b.netQty : ((b.buyQty || 0) - (b.sellQty || b.volume || 0))))), 0);
+              const bcr3Sell = Number(ba?.bcr3SellPct ?? ba?.scr3SellPct ?? bc?.bcr3SellPct ?? bc?.scr3SellPct ?? 0);
+              // Symmetric Top-5 Net Buyers vs Top-5 Net Sellers (BUG-MD5: prevents zero-sum violation & refresh mutation)
+              const netAccumSum = netAccums.slice(0, 5).reduce((s, b) => s + Math.max(0, Number(b.netQty !== undefined ? b.netQty : ((b.buyQty || b.volume || 0) - (b.sellQty || 0)))), 0);
+              const netDistSum = netDists.slice(0, 5).reduce((s, b) => s + Math.abs(Math.min(0, Number(b.netQty !== undefined ? b.netQty : ((b.buyQty || 0) - (b.sellQty || b.volume || 0))))), 0);
               const totalBuyVol = netAccumSum > 0 ? netAccumSum : Number(ba?.totalBuyVolume || ba?.totalVolume || bc?.totalBuyVolume || 0);
               const totalSellVol = netDistSum > 0 ? netDistSum : Number(ba?.totalSellVolume || bc?.totalSellVolume || ba?.totalVolume || 0);
 
@@ -7867,7 +7898,7 @@ export default function StockDetailModal({
               const isFlowAccum = !isFlowDist && (ba?.adSignal === 'Accumulation' || pure1DBa?.adSignal === 'Accumulation' || (flowBuyPct != null && flowBuyPct >= 55));
 
               let realityCheck = null;
-              if (bookBuyPct != null && flowBuyPct != null) {
+              if (!marketDepth?.isSynthetic && !marketDepth?.isOffMarket && brokerAccumPeriod === '1D' && bookBuyPct != null && flowBuyPct != null) {
                 if (bookBuyPct >= 58 && (isFlowAccum || bcr3Buy > bcr3Sell)) {
                   realityCheck = {
                     badge: '🟢 Confirmed Institutional Demand',
@@ -7934,7 +7965,7 @@ export default function StockDetailModal({
                       <div style={{ fontSize: 15, fontWeight: 900, color: '#ffffff', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                         <span>📊 Cumulative Broker Accumulation vs Distribution</span>
                         <span style={{ fontSize: 11, fontWeight: 800, padding: '3px 8px', borderRadius: 6, background: 'rgba(139, 92, 246, 0.15)', color: '#a78bfa', border: '1px solid rgba(139, 92, 246, 0.3)' }}>
-                          Cumulative Executed Broker Inventory ({ba?.tradingDays || brokerAccumPeriod} Horizon)
+                          Cumulative Executed Broker Inventory ({ba?.tradingDays ? `${ba.tradingDays}D` : brokerAccumPeriod} Horizon)
                         </span>
                         {brokerAccumLoading && <span style={{ fontSize: 11, color: '#94a3b8' }}>Loading…</span>}
                         {bias && <span style={{ fontSize: 11, fontWeight: 800, padding: '3px 10px', borderRadius: 8, background: biasColor + '22', color: biasColor, border: `1px solid ${biasColor}44` }}>{bias}</span>}
@@ -7955,7 +7986,17 @@ export default function StockDetailModal({
                         fontSize: 11.5,
                         fontWeight: 700
                       }}>
-                        <span>Sessions Analyzed: {ba?.tradingDays || 1} Trading Days ({ba?.fromDate || 'Latest'} → {ba?.toDate || 'Latest'}) • Total Volume: {(ba?.totalVolume || 0).toLocaleString()} Shares</span>
+                        {(() => {
+                          const daysCount = Number(ba?.tradingDays || 1);
+                          const fDate = ba?.fromDate || ba?.businessDate || ba?.date || modalSessionDate || 'Latest';
+                          const tDate = ba?.toDate || ba?.businessDate || ba?.date || fDate;
+                          const rangeText = fDate === tDate ? fDate : `${fDate} → ${tDate}`;
+                          return (
+                            <span>
+                              Sessions Analyzed: {daysCount} {daysCount === 1 ? 'Trading Day' : 'Trading Days'} ({rangeText}) • Total Volume: {(ba?.totalVolume || 0).toLocaleString()} Shares
+                            </span>
+                          );
+                        })()}
                       </div>
                     </div>
                     {/* Horizon Selector Pills & Date Session Selector */}
@@ -8043,7 +8084,15 @@ export default function StockDetailModal({
                   }}>
                     <span style={{ fontSize: 15 }}>💡</span>
                     <div style={{ fontSize: 11.5, color: '#cbd5e1', lineHeight: 1.45 }}>
-                      <strong style={{ color: '#38bdf8' }}>Pending Order Book vs Real Executed Shares:</strong> The 5-depth order book above displays pending, unfilled limit orders waiting in the queue. Below is authentic cumulative institutional flow across NEPSE: which brokers actually bought and kept shares in their vaults vs who dumped shares.
+                      {(marketDepth?.isSynthetic || marketDepth?.isOffMarket) ? (
+                        <>
+                          <strong style={{ color: '#38bdf8' }}>Settled VAP Liquidity Proxy vs Executed Vault Flow:</strong> NEPSE is currently closed, so the depth table above shows a Volume-at-Price (VAP) liquidity proxy from settled trades. Below is authentic executed Top-5 broker accumulation vs distribution.
+                        </>
+                      ) : (
+                        <>
+                          <strong style={{ color: '#38bdf8' }}>Pending Order Book vs Real Executed Shares:</strong> The 5-depth order book above displays pending, unfilled limit orders waiting in the queue. Below is authentic cumulative institutional flow across NEPSE: which brokers actually bought and kept shares in their vaults vs who dumped shares.
+                        </>
+                      )}
                     </div>
                   </div>
 
@@ -8074,10 +8123,10 @@ export default function StockDetailModal({
 
                   {/* 4-Card Summary Strip */}
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
-                    {/* Card 1: Total Accumulated */}
+                    {/* Card 1: Top-5 Net Accumulated */}
                     <div style={{ background: 'rgba(16, 185, 129, 0.05)', border: '1px solid rgba(16, 185, 129, 0.2)', borderRadius: 10, padding: 10 }}>
                       <div style={{ fontSize: 10.5, fontWeight: 800, color: '#10b981', textTransform: 'uppercase', marginBottom: 2 }}>
-                        Total Accumulated
+                        Top-5 Net Accumulated
                       </div>
                       <div style={{ fontSize: 14, fontWeight: 900, color: '#ffffff', fontFamily: 'var(--font-mono)' }}>
                         {totalBuyVol.toLocaleString()} sh
@@ -8087,16 +8136,16 @@ export default function StockDetailModal({
                       </div>
                     </div>
 
-                    {/* Card 2: Total Distributed */}
+                    {/* Card 2: Top-5 Net Distributed */}
                     <div style={{ background: 'rgba(244, 63, 94, 0.05)', border: '1px solid rgba(244, 63, 94, 0.2)', borderRadius: 10, padding: 10 }}>
                       <div style={{ fontSize: 10.5, fontWeight: 800, color: '#f43f5e', textTransform: 'uppercase', marginBottom: 2 }}>
-                        Total Distributed
+                        Top-5 Net Distributed
                       </div>
                       <div style={{ fontSize: 14, fontWeight: 900, color: '#ffffff', fontFamily: 'var(--font-mono)' }}>
                         {totalSellVol.toLocaleString()} sh
                       </div>
                       <div style={{ fontSize: 10.5, color: '#fb7185', marginTop: 2, fontFamily: 'var(--font-mono)' }}>
-                        BCR3 Sell: <strong>{bcr3Sell.toFixed(1)}%</strong>
+                        SCR3 Sell: <strong>{bcr3Sell.toFixed(1)}%</strong>
                       </div>
                     </div>
 
@@ -8134,8 +8183,8 @@ export default function StockDetailModal({
                     return (
                       <div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, fontWeight: 700, marginBottom: 4 }}>
-                          <span style={{ color: '#10b981' }}>Total Buy: {totalBuyVol.toLocaleString()} sh ({bPct}%)</span>
-                          <span style={{ color: '#f43f5e' }}>Total Sell: {totalSellVol.toLocaleString()} sh ({100 - bPct}%)</span>
+                          <span style={{ color: '#10b981' }}>Top-5 Net Buyers: {totalBuyVol.toLocaleString()} sh ({bPct}%)</span>
+                          <span style={{ color: '#f43f5e' }}>Top-5 Net Sellers: {totalSellVol.toLocaleString()} sh ({100 - bPct}%)</span>
                         </div>
                         <div style={{ display: 'flex', height: 8, borderRadius: 5, overflow: 'hidden', background: 'rgba(255,255,255,0.06)' }}>
                           <div style={{ width: `${bPct}%`, background: 'linear-gradient(90deg, #10b981, #34d399)' }} />
@@ -8165,7 +8214,7 @@ export default function StockDetailModal({
                           <div style={{ color: '#64748b', fontSize: 12, textAlign: 'center', padding: '12px 0' }}>No buyer records</div>
                         ) : netAccums.slice(0, 5).map((b, idx) => {
                           const id = b.broker || b.brokerId || b.id || (idx + 1);
-                          const brokerName = b.brokerName || b.name || getBrokerName(id);
+                          const brokerName = stripDuplicateBrokerTag(id, b.brokerName || b.name || getBrokerName(id));
                           const buyQty = Number(b.buyQty || b.volume || 0);
                           const sellQty = Number(b.sellQty || 0);
                           const qty = Math.abs(Number(b.netQty !== undefined ? b.netQty : (buyQty - sellQty)));
@@ -8212,14 +8261,15 @@ export default function StockDetailModal({
                           <div style={{ color: '#64748b', fontSize: 12, textAlign: 'center', padding: '12px 0' }}>No seller records</div>
                         ) : netDists.slice(0, 5).map((s, idx) => {
                           const id = s.broker || s.brokerId || s.id || (idx + 1);
-                          const brokerName = s.brokerName || s.name || getBrokerName(id);
+                          const brokerName = stripDuplicateBrokerTag(id, s.brokerName || s.name || getBrokerName(id));
                           const sellQty = Number(s.sellQty || s.volume || 0);
                           const buyQty = Number(s.buyQty || 0);
                           const qty = Math.abs(Number(s.netQty !== undefined ? s.netQty : (sellQty - buyQty)));
                           const amt = Math.abs(Number(s.netAmt !== undefined ? s.netAmt : (s.sellAmt !== undefined ? (s.sellAmt - (s.buyAmt || 0)) : (s.amount || (qty * (d?.ltp || 0))))));
                           const avgRate = Number(s.avgSellRate || (s.sellAmt && s.sellQty ? (s.sellAmt / s.sellQty) : (d?.ltp || 0)));
                           const barW = maxDistQty > 0 ? Math.min(100, Math.round((qty / maxDistQty) * 100)) : 0;
-                          const sellShare = totalSellVol > 0 ? Math.round((sellQty / totalSellVol) * 100) : Number(s.sellMktShare || s.pct || 0);
+                          // BUG-MD6: Use net outflow / Top-5 net distributed (strictly <= 100% and monotonic with rank!)
+                          const sellShare = totalSellVol > 0 ? Math.min(100, Math.round((qty / totalSellVol) * 100)) : Number(s.sellMktShare || s.pct || 0);
 
                           return (
                             <div key={idx} style={{ marginBottom: 10, paddingBottom: 8, borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
@@ -9259,7 +9309,7 @@ export default function StockDetailModal({
               <CardLocalErrorBoundary>
                 <StockYanAnalyticsCard
                   stock={d}
-                  history={realPriceHistory && realPriceHistory.length > 0 ? realPriceHistory : (history || [])}
+                  history={adjustedPriceHistory && adjustedPriceHistory.length > 0 ? adjustedPriceHistory : (realPriceHistory && realPriceHistory.length > 0 ? realPriceHistory : (history || []))}
                   brokerData={realBrokerAnalysis}
                   floorsheet={realFloorsheet}
                 />

@@ -408,7 +408,7 @@ export default function StockTechnicalGaugeCard({ stock: rawStock = {}, history:
                   const dayColor = row.changePct > 0 ? '#10b981' : row.changePct < 0 ? '#f43f5e' : '#94a3b8';
                   const dayBg = row.changePct > 0 ? 'rgba(16, 185, 129, 0.14)' : row.changePct < 0 ? 'rgba(244, 63, 94, 0.14)' : 'rgba(148, 163, 184, 0.14)';
                   const bodyColor = row.direction === 'BULL' ? '#34d399' : row.direction === 'BEAR' ? '#fb7185' : '#fbbf24';
-                  const bodyLabel = row.direction === 'BULL' ? 'Green Body' : row.direction === 'BEAR' ? 'Red Body' : 'Doji';
+                  const bodyLabel = row.direction === 'BULL' ? 'Green Body (vs Open)' : row.direction === 'BEAR' ? 'Red Body (vs Open)' : 'Doji';
                   return (
                     <div
                       key={`${row.date}-${idx}`}
@@ -439,10 +439,10 @@ export default function StockTechnicalGaugeCard({ stock: rawStock = {}, history:
                         </div>
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, textAlign: 'right' }}>
-                        <span style={{ fontSize: 10, fontWeight: 700, padding: '2px 6px', borderRadius: 6, background: 'rgba(255,255,255,0.04)', color: bodyColor, border: '1px solid rgba(255,255,255,0.08)' }}>
+                        <span title="Intraday candle body direction (Close vs Open)" style={{ fontSize: 10, fontWeight: 700, padding: '2px 6px', borderRadius: 6, background: 'rgba(255,255,255,0.04)', color: bodyColor, border: '1px solid rgba(255,255,255,0.08)' }}>
                           {bodyLabel}
                         </span>
-                        <span style={{ fontSize: 10.5, fontWeight: 800, padding: '2px 7px', borderRadius: 6, background: dayBg, color: dayColor, fontFamily: 'var(--font-mono)' }}>
+                        <span title="Close-to-close daily return vs prior session" style={{ fontSize: 10.5, fontWeight: 800, padding: '2px 7px', borderRadius: 6, background: dayBg, color: dayColor, fontFamily: 'var(--font-mono)' }}>
                           {row.changePct > 0 ? '+' : ''}{row.changePct}%
                         </span>
                       </div>

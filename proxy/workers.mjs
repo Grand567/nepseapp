@@ -1008,10 +1008,17 @@ export async function runMorningStockSelectionDigestWorker(target = false) {
       return { success: false, reason: paperResult?.error || 'Paper selection execution failed' };
     }
 
+    let morningFastGate = null;
+    try {
+      const dotSnap = getEmpiricalDotsSnapshotWithFallback({ db, forceRefresh: false });
+      morningFastGate = dotSnap?.fastGate || null;
+    } catch (_) {}
+
     const dispatchResult = await sendMorningStockSelectionDigest(
       paperResult.buyPicks,
       paperResult.watchPicks,
-      targetDate
+      targetDate,
+      { fastGate: morningFastGate }
     );
 
     if (dispatchResult?.success) {

@@ -37,6 +37,18 @@ export async function runUnifiedEodDispatchCli({
     }
   }
 
+  // BUG-TG2: Refuse to dispatch a stale SQLite session when a newer targetDate was explicitly requested
+  if (!dryRun && !force && cleanDate && db) {
+    try {
+      const row = db.prepare(`SELECT MAX(trade_date) as dt FROM daily_stock_summary WHERE COALESCE(is_quarantined, 0) = 0`).get();
+      const maxDbDate = row?.dt ? String(row.dt).slice(0, 10) : '';
+      if (!maxDbDate || maxDbDate < cleanDate) {
+        console.warn(`[UnifiedEodCLI] SQLite max trade_date (${maxDbDate || 'empty'}) lags targetDate (${cleanDate}) — refusing stale dispatch.`);
+        return { success: false, dispatched: false, skipped: true, reason: 'stale_sqlite_session', sessionDate: maxDbDate || cleanDate };
+      }
+    } catch (_) {}
+  }
+
   const res = await dispatchUnifiedEodStrategy({
     db,
     targetDate: cleanDate,

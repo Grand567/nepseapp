@@ -5,18 +5,67 @@
  */
 
 import { getCachedStockFundamentals } from './historyCache.js';
+import { guessScripBasePrice } from './calculations.js';
 
-export function calculateStockMetrics(stock = {}, priceHistory = []) {
+/**
+ * Computes percentage return over an actual calendar-day lookback (e.g. 365 calendar days = 1 Year),
+ * rather than stepping back 365 array indices (which equals ~1.5 years on NEPSE's ~235-session calendar).
+ * Expects chronological ascending candles [{ date, close }].
+ */
+export function computeCalendarPeriodReturn(candles = [], calendarDays = 365) {
+  if (!Array.isArray(candles) || candles.length < 2) return null;
+  const sorted = [...candles]
+    .filter(c => c && Number(c.close || c.ltp || 0) > 0 && (c.date || c.businessDate || c.time))
+    .sort((a, b) => String(a.date || a.businessDate || a.time).slice(0, 10).localeCompare(String(b.date || b.businessDate || b.time).slice(0, 10)));
+  if (sorted.length < 2) return null;
+
+  const latestBar = sorted[sorted.length - 1];
+  const latestClose = Number(latestBar.close || latestBar.ltp || 0);
+  const latestIso = String(latestBar.date || latestBar.businessDate || latestBar.time).slice(0, 10);
+  const latestMs = Date.parse(`${latestIso}T12:00:00Z`);
+  if (!Number.isFinite(latestMs) || latestClose <= 0) return null;
+
+  const targetMs = latestMs - Math.max(1, Number(calendarDays)) * 86400000;
+  // Find the closest candle on or before targetMs (if series starts after targetMs, use oldest available only if within 80% coverage)
+  let pastBar = null;
+  for (let i = sorted.length - 2; i >= 0; i--) {
+    const dIso = String(sorted[i].date || sorted[i].businessDate || sorted[i].time).slice(0, 10);
+    const ms = Date.parse(`${dIso}T12:00:00Z`);
+    if (Number.isFinite(ms) && ms <= targetMs) {
+      pastBar = sorted[i];
+      break;
+    }
+  }
+  if (!pastBar) {
+    // Fallback to earliest available bar only when history covers at least 75% of the requested calendar span
+    const firstIso = String(sorted[0].date || sorted[0].businessDate || sorted[0].time).slice(0, 10);
+    const firstMs = Date.parse(`${firstIso}T12:00:00Z`);
+    const spanDays = Number.isFinite(firstMs) ? (latestMs - firstMs) / 86400000 : 0;
+    if (spanDays >= calendarDays * 0.75) {
+      pastBar = sorted[0];
+    } else {
+      return null;
+    }
+  }
+
+  const pastClose = Number(pastBar.close || pastBar.ltp || 0);
+  if (pastClose <= 0) return null;
+  const pct = ((latestClose - pastClose) / pastClose) * 100;
+  return { pct: Number(pct.toFixed(2)), bull: pct >= 0 };
+}
+
+export function calculateStockMetrics(stock = {}, priceHistory = [], adjustedHistory = null) {
   const s = stock || {};
   const ltp = Number(s.ltp || s.marketPrice || s.close || 0);
   const cachedFund = s.symbol ? getCachedStockFundamentals(s.symbol) : null;
+  const faceValue = Number(s.faceValue || cachedFund?.faceValue || guessScripBasePrice(s.symbol, 100));
   const rawListed = s.listedShares || s.sharesOutstanding || cachedFund?.listedShares || 0;
   const parsedListed = Number(typeof rawListed === 'string' ? rawListed.replace(/,/g, '').trim() : rawListed) || 0;
   const explicitPubRaw = Number(s.publicShares || cachedFund?.publicShares || 0);
   const explicitPromRaw = Number(s.promoterShares || cachedFund?.promoterShares || 0);
   const rawPaidUp = Number(s.paidUpCapital || cachedFund?.paidUpCapital || 0);
   const sumSplitShares = (explicitPubRaw > 0 && explicitPromRaw > 0) ? Math.round(explicitPubRaw + explicitPromRaw) : 0;
-  const paidUpShares = rawPaidUp > 0 ? Math.round(rawPaidUp / 100) : 0;
+  const paidUpShares = rawPaidUp > 0 && faceValue > 0 ? Math.round(rawPaidUp / faceValue) : 0;
   // Equity shares are whole kitta units; fix fractional API ratios (e.g. marketCap/LTP float math)
   const listedShares = parsedListed > 0
     ? (Number.isInteger(parsedListed)
@@ -90,8 +139,8 @@ export function calculateStockMetrics(stock = {}, priceHistory = []) {
     capCategory = 'Mid Cap';
   }
 
-  // Paid Up Capital
-  const paidUpCapital = Number(s.paidUpCapital || (listedShares * 100));
+  // Paid Up Capital (uses dynamic scrip faceValue: Rs. 10 Mutual Funds, Rs. 100 Equities, Rs. 1,000 Debentures)
+  const paidUpCapital = Number(s.paidUpCapital || (listedShares * faceValue));
 
   // PBV (Price to Book Value)
   const bookValue = Number(s.bookValue || s.bv || s.bvps || cachedFund?.bookValue || cachedFund?.bvps || 0);
@@ -112,10 +161,20 @@ export function calculateStockMetrics(stock = {}, priceHistory = []) {
   const closes180 = closes.slice(0, 180);
   const avg180d = closes180.length > 0 ? Number((closes180.reduce((a, b) => a + b, 0) / closes180.length).toFixed(1)) : null;
 
-  // Adjusted factor estimate (if corporate actions exist, typically ~0.85-0.95x or exact)
+  // Authentic corporate-action-adjusted series when provided
+  const hasRealAdjSeries = Array.isArray(adjustedHistory) && adjustedHistory.length > 0;
+  const adjHistSorted = hasRealAdjSeries
+    ? [...adjustedHistory].sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0))
+    : [];
+  const adjCloses = adjHistSorted.map(h => Number(h.close || h.ltp || 0)).filter(c => c > 0);
   const adjFactor = s.priceAdjustmentFactor || 1.0;
-  const avg120dAdj = avg120d !== null ? Number((avg120d * adjFactor).toFixed(1)) : null;
-  const avg180dAdj = avg180d !== null ? Number((avg180d * adjFactor).toFixed(1)) : null;
+
+  const avg120dAdj = hasRealAdjSeries && adjCloses.length > 0
+    ? Number((adjCloses.slice(0, 120).reduce((a, b) => a + b, 0) / Math.min(120, adjCloses.length)).toFixed(1))
+    : (avg120d !== null ? Number((avg120d * adjFactor).toFixed(1)) : null);
+  const avg180dAdj = hasRealAdjSeries && adjCloses.length > 0
+    ? Number((adjCloses.slice(0, 180).reduce((a, b) => a + b, 0) / Math.min(180, adjCloses.length)).toFixed(1))
+    : (avg180d !== null ? Number((avg180d * adjFactor).toFixed(1)) : null);
 
   // 52-Week High & Low — always reconcile cached metadata with actual 52W intraday highs/lows
   let high52w = Number(s.high52w || s.high52 || 0);
@@ -138,8 +197,16 @@ export function calculateStockMetrics(stock = {}, priceHistory = []) {
   const todayLowVal = Number(s.low || 0);
   if (todayHighVal > 0 && (!high52w || todayHighVal > high52w)) high52w = todayHighVal;
   if (todayLowVal > 0 && (!low52w || todayLowVal < low52w)) low52w = todayLowVal;
-  const high52wAdj = high52w > 0 ? Number((high52w * adjFactor).toFixed(1)) : null;
-  const low52wAdj = low52w > 0 ? Number((low52w * adjFactor).toFixed(1)) : null;
+
+  let high52wAdj = high52w > 0 ? Number((high52w * adjFactor).toFixed(1)) : null;
+  let low52wAdj = low52w > 0 ? Number((low52w * adjFactor).toFixed(1)) : null;
+  if (hasRealAdjSeries) {
+    const adjWin52 = adjHistSorted.slice(0, 260);
+    const adjHighs = adjWin52.map(h => Number(h.high || h.close || h.ltp || 0)).filter(v => v > 0);
+    const adjLows = adjWin52.map(h => Number(h.low || h.close || h.ltp || 0)).filter(v => v > 0);
+    if (adjHighs.length > 0) high52wAdj = Number(Math.max(...adjHighs).toFixed(1));
+    if (adjLows.length > 0) low52wAdj = Number(Math.min(...adjLows).toFixed(1));
+  }
 
   // All-Time High (ATH) — Must mathematically be >= 52W High and LTP
   let ath = Number(s.allTimeHigh || s.ath || 0);
@@ -173,7 +240,13 @@ export function calculateStockMetrics(stock = {}, priceHistory = []) {
       ath = ltp;
     }
   }
-  const athAdj = ath !== null ? Number((ath * adjFactor).toFixed(1)) : null;
+  let athAdj = ath !== null ? Number((ath * adjFactor).toFixed(1)) : null;
+  if (hasRealAdjSeries) {
+    const adjAllHighs = adjHistSorted.map(h => Number(h.high || h.close || h.ltp || 0)).filter(v => v > 0);
+    if (adjAllHighs.length > 0) {
+      athAdj = Number(Math.max(...adjAllHighs, high52wAdj || 0, ltp || 0).toFixed(1));
+    }
+  }
 
   return {
     ltp,
@@ -186,7 +259,8 @@ export function calculateStockMetrics(stock = {}, priceHistory = []) {
     floatMarketCap,
     capCategory,
     paidUpCapital,
-    faceValue: 100,
+    faceValue,
+    hasCorporateActionAdjustment: Boolean(hasRealAdjSeries && adjHistSorted.some(h => h.isAdjusted)),
     bookValue,
     pbv,
     eps,

@@ -2,6 +2,7 @@
 import React, { Component, ErrorInfo, ReactNode, useEffect, useMemo, useState } from 'react';
 import { getProxyBase } from '../../utils/liveData';
 import { getBrokerName } from '../../utils/accumulationDistributionEngine';
+import { computeTopBrokerSideVwap } from '../../utils/sharedBrokerAggregationEngine';
 import { formatNptDateIso, isMarketOpen, latestTradingSession, getNptMinutesOfDay } from '../../utils/nepseCalendar';
 
 export type SmartMoneyTimeframe = '1D' | '5D' | '1M' | 'ALL';
@@ -694,12 +695,11 @@ function BrokerSmartMoneyCardInner({
     const accumulationPressurePct =
       totalTop5Flow > 0 ? Math.round((top5NetBuyVol / totalTop5Flow) * 100) : 50;
 
-    // Weighted Smart-Money Buy VWAP across Top 5 Accumulators
-    const top5BuyTurnover = accumulators.reduce((s, b) => s + b.buyTurnoverNpr, 0);
-    const top5GrossBuyVol = accumulators.reduce((s, b) => s + b.buyVolume, 0);
+    // Canonical Top-5 Net Accumulator Buy VWAP (shared single source of truth with Broker Footprint Ledger)
+    const canonicalBuyVwap = computeTopBrokerSideVwap(allBrokers, 'buy', 5);
     const smartMoneyBuyVwap =
-      top5GrossBuyVol > 0 && top5BuyTurnover > 0
-        ? Number((top5BuyTurnover / top5GrossBuyVol).toFixed(2))
+      canonicalBuyVwap > 0
+        ? canonicalBuyVwap
         : (accumulators[0]?.buyVwap > 0 ? accumulators[0].buyVwap : (currentPrice || 0));
 
     // Highest Anomaly Broker among top accumulators
@@ -725,13 +725,20 @@ function BrokerSmartMoneyCardInner({
 
     const topHoldingBroker = accumulators[0] || null;
 
-    // Weighted Smart-Money Sell VWAP across Top 5 Distributors
-    const top5SellTurnover = distributors.reduce((s, b) => s + b.sellTurnoverNpr, 0);
-    const top5GrossSellVol = distributors.reduce((s, b) => s + b.sellVolume, 0);
+    // Canonical Top-5 Net Distributor Sell VWAP (shared single source of truth with Broker Footprint Ledger)
+    const canonicalSellVwap = computeTopBrokerSideVwap(allBrokers, 'sell', 5);
     const smartMoneySellVwap =
-      top5GrossSellVol > 0 && top5SellTurnover > 0
-        ? Number((top5SellTurnover / top5GrossSellVol).toFixed(2))
+      canonicalSellVwap > 0
+        ? canonicalSellVwap
         : (distributors[0]?.sellVwap > 0 ? distributors[0].sellVwap : (currentPrice || 0));
+
+    // Total window turnover (for thin-liquidity gating on 1D sessions)
+    const totalWindowTurnoverNpr = Number(
+      (rawPayload as any)?.totalTurnover ||
+      (rawPayload as any)?.totalAmount ||
+      allBrokers.reduce((s, b) => s + b.buyTurnoverNpr, 0)
+    );
+    const isThinLiquidity1D = timeframe === '1D' && totalWindowTurnoverNpr > 0 && totalWindowTurnoverNpr < 6000000;
 
     // Profit cushion of smart money relative to current LTP
     const vwapCushionPct =
@@ -769,6 +776,7 @@ function BrokerSmartMoneyCardInner({
         vwapCushionPct,
         leadSmartBroker,
         totalActiveBrokers: allBrokers.length,
+        isThinLiquidity1D,
       },
     };
   }, [rawPayload, timeframe, brokerBaselineShares, currentPrice, initialData]);
@@ -1078,7 +1086,7 @@ function BrokerSmartMoneyCardInner({
         {/* Smart-Money Buy VWAP */}
         <div className="bg-slate-900/80 border border-slate-800/90 rounded-xl p-3">
           <div className="text-[11px] uppercase tracking-wider text-slate-400">
-            Avg Buying Price (Buy VWAP)
+            Avg Buying Price (Top-5 VWAP)
           </div>
           <div className="text-base md:text-lg font-bold font-mono text-white mt-1">
             {formatPrice(summaryMetrics.smartMoneyBuyVwap)}
@@ -1105,7 +1113,7 @@ function BrokerSmartMoneyCardInner({
         {/* Smart-Money Sell VWAP */}
         <div className="bg-slate-900/80 border border-slate-800/90 rounded-xl p-3">
           <div className="text-[11px] uppercase tracking-wider text-rose-400 font-semibold">
-            Avg Selling Price (Sell VWAP)
+            Avg Selling Price (Top-5 VWAP)
           </div>
           <div className="text-base md:text-lg font-bold font-mono text-rose-400 mt-1">
             {formatPrice(summaryMetrics.smartMoneySellVwap)}
@@ -1198,7 +1206,11 @@ function BrokerSmartMoneyCardInner({
               if (leadDistPct >= 25 || (scr3 >= 55 && scr3 > bcr3 + 4)) {
                 return '🚨 Heavy Whale Offload (Seller-Dominated)';
               }
-              if (summaryMetrics.accumulationPressurePct >= 62) return '🔥 Strong Institutional Absorption';
+              if (summaryMetrics.accumulationPressurePct >= 62) {
+                return summaryMetrics.isThinLiquidity1D
+                  ? '💧 Concentrated Buying (Thin Liquidity)'
+                  : '🔥 Strong Institutional Absorption';
+              }
               if (summaryMetrics.accumulationPressurePct <= 38) return '⚠️ Heavy Floor-Sheet Distribution';
               return '⚖️ Balanced Two-Way Rotation';
             })()}
