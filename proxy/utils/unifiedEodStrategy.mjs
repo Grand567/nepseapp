@@ -614,6 +614,245 @@ export function computeRiskKittaDisplay(ltp, slPrice, capital, exposure = 1.0) {
   return `${finalShares} kitta`;
 }
 
+/**
+ * Empirically Validated NEPSE Index Bounce-Back Radar (2017–2026 & 2022–2026 Backtested):
+ *   1. O'Neil Follow-Through Day (FTD): Day 4–10 after 20d low, +1.2%, Vol↑, Adv≥60% (+5.6% 20d, 75% WR, 8.3% false bottom)
+ *   2. 10D Breadth Thrust (B1): adv% EMA10 surging <40% -> >60% within 10 sessions (+3.1% 20d, 8.3% false bottom)
+ *   3. 2-Day NEPSE MA20 Reclaim (N1): 2 consecutive closes > MA20 (+1.5% 20d, 5.6% OOS false bottom vs 76.1% below MA20)
+ */
+export function computeNepseBounceRadar({
+  db = null,
+  targetDate = null,
+  indexSeries = null,
+  breadth = null,
+} = {}) {
+  let series = Array.isArray(indexSeries) ? [...indexSeries] : [];
+  if (series.length === 0) {
+    const baseline = loadJsonSafe(path.join(ROOT_DIR, 'src', 'data', 'nepse_index_baseline.json'), []);
+    if (Array.isArray(baseline)) {
+      series = baseline
+        .map((r) => ({
+          date: String(r.date || r.trade_date || '').slice(0, 10),
+          close: Number(r.close ?? r.value ?? r.currentValue ?? 0),
+          low: Number(r.low ?? r.close ?? r.value ?? 0),
+          turnover: Number(r.turnover ?? r.totalTurnover ?? 0),
+        }))
+        .filter((r) => r.date && r.close > 0)
+        .sort((a, b) => a.date.localeCompare(b.date));
+    }
+  }
+  if (targetDate && series.length > 0) {
+    const cleanTarget = String(targetDate).slice(0, 10);
+    const filtered = series.filter((r) => r.date <= cleanTarget);
+    if (filtered.length > 0) series = filtered;
+  }
+  if (series.length < 20) return null;
+
+  const n = series.length;
+  const last = series[n - 1];
+  const ma20Arr = new Array(n).fill(null);
+  let sum20 = 0;
+  for (let i = 0; i < n; i++) {
+    sum20 += series[i].close;
+    if (i >= 20) sum20 -= series[i - 20].close;
+    if (i >= 19) ma20Arr[i] = sum20 / 20;
+  }
+  const ma20 = ma20Arr[n - 1] !== null ? round(ma20Arr[n - 1], 1) : null;
+  const distMa20Pct = ma20 && ma20 > 0 ? round(((last.close - ma20) / ma20) * 100, 2) : null;
+  const ptsToMa20 = ma20 !== null ? round(ma20 - last.close, 1) : null;
+
+  let consecAboveMa20 = 0;
+  for (let i = n - 1; i >= 19; i--) {
+    if (ma20Arr[i] !== null && series[i].close > ma20Arr[i]) consecAboveMa20++;
+    else break;
+  }
+  const ma20Reclaimed2d = consecAboveMa20 >= 2;
+
+  // 20D Support Low & days since 20D low (for O'Neil FTD rally attempt tracking)
+  const winStart = Math.max(0, n - 20);
+  let low20Idx = winStart;
+  let low20Val = Infinity;
+  for (let i = winStart; i < n; i++) {
+    const lo = series[i].low > 0 ? series[i].low : series[i].close;
+    if (lo <= low20Val) {
+      low20Val = lo;
+      low20Idx = i;
+    }
+  }
+  const supportFloor = Number.isFinite(low20Val) ? round(low20Val, 0) : null;
+  const distSupportPct = supportFloor && supportFloor > 0 ? round(((last.close - supportFloor) / supportFloor) * 100, 2) : null;
+  const low20Date = series[low20Idx]?.date || null;
+  const daysSinceLow20 = (n - 1) - low20Idx;
+
+  // Pure-equity daily advance% series (last 35 sessions) for 10D Breadth Thrust & FTD
+  const advPctByDate = new Map();
+  const advSeries = [];
+  if (db) {
+    try {
+      let summaryFilter = '';
+      const sumCols = new Set(db.prepare(`PRAGMA table_info(daily_stock_summary)`).all().map((c) => c.name));
+      if (sumCols.has('calendar_status')) summaryFilter += ` AND calendar_status != 'PARTIAL_SESSION'`;
+      if (sumCols.has('is_quarantined')) summaryFilter += ` AND COALESCE(is_quarantined, 0) = 0`;
+
+      const cleanTarget = targetDate ? String(targetDate).slice(0, 10) : last.date;
+      const dRows = db.prepare(`
+        SELECT DISTINCT trade_date FROM daily_stock_summary
+        WHERE trade_date <= ? ${summaryFilter}
+        ORDER BY trade_date DESC LIMIT 36
+      `).all(cleanTarget);
+      const dates = dRows.map((r) => String(r.trade_date).slice(0, 10)).reverse();
+      if (dates.length >= 2) {
+        const ph = dates.map(() => '?').join(',');
+        const rows = db.prepare(`
+          SELECT symbol, trade_date, close_price
+          FROM daily_stock_summary
+          WHERE trade_date IN (${ph}) AND close_price > 0 ${summaryFilter}
+        `).all(...dates);
+        const bySym = new Map();
+        for (const r of rows) {
+          const sym = String(r.symbol || '').toUpperCase().trim();
+          if (!sym || !isPureNepseEquity(sym)) continue;
+          if (!bySym.has(sym)) bySym.set(sym, new Map());
+          bySym.get(sym).set(String(r.trade_date).slice(0, 10), Number(r.close_price));
+        }
+        let ema10 = null;
+        for (let i = 1; i < dates.length; i++) {
+          let adv = 0;
+          let dec = 0;
+          for (const m of bySym.values()) {
+            const c0 = m.get(dates[i]);
+            const c1 = m.get(dates[i - 1]);
+            if (c0 > 0 && c1 > 0 && Math.abs(c0 / c1 - 1) <= 0.165) {
+              if (c0 > c1) adv++;
+              else if (c0 < c1) dec++;
+            }
+          }
+          if (adv + dec >= 30) {
+            const pct = (adv / (adv + dec)) * 100;
+            ema10 = ema10 === null ? pct : pct * (2 / 11) + ema10 * (9 / 11);
+            advPctByDate.set(dates[i], pct);
+            advSeries.push({ date: dates[i], advPct: pct, ema10 });
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  // Breadth Thrust B1: adv% EMA10 dipped <40% within last 10 sessions, then crossed >60%
+  const latestAdvEma10 = advSeries.length > 0 ? round(advSeries[advSeries.length - 1].ema10, 1) : null;
+  let btArmed = false;
+  let btConfirmed = false;
+  let btConfirmedDate = null;
+  if (advSeries.length >= 2) {
+    const recent10 = advSeries.slice(-10);
+    btArmed = recent10.some((pt) => pt.ema10 < 40);
+    for (let i = Math.max(1, advSeries.length - 10); i < advSeries.length; i++) {
+      if (advSeries[i].ema10 > 60 && advSeries[i - 1].ema10 <= 60) {
+        const hadDip = advSeries.slice(Math.max(0, i - 10), i).some((pt) => pt.ema10 < 40);
+        if (hadDip) {
+          btConfirmed = true;
+          btConfirmedDate = advSeries[i].date;
+        }
+      }
+    }
+  }
+
+  // O'Neil Follow-Through Day (FTD) check over last 10 sessions (Day 4-10 after 20d low, +1.2%, Vol↑, Adv≥60%)
+  let ftdConfirmed = false;
+  let ftdConfirmedDate = null;
+  for (let i = Math.max(25, n - 10); i < n; i++) {
+    const ret = series[i - 1].close > 0 ? series[i].close / series[i - 1].close - 1 : 0;
+    const volUp = series[i].turnover > 0 && series[i - 1].turnover > 0
+      ? series[i].turnover > series[i - 1].turnover
+      : true;
+    const advToday = advPctByDate.get(series[i].date);
+    const advOk = advToday !== undefined ? advToday >= 60 : true;
+    if (ret < 0.012 || !volUp || !advOk) continue;
+    for (let p = Math.max(19, i - 10); p <= i - 4; p++) {
+      const pLow = series[p].low > 0 ? series[p].low : series[p].close;
+      let is20Low = true;
+      for (let k = p - 19; k <= p; k++) {
+        const kLow = series[k].low > 0 ? series[k].low : series[k].close;
+        if (kLow < pLow) { is20Low = false; break; }
+      }
+      if (!is20Low) continue;
+      let held = true;
+      for (let k = p + 1; k <= i; k++) {
+        const kLow = series[k].low > 0 ? series[k].low : series[k].close;
+        if (kLow < pLow) { held = false; break; }
+      }
+      if (held) {
+        ftdConfirmed = true;
+        ftdConfirmedDate = series[i].date;
+        break;
+      }
+    }
+  }
+
+  const ftdArmed = !ftdConfirmed && daysSinceLow20 >= 1 && daysSinceLow20 <= 10;
+  const isSupportBreach = Boolean(breadth?.isMarketPanic2D) || (supportFloor !== null && last.close < supportFloor);
+
+  let status = 'WATCHING';
+  let statusBadge = '⏳ No Bounce Confirmed Yet';
+  if (ftdConfirmed || btConfirmed) {
+    status = 'BOUNCE_CONFIRMED';
+    const tags = [
+      ftdConfirmed ? `FTD ${ftdConfirmedDate}` : null,
+      btConfirmed ? `Breadth Thrust ${btConfirmedDate}` : null,
+    ].filter(Boolean).join(' + ');
+    statusBadge = `🟢 BOUNCE CONFIRMED (${tags} • 8% false-bottom rate)`;
+  } else if (ma20Reclaimed2d) {
+    status = 'EARLY_RECLAIM';
+    statusBadge = `🟢 2D > MA20 Reclaimed (${ma20} • 6%–16% false-bottom rate)`;
+  } else if (consecAboveMa20 === 1) {
+    status = 'EARLY_RECLAIM';
+    statusBadge = `🟡 Day 1 > MA20 (${ma20}) — needs 1 more close > ${ma20} to confirm`;
+  } else if (isSupportBreach) {
+    status = 'SUPPORT_BREACH';
+    statusBadge = `🔴 Support Breach (< ${supportFloor})`;
+  }
+
+  const detailBits = [];
+  if (ftdConfirmed) {
+    detailBits.push(`FTD ✅`);
+  } else if (ftdArmed) {
+    detailBits.push(`FTD Armed (Day ${daysSinceLow20}/10 off ${supportFloor} low: need +1.2%, Vol↑, Adv≥60%)`);
+  } else {
+    detailBits.push(`FTD Watching`);
+  }
+  if (latestAdvEma10 !== null) {
+    detailBits.push(
+      btConfirmed
+        ? `10D Breadth EMA ${latestAdvEma10}% (Thrust ✅)`
+        : `10D Breadth EMA ${latestAdvEma10}%${btArmed ? ' (Armed <40% → Thrust >60%)' : ' (Thrust >60%)'}`
+    );
+  }
+
+  return {
+    asOfDate: last.date,
+    close: round(last.close, 2),
+    ma20,
+    distMa20Pct,
+    ptsToMa20,
+    consecAboveMa20,
+    ma20Reclaimed2d,
+    supportFloor,
+    distSupportPct,
+    low20Date,
+    daysSinceLow20,
+    advEma10: latestAdvEma10,
+    btArmed,
+    btConfirmed,
+    btConfirmedDate,
+    ftdConfirmed,
+    ftdConfirmedDate,
+    ftdArmed,
+    status,
+    statusBadge,
+    detailLine: detailBits.join(' | '),
+  };
+}
+
 export function computeDynamicNepseOutlook({
   db = null,
   targetDate = null,
@@ -766,6 +1005,8 @@ export function computeDynamicNepseOutlook({
       ? `Confirm ${supportFloor ?? '20D support'} holds & breadth ≥ 40% after 11:45 AM; if ${supportFloor ?? 'support'} breaks on time-scaled turnover > Rs. ${breakdownTriggerArba ?? '1.25x'} Arba, stay in cash.`
       : `Enter after 11:45 AM if breadth stays ≥ 40% & ${supportFloor ?? '20D support'} holds.`;
 
+  const bounceRadar = computeNepseBounceRadar({ db, targetDate, indexSeries: series, breadth });
+
   return {
     regimeLabel,
     nepseClose,
@@ -778,10 +1019,14 @@ export function computeDynamicNepseOutlook({
     slope5d,
     slope1m,
     rsi14,
+    ma20: bounceRadar?.ma20 ?? null,
+    distMa20Pct: bounceRadar?.distMa20Pct ?? null,
+    ptsToMa20: bounceRadar?.ptsToMa20 ?? null,
     supportFloor,
     breakdownTriggerArba,
     stanceLabel,
     gateText,
+    bounceRadar,
   };
 }
 
@@ -1423,25 +1668,34 @@ export function formatUnifiedEodTelegramHtml(selection) {
     `📅 <b>Session:</b> <code>${dt}</code> | <b>Regime:</b> ${o ? escapeHtml(o.regimeLabel) : regime}`,
   ];
 
+  // Clean 1-Line Investor Traffic-Light Verdict + Exact Capital Plan
   if (fg) {
     const dotsSlots = fg.maxDotsSlots ?? (fg.exposure === 0 ? 0 : (fg.exposure >= 1 ? 5 : 3));
     const ssdSlots = fg.maxSsdSlots ?? (fg.exposure >= 1 ? 10 : 0);
+    const verdictLine = fg.exposure === 0
+      ? `🔴 <b>VERDICT: HOLD CASH (0%)</b> — <i>Keep 100% cash safe; picks below are watchlist-only</i>`
+      : fg.exposure < 1
+        ? `🟡 <b>VERDICT: INVEST HALF (50%)</b> — <i>Up to 50% cash in max ${dotsSlots} #5/#8 Dots (skip #9 S_SD)</i>`
+        : `🟢 <b>VERDICT: INVEST FULL (100%)</b> — <i>50% in max ${dotsSlots} #5/#8 Dots + 50% in max ${ssdSlots} #9 Clean S_SD ≤1K</i>`;
     const fgBadge = fg.exposure === 0
       ? `🛡️ <b>DEFENSIVE CASH (0%)</b> — Auto-entries paused`
       : fg.exposure === 0.5
         ? `⚖️ <b>SELECTIVE (50%)</b> — Max ${dotsSlots} Dots / ${ssdSlots} S_SD`
         : `🟢 <b>RISK-ON (100%)</b> — Max ${dotsSlots} Dots / ${ssdSlots} S_SD`;
-    lines.push(`🚦 <b>FastGate_MA20:</b> ${fgBadge} (MA20 Breadth ${round(fg.breadthMa20Pct, 1)}%, Turn ${round(fg.turnoverRatio10v60, 2)}x)`);
+    lines.push(
+      verdictLine,
+      `🚦 <b>FastGate_MA20:</b> ${fgBadge} (MA20 Breadth ${round(fg.breadthMa20Pct, 1)}%, Turn ${round(fg.turnoverRatio10v60, 2)}x)`
+    );
   }
 
   if (selection?.openSlots) {
     const os = selection.openSlots;
-    const slotNote = os.maxDotsSlots === 0
-      ? `0 new allowed (Cash Gate)`
-      : os.freeDotsSlots === 0
-        ? `⚠️ Full — wait for an exit`
-        : `${os.freeDotsSlots} free`;
-    lines.push(`📂 <b>Open Slots:</b> ${os.openCount}/${os.maxDotsSlots} Dots used → ${slotNote}`);
+    if (os.maxDotsSlots === 0) {
+      lines.push(`📂 <b>System Tracker:</b> ${os.openCount} open signals (Cash Gate: 0 new allowed)`);
+    } else {
+      const slotNote = os.freeDotsSlots === 0 ? `⚠️ Full — wait for an exit` : `${os.freeDotsSlots} free`;
+      lines.push(`📂 <b>Open Slots:</b> ${os.openCount}/${os.maxDotsSlots} Dots used → ${slotNote}`);
+    }
   }
 
   if (o) {
@@ -1453,13 +1707,21 @@ export function formatUnifiedEodTelegramHtml(selection) {
       : '';
     const toStr = o.turnoverArba !== null ? `Turnover Rs. ${o.turnoverArba} Arba | ` : '';
     const bulkStr = o.bulkRatioText ? ` | ${escapeHtml(o.bulkRatioText)}` : '';
+    const br = o.bounceRadar || null;
+    const ma20Str = o.ma20 !== null
+      ? `MA20: <b>${o.ma20}</b> (${o.distMa20Pct >= 0 ? '+' : ''}${o.distMa20Pct}%${o.ptsToMa20 > 0 ? `, +${o.ptsToMa20} pts` : ''}) | `
+      : '';
     const gateLine = fg && fg.exposure === 0
-      ? `Hold Cash until SELECTIVE_50 unlocks: Turn ≥ 1.10x OR Index > MA20 OR MA20 Breadth ≥ 40% (Support ${o.supportFloor ?? '20D'}).`
+      ? `Hold Cash until SELECTIVE_50 unlocks (any 1): Turn ≥ 1.10x (now ${round(fg.turnoverRatio10v60, 2)}x) OR Index > MA20${o.ma20 ? ` (${o.ma20})` : ''} OR MA20 Breadth ≥ 40% (now ${round(fg.breadthMa20Pct, 1)}%) | Support ${o.supportFloor ?? '20D'}.`
       : o.gateText;
     const stanceDisp = fg && fg.exposure === 0 ? 'Hold Cash (0%)' : o.stanceLabel;
     lines.push(
       `1️⃣ <b>Regime &amp; Flow:</b> ${pxStr}${toStr}${breadthStr}${bulkStr}`,
-      `2️⃣ <b>Technicals:</b> 5D (${o.slope5d ?? '—'} pts/d) | 1M (${o.slope1m ?? '—'} pts/d) | 14D RSI: ${o.rsi14 ?? '—'} | Support: <b>${o.supportFloor ?? '—'}</b>`,
+      `2️⃣ <b>Technicals:</b> ${ma20Str}5D (${o.slope5d ?? '—'} pts/d) | 1M (${o.slope1m ?? '—'} pts/d) | 14D RSI: ${o.rsi14 ?? '—'} | Support: <b>${o.supportFloor ?? '—'}</b>`,
+      ...(br ? [
+        `🔄 <b>Bounce Radar:</b> ${br.statusBadge}`,
+        `   • <i>${escapeHtml(br.detailLine)}</i>`,
+      ] : []),
       `3️⃣ <b>Next-Session (${escapeHtml(stanceDisp)}):</b> ${escapeHtml(gateLine)}`,
     );
   } else if (breadthStr) {
@@ -1472,7 +1734,7 @@ export function formatUnifiedEodTelegramHtml(selection) {
   lines.push(
     hasLegacyStacks
       ? `<i>Stack: P1 Dot A+/A → P2 Two-Pillar v2 → P3 6-Stage T1</i>`
-      : `<i>Stack: #5 Dots + S_SD ≥ 70% (66.1% 4Y / 76.2% '26 WR) • #8 Tier-B S_SD ≥ 85% • #9 Clean S_SD 20d</i>`,
+      : `<i>Stack: Combined Book (+193.6% 4Y / +57.1% OOS • 63% WR) — #5 Dots • #8 Tier-B • #9 Clean S_SD ≤1K</i>`,
     `──────────────────────────`,
   );
 

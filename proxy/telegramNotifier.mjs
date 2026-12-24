@@ -23,7 +23,7 @@ import dns from 'dns';
 import dnsPromises from 'dns/promises';
 import { fileURLToPath } from 'url';
 import { getDetailedMarketStatus, formatNptDateIso, isMarketOpen, countNepseTradingSessionsBetween } from '../src/utils/nepseCalendar.js';
-import { computeCanonicalSessionBreadth } from './utils/unifiedEodStrategy.mjs';
+import { computeCanonicalSessionBreadth, computeNepseBounceRadar } from './utils/unifiedEodStrategy.mjs';
 import { auditAntiDematDumpGuard, db } from './db/ledgerStore.js';
 import {
   getTelegramConfigFromDb,
@@ -1519,10 +1519,6 @@ export function formatEarlyIgnitionAlertHtml(alert = {}) {
   const v15Str = mtv.vwap15D ? `Rs. ${mtv.vwap15D}` : 'N/A';
   const v1MStr = mtv.vwap1M ? `Rs. ${mtv.vwap1M}` : 'N/A';
 
-  const leadBrokerDisplay = (leadBrokerId && leadBrokerId !== 'N/A')
-    ? `<b>Broker #${leadBrokerId} (${cleanLeadBroker})</b>`
-    : `<b>${cleanLeadBroker}</b>`;
-
   return [
     `🚨 <b>[EARLY IGNITION ALERT] OPERATOR ACCUMULATION</b>`,
     `<b>Scrip:</b> <code>$${sym}</code> (${companyName})`,
@@ -1687,11 +1683,7 @@ export function formatBroker58SymbolAuditHtml({
 
 export function formatBroker58RadarHtml(setups = [], targetDate = '') {
   if (!Array.isArray(setups) || setups.length === 0) {
-    const leadBrokerDisplay = (leadBrokerId && leadBrokerId !== 'N/A')
-    ? `<b>Broker #${leadBrokerId} (${cleanLeadBroker})</b>`
-    : `<b>${cleanLeadBroker}</b>`;
-
-  return [
+    return [
       `⚡ <b>BROKER #58 OPERATOR RADAR</b>`,
       `──────────────────────────`,
       `No stock currently meets the strict early stealth accumulation criteria (≥70% Buy Ratio, ≥15k Kitta or ≥12% Share, -3.0% to +4.5% compressed price base).`,
@@ -1729,11 +1721,7 @@ export function formatBroker58RadarHtml(setups = [], targetDate = '') {
     const baseRange = s.rangeCompressionPct ? `Tight ${s.rangeCompressionPct}% Base` : 'Coiling Base';
     const horizon = s.ignitionHorizon || '1–3 Days (Supply Vacuum Stage 2 Complete)';
 
-    const leadBrokerDisplay = (leadBrokerId && leadBrokerId !== 'N/A')
-    ? `<b>Broker #${leadBrokerId} (${cleanLeadBroker})</b>`
-    : `<b>${cleanLeadBroker}</b>`;
-
-  return [
+    return [
       `<b>${idx + 1}. $${sym}</b> (LTP: Rs. ${ltp} | ${pchgStr} Base)`,
       `• <b>Latest Session:</b> +${netKitta} Net Kitta (${buyKitta} Bought | ${ratio}% Buy)`,
       `• 🔍 <b>${multiDays}-Day Stealth Footprint:</b> <b>+${multiNet} Net Kitta</b> (${multiBuy} Bought | Rs. ${multiCr} Cr)`,
@@ -1744,10 +1732,6 @@ export function formatBroker58RadarHtml(setups = [], targetDate = '') {
       `• 🏁 <b>Target 1:</b> Rs. ${t1} (+8.0%) | 🚀 <b>Target 2:</b> Rs. ${t2} (+14.5%)`
     ].join('\n');
   });
-
-  const leadBrokerDisplay = (leadBrokerId && leadBrokerId !== 'N/A')
-    ? `<b>Broker #${leadBrokerId} (${cleanLeadBroker})</b>`
-    : `<b>${cleanLeadBroker}</b>`;
 
   return [
     `⚡ <b>BROKER #58 OPERATOR RADAR: PRE-BOOM SETUPS${dateStr}</b>`,
@@ -2580,11 +2564,7 @@ export async function dispatchTop5Broker58Breakouts(options = {}) {
 export function formatEodStealthOfTheDayHtml(winner, runnerUps = [], targetDate = '') {
   if (!winner) {
     const dateStr = targetDate ? ` (${targetDate})` : '';
-    const leadBrokerDisplay = (leadBrokerId && leadBrokerId !== 'N/A')
-    ? `<b>Broker #${leadBrokerId} (${cleanLeadBroker})</b>`
-    : `<b>${cleanLeadBroker}</b>`;
-
-  return [
+    return [
       `🌙 <b>EOD STEALTH ACCUMULATION REPORT${dateStr}</b>`,
       `──────────────────────────`,
       `Zero stocks met the strict 5-Gate Operator Stealth Accumulation criteria today.`,
@@ -3653,7 +3633,8 @@ export async function runTwoPillarQuantScanAndDispatch({
     const { db: ledgerDb, rebuildHotCache } = await import('./db/ledgerStore.js');
     await rebuildHotCache();
     const scanRes = evaluateTwoPillarQuantScan({ db: ledgerDb, targetDate });
-    const html = formatTwoPillarTelegramHtml(scanRes);
+    const fgMacro = getFastGateMacroSummary();
+    const html = formatTwoPillarTelegramHtml(scanRes, { fastGate: fgMacro?.fastGate || null });
     let telegramResult = null;
     if (!dryRun) {
       telegramResult = await sendTelegramMessage(html, { chatId });
@@ -4933,10 +4914,6 @@ export function formatInstantExecutionTicketHtml(d = {}) {
     timeZone: 'Asia/Kathmandu'
   });
 
-  const leadBrokerDisplay = (leadBrokerId && leadBrokerId !== 'N/A')
-    ? `<b>Broker #${leadBrokerId} (${cleanLeadBroker})</b>`
-    : `<b>${cleanLeadBroker}</b>`;
-
   return [
     `🟢 <b>[INSTANT BUY TRIGGER — 10-SEC SNIPER]</b>`,
     `━━━━━━━━━━━━━━━━━━━━━━━━━━`,
@@ -5029,11 +5006,8 @@ export async function sendTelegramPreMarketScan({
     ? candidates.map((c, idx) => {
         const sc = c.score ?? c.setupScore ?? null;
         const flt = c.floatM ?? c.freeFloatM ?? null;
-        const leadBrokerDisplay = (leadBrokerId && leadBrokerId !== 'N/A')
-    ? `<b>Broker #${leadBrokerId} (${cleanLeadBroker})</b>`
-    : `<b>${cleanLeadBroker}</b>`;
 
-  return [
+        return [
           `<b>${idx + 1}. <code>${c.symbol}</code></b> (${c.sector || 'Equities'})`,
           `• LTP: Rs. ${c.ltp} | Base Pivot: Rs. ${c.basePrice || c.ltp}`,
           `• 🎯 Pullback Buy Zone: Rs. ${c.entryLow} – Rs. ${c.entryHigh}`,
@@ -5085,9 +5059,12 @@ export async function sendTelegramPreOpenGate({
     ? `🚨 <b>DRAVYASHREE PRE-OPEN GATE: ABORT ORDER ($${symbol})</b>`
     : `✅ <b>DRAVYASHREE PRE-OPEN GATE: GREEN LIGHT ($${symbol})</b>`;
 
+  const hasDepth = obir !== 'DEPTH_UNAVAILABLE' && bidVolume !== null && bidVolume !== undefined && askVolume !== null && askVolume !== undefined;
   const verdictText = isAbort
     ? `❌ <b>VERDICT: ABORT / DO NOT CHASE</b>\nPrice gapped +${gapPct}% (exceeds +2.5% Chase Cap of Rs. ${chaseCap}). Chasing exposes your trade to the T+2 settlement dump trap!`
-    : `🟢 <b>VERDICT: CLEAR TO PLACE LIMIT ORDER</b>\nIndicative open is within the +2.5% safe band with positive buyer depth (OBIR = ${obir}).`;
+    : hasDepth
+      ? `🟢 <b>VERDICT: CLEAR TO PLACE LIMIT ORDER</b>\nIndicative open is within the +2.5% safe band with buyer depth (OBIR = ${obir}).`
+      : `🟡 <b>VERDICT: PRICE BAND CLEAR (Verify Live L2 Depth)</b>\nIndicative open is within the +2.5% safe band, but live L2 depth is unavailable — inspect TMS order book before placing limit buy.`;
 
   const depthText = (bidVolume !== null && bidVolume !== undefined && askVolume !== null && askVolume !== undefined)
     ? `${Number(bidVolume).toLocaleString()} Bids vs ${Number(askVolume).toLocaleString()} Asks`
@@ -5514,11 +5491,12 @@ export async function handleTelegramCommand(text, {
         { chatId }
       );
     }
+    const planPrefix = isDefensiveCash ? 'Standby Ref' : 'Buy';
     const rows = scan.candidates.slice(0, 5).map(
       (c, i) =>
         `<b>#${i + 1} <code>$${escapeHtml(c.symbol)}</code></b> — ${escapeHtml(c.tierBadge)}\n` +
         `  LTP: Rs. ${c.ltp} (${c.pChange >= 0 ? '+' : ''}${c.pChange}%) | 15D Gross: ${c.grossTop3Ret15D}% | 10D Ret: ${c.netRetention10D}%\n` +
-        `  Buy: ${c.entryLow}–${c.entryHigh} | SL: ${c.stopLoss} | T1/T2: ${c.target1}/${c.target2} (${c.riskRewardRatio}:1)`
+        `  ${planPrefix}: ${c.entryLow}–${c.entryHigh} | SL: ${c.stopLoss} | T1/T2: ${c.target1}/${c.target2} (${c.riskRewardRatio}:1)`
     );
     return await sendTelegramMessage([...header, ...rows].join('\n'), { chatId });
   }
@@ -5808,74 +5786,71 @@ export async function handleTelegramCommand(text, {
     let breadthLine = '';
     let nepseSrLines = [];
     try {
+      // Compare last_known_market.json vs nepse_index_baseline.json and use whichever is fresher
+      let lkmDate = '';
+      let lkmQuote = null;
       const lkmPath = path.join(DATA_DIR, 'last_known_market.json');
       if (fs.existsSync(lkmPath)) {
         const lkm = JSON.parse(fs.readFileSync(lkmPath, 'utf8'));
         const nep = lkm.indices?.find(x => x.index === 'NEPSE Index');
         if (nep && Number(nep.currentValue || nep.close) > 0) {
-          ltpStr = Number(nep.currentValue || nep.close).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-          const chg = Number(nep.change || 0);
-          const pchg = Number(nep.perChange || 0);
-          chgStr = `${chg >= 0 ? '+' : ''}${chg.toFixed(2)} (${pchg >= 0 ? '+' : ''}${pchg.toFixed(2)}%)`;
-          if (lkm.asOfDate || lkm.date) sessionDateStr = String(lkm.asOfDate || lkm.date).slice(0, 10);
-          if (Number(lkm.totalTurnover || lkm.turnover) > 0) {
-            turnoverStr = `Rs. ${(Number(lkm.totalTurnover || lkm.turnover) / 1e9).toFixed(2)} Arba`;
+          lkmDate = String(lkm.asOfDate || lkm.date || '').slice(0, 10);
+          lkmQuote = {
+            date: lkmDate,
+            close: Number(nep.currentValue || nep.close),
+            chg: Number(nep.change || 0),
+            pchg: Number(nep.perChange || 0),
+            turnover: Number(lkm.totalTurnover || lkm.turnover || 0),
+          };
+        }
+      }
+      let baseQuote = null;
+      const basePath = path.resolve(__dirname, '../src/data/nepse_index_baseline.json');
+      if (fs.existsSync(basePath)) {
+        const baseArr = JSON.parse(fs.readFileSync(basePath, 'utf8'));
+        if (Array.isArray(baseArr) && baseArr.length >= 2) {
+          const cur = baseArr[baseArr.length - 1];
+          const prev = baseArr[baseArr.length - 2];
+          const cVal = Number(cur.close ?? cur.value ?? 0);
+          const pVal = Number(prev.close ?? prev.value ?? 0);
+          if (cVal > 0) {
+            baseQuote = {
+              date: String(cur.date || '').slice(0, 10),
+              close: cVal,
+              chg: pVal > 0 ? cVal - pVal : 0,
+              pchg: pVal > 0 ? ((cVal - pVal) / pVal) * 100 : 0,
+              turnover: Number(cur.turnover || 0),
+            };
           }
         }
       }
-      if (ltpStr === 'Unavailable') {
-        const basePath = path.resolve(__dirname, '../src/data/nepse_index_baseline.json');
-        if (fs.existsSync(basePath)) {
-          const baseArr = JSON.parse(fs.readFileSync(basePath, 'utf8'));
-          if (Array.isArray(baseArr) && baseArr.length >= 2) {
-            const cur = baseArr[baseArr.length - 1];
-            const prev = baseArr[baseArr.length - 2];
-            const cVal = Number(cur.close ?? cur.value ?? 0);
-            const pVal = Number(prev.close ?? prev.value ?? 0);
-            if (cVal > 0) {
-              sessionDateStr = String(cur.date || '').slice(0, 10) || sessionDateStr;
-              ltpStr = cVal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-              if (pVal > 0) {
-                const chg = cVal - pVal;
-                const pchg = (chg / pVal) * 100;
-                chgStr = `${chg >= 0 ? '+' : ''}${chg.toFixed(2)} (${pchg >= 0 ? '+' : ''}${pchg.toFixed(2)}%)`;
-              }
-            }
-          }
+      const chosen = (lkmQuote && (!baseQuote || (lkmQuote.date && lkmQuote.date >= baseQuote.date)))
+        ? lkmQuote
+        : (baseQuote || lkmQuote);
+      if (chosen) {
+        sessionDateStr = chosen.date || sessionDateStr;
+        ltpStr = chosen.close.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        chgStr = `${chosen.chg >= 0 ? '+' : ''}${chosen.chg.toFixed(2)} (${chosen.pchg >= 0 ? '+' : ''}${chosen.pchg.toFixed(2)}%)`;
+        if (chosen.turnover > 0) {
+          turnoverStr = `Rs. ${(chosen.turnover / 1e9).toFixed(2)} Arba`;
         }
       }
-      if (db) {
-        const dtRows = db.prepare(`SELECT DISTINCT trade_date FROM daily_stock_summary WHERE COALESCE(is_quarantined, 0) = 0 ORDER BY trade_date DESC LIMIT 2`).all();
-        const latestDt = dtRows?.[0]?.trade_date;
-        const prevDt = dtRows?.[1]?.trade_date;
-        if (latestDt) {
-          if (sessionDateStr === 'Unavailable') sessionDateStr = String(latestDt).slice(0, 10);
-          const stats = prevDt
-            ? db.prepare(`
-                SELECT
-                  SUM(cur.total_turnover) as tot_to,
-                  SUM(CASE WHEN cur.close_price > prev.close_price THEN 1 ELSE 0 END) as adv,
-                  SUM(CASE WHEN cur.close_price < prev.close_price THEN 1 ELSE 0 END) as dec
-                FROM daily_stock_summary cur
-                JOIN daily_stock_summary prev ON cur.symbol = prev.symbol AND prev.trade_date = ? AND COALESCE(prev.is_quarantined, 0) = 0
-                WHERE cur.trade_date = ? AND COALESCE(cur.is_quarantined, 0) = 0
-              `).get(prevDt, latestDt)
-            : db.prepare(`
-                SELECT
-                  SUM(total_turnover) as tot_to,
-                  SUM(CASE WHEN close_price > open_price THEN 1 ELSE 0 END) as adv,
-                  SUM(CASE WHEN close_price < open_price THEN 1 ELSE 0 END) as dec
-                FROM daily_stock_summary
-                WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0
-              `).get(latestDt);
-          if (turnoverStr === 'Unavailable' && Number(stats?.tot_to) > 0) {
-            turnoverStr = `Rs. ${(Number(stats.tot_to) / 1e9).toFixed(2)} Arba`;
-          }
-          const tot = Number(stats?.adv || 0) + Number(stats?.dec || 0);
-          if (tot > 0) {
-            breadthLine = `• <b>Session Breadth${prevDt ? ' (vs Prev Close)' : ''}:</b> ${stats.adv} Adv / ${stats.dec} Dec (${((stats.adv / tot) * 100).toFixed(1)}%)`;
-          }
+
+      // Use canonical pure-equity close-vs-prevClose breadth (matches /unified & /sniper exactly)
+      const canonBr = computeCanonicalSessionBreadth(db);
+      if (canonBr) {
+        if (sessionDateStr === 'Unavailable' || canonBr.sessionDate > sessionDateStr) {
+          sessionDateStr = canonBr.sessionDate;
         }
+        breadthLine = `• <b>1D Adv/Dec (Pure Equities):</b> ${canonBr.advToday} Adv / ${canonBr.decToday} Dec (${canonBr.advPctToday}%)`;
+      }
+      if (db && turnoverStr === 'Unavailable' && sessionDateStr !== 'Unavailable') {
+        try {
+          const tRow = db.prepare(`SELECT SUM(total_turnover) as tot_to FROM daily_stock_summary WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0`).get(sessionDateStr);
+          if (Number(tRow?.tot_to) > 0) {
+            turnoverStr = `Rs. ${(Number(tRow.tot_to) / 1e9).toFixed(2)} Arba`;
+          }
+        } catch (_) {}
       }
 
       const idxSeries = buildNepseIndexSeries({
@@ -5884,6 +5859,20 @@ export async function handleTelegramCommand(text, {
         liveHistory: [],
         stockUniverseMap,
       });
+      const bounce = computeNepseBounceRadar({
+        db,
+        targetDate: sessionDateStr !== 'Unavailable' ? sessionDateStr : null,
+        indexSeries: Array.isArray(idxSeries) && idxSeries.length >= 20 ? idxSeries : null,
+        breadth: canonBr || null,
+      });
+      if (bounce) {
+        nepseSrLines.push(
+          `──────────────────────────`,
+          `🔄 <b>BOUNCE-BACK RADAR:</b> ${bounce.statusBadge}`,
+          `• <b>MA20 Gate:</b> ${bounce.ma20} (${bounce.distMa20Pct >= 0 ? '+' : ''}${bounce.distMa20Pct}%${bounce.ptsToMa20 > 0 ? `, +${bounce.ptsToMa20} pts needed` : ''}) | <b>20D Support:</b> ${bounce.supportFloor}`,
+          `• <b>Confirmation:</b> <i>${escapeHtml(bounce.detailLine)}</i>`
+        );
+      }
       if (Array.isArray(idxSeries) && idxSeries.length >= 25) {
         const nl = computeNepseIndexLevels(idxSeries);
         if (nl) {
@@ -5897,13 +5886,13 @@ export async function handleTelegramCommand(text, {
             nl.ema50 ? `50E: ${Number(nl.ema50).toFixed(0)}` : null,
             nl.ema200 ? `200E: ${Number(nl.ema200).toFixed(0)}` : null,
           ].filter(Boolean).join(' | ');
-          nepseSrLines = [
+          nepseSrLines.push(
             `──────────────────────────`,
             `📐 <b>NEPSE STRUCTURE &amp; KEY ZONES${trendStr}:</b>`,
             ...(emaParts ? [`• <b>EMAs:</b> ${emaParts}`] : []),
             `• 🟢 <b>Strong Support:</b> ${supText}`,
             `• 🔴 <b>Strong Resistance:</b> ${resText}`,
-          ];
+          );
         }
       }
     } catch (_) {}
@@ -6015,7 +6004,7 @@ export async function handleTelegramCommand(text, {
           if (fetched && fetched > 0) curPrice = fetched;
         } catch (_) {}
       }
-      const { qty, t2StatusLabel, grossPnlPct, netPnlPct, netPnlRs } = computeHoldingT2AndNetPnl(h, curPrice);
+      const { qty, t2StatusLabel, grossPnlPct, netPnlPct, netPnlRs, cgtRatePct } = computeHoldingT2AndNetPnl(h, curPrice);
       const netSign = netPnlPct >= 0 ? `+${netPnlPct.toFixed(2)}` : netPnlPct.toFixed(2);
       const grossSign = grossPnlPct >= 0 ? `+${grossPnlPct.toFixed(1)}` : grossPnlPct.toFixed(1);
       const pnlEmoji = netPnlPct >= 0 ? '🟢' : '🔴';
@@ -6028,7 +6017,7 @@ export async function handleTelegramCommand(text, {
       lines.push(
         `<b>${i + 1}. <code>${sym}</code></b> (${qty} Shares | ${t2StatusLabel})`,
         `• <b>Entry:</b> Rs. ${buy.toFixed(2)} | <b>Current LTP:</b> Rs. ${Number(curPrice).toFixed(2)}`,
-        `• <b>Net P&amp;L:</b> ${pnlEmoji} ${netSign}% (${netRsSign}) <i>[Gross ${grossSign}% | After fees &amp; 5% CGT]</i>`,
+        `• <b>Net P&amp;L:</b> ${pnlEmoji} ${netSign}% (${netRsSign}) <i>[Gross ${grossSign}% | After fees &amp; ${cgtRatePct}% CGT]</i>`,
         `• 🛡️ <b>Stop-Loss:</b> Rs. ${sl.toFixed(2)}`,
         `• 🎯 <b>Target 1:</b> Rs. ${t1.toFixed(2)} | 🚀 <b>Target 2:</b> Rs. ${t2.toFixed(2)}`,
         `• <b>Status:</b> ${h.target1Hit ? '🎯 Target 1 Locked (SL at Statutory BE)' : '🟢 Active Live Monitoring'}${avoidWarn}`,
@@ -6259,7 +6248,7 @@ export async function handleTelegramCommand(text, {
       });
     }
 
-    const { grossPnlPct, netPnlPct, netPnlRs } = computeHoldingT2AndNetPnl(
+    const { grossPnlPct, netPnlPct, netPnlRs, cgtRatePct } = computeHoldingT2AndNetPnl(
       { buyPrice: inputBuyPrice, kitta, isSettled: hasSettledFlag },
       realLtp
     );
@@ -6278,7 +6267,7 @@ export async function handleTelegramCommand(text, {
       `• 💼 <b>Position:</b> ${kitta} Shares`,
       `• 💵 <b>Your Entry (Buy Price):</b> Rs. ${inputBuyPrice.toFixed(2)}`,
       `• 📊 <b>Current Market Close LTP:</b> Rs. ${realLtp.toFixed(2)}`,
-      `• 📈 <b>Net P&amp;L:</b> ${pnlEmoji} ${pnlSign}% (${rupeePnLSign}) <i>[Gross ${grossSign}% | After fees &amp; 5% CGT]</i>`,
+      `• 📈 <b>Net P&amp;L:</b> ${pnlEmoji} ${pnlSign}% (${rupeePnLSign}) <i>[Gross ${grossSign}% | After fees &amp; ${cgtRatePct}% CGT]</i>`,
       `──────────────────────────`,
       `• 🛡️ <b>Stop-Loss Floor:</b> Rs. ${effectiveSl.toFixed(2)} (-${slDiff}%)`,
       `• 🎯 <b>Target 1 (50% Profit):</b> Rs. ${effectiveT1.toFixed(2)} (+${t1Diff}%)`,

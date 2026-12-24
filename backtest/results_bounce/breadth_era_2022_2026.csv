@@ -1,0 +1,14 @@
+signal,n,f5,f10,f20,med20,wr10,wr20,mae,falseBottom,reclaimMed
+"BASE: All days",1312.00,-0.00,0.02,0.10,-0.56,42.70,45.74,-2.71,54.30,10.00
+"BASE: Index below MA20",756.00,-0.13,-0.14,-0.14,-0.47,43.03,46.06,-2.82,76.14,10.00
+"S1: RSI14 crosses up through 30",17.00,0.23,-0.13,-0.48,1.00,50.00,62.50,-3.18,62.50,7.50
+"S2: Close back inside lower Bollinger (20,2)",25.00,0.59,0.54,0.52,0.79,48.00,58.33,-2.87,72.00,8.00
+"S3: Oversold reclaim: DD ≥ 8% from 60d high + close crosses above EMA5",34.00,-0.07,-0.20,-0.82,-0.68,47.06,47.06,-3.21,47.06,6.00
+"S4: Selling-climax reversal: 20d low + close top 30% of range + turnover ≥ 1.2x",1.00,1.08,-2.44,-4.37,-4.37,0.00,0.00,-5.35,0.00,22.00
+"S5: Thrust day below MA20: +1.5% & turnover ≥ 1.3x",3.00,1.17,-1.19,-3.50,-4.37,33.33,33.33,-4.23,0.00,4.00
+"S6: Higher-low confirm: 20d low in last 5d + close > prior 3d high",39.00,-0.37,-0.60,-0.68,-1.19,42.11,42.11,-3.29,39.47,5.50
+"S7: Index crosses above MA20 (current FastGate leg)",45.00,0.25,0.38,0.87,0.21,44.44,53.33,-2.64,26.67,NaN
+"B1: Breadth thrust: adv% EMA10 from < 40% to > 60% within 10d",12.00,1.07,2.47,3.06,2.63,50.00,58.33,-2.39,8.33,NaN
+"B2: % above MA20 crosses up 30% after < 20% within 10d",31.00,-0.61,-1.27,-1.14,-1.10,35.48,41.94,-3.40,35.48,10.00
+"B3: Capitulation → reversal: adv% < 20% then > 65% within 3d",59.00,-0.21,-0.30,-0.37,-1.10,45.76,45.76,-3.23,55.93,9.00
+"C1: Combo: S3 or S6 AND % above MA20 rising 3d",30.00,-0.61,-0.98,-1.69,-0.70,48.28,44.83,-3.36,55.17,6.00

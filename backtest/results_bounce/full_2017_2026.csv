@@ -1,0 +1,10 @@
+signal,n,f5,f10,f20,med20,wr10,wr20,mae,falseBottom,reclaimMed
+"BASE: All days",2276.00,0.17,0.35,0.72,-0.32,46.38,48.27,-2.78,49.87,10.00
+"BASE: Index below MA20",1231.00,-0.19,-0.14,0.25,-0.54,42.59,46.08,-3.01,73.96,10.00
+"S1: RSI14 crosses up through 30",33.00,-0.48,-0.77,-0.42,0.15,43.75,53.13,-3.64,59.38,12.00
+"S2: Close back inside lower Bollinger (20,2)",46.00,-0.26,-0.45,0.29,0.02,41.30,51.11,-3.53,69.57,13.00
+"S3: Oversold reclaim: DD ≥ 8% from 60d high + close crosses above EMA5",56.00,-0.09,-0.04,-0.04,0.29,48.21,51.79,-3.16,44.64,6.00
+"S4: Selling-climax reversal: 20d low + close top 30% of range + turnover ≥ 1.2x",4.00,-0.62,-1.42,0.95,-3.67,25.00,25.00,-4.63,50.00,21.00
+"S5: Thrust day below MA20: +1.5% & turnover ≥ 1.3x",8.00,-0.62,0.43,1.98,-1.12,50.00,50.00,-3.61,25.00,7.50
+"S6: Higher-low confirm: 20d low in last 5d + close > prior 3d high",57.00,-0.51,-0.38,-0.03,-0.32,46.43,48.21,-3.26,37.50,6.50
+"S7: Index crosses above MA20 (current FastGate leg)",76.00,0.29,0.60,1.16,0.77,47.37,56.58,-2.52,28.95,NaN

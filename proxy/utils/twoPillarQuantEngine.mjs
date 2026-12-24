@@ -532,15 +532,21 @@ export function evaluateTwoPillarQuantScan({
 /**
  * Formats the Two-Pillar Mathematical Quant Scan into clean, mobile-first Telegram HTML.
  */
-export function formatTwoPillarTelegramHtml(scan) {
+export function formatTwoPillarTelegramHtml(scan, options = {}) {
   if (!scan || !scan.success) {
     return `⚠️ <b>DRAVYASHREE TWO-PILLAR QUANT SCANNER</b>\nUnable to compute scan: ${escapeHtml(scan?.error || 'Unknown error')}`;
   }
 
   const b = scan.marketBreadth;
+  const fg = options?.fastGate || null;
+  const isCashGate = Boolean(fg && typeof fg.exposure === 'number' && fg.exposure === 0);
+  const fgLine = fg && typeof fg.exposure === 'number'
+    ? `🚦 <b>FastGate_MA20:</b> ${isCashGate ? '🛡️ DEFENSIVE CASH (0%) — STANDBY ONLY' : (fg.exposure >= 1 ? '🟢 RISK-ON (100%)' : '⚖️ SELECTIVE (50%)')}`
+    : null;
   const lines = [
     `📐 <b>DRAVYASHREE TWO-PILLAR QUANT REPORT</b>`,
     `📅 <b>Session:</b> ${escapeHtml(scan.sessionDate)} | <b>Regime:</b> ${escapeHtml(b.structuralRegime)}`,
+    ...(fgLine ? [fgLine] : []),
     `📊 <b>Breadth:</b> ${b.advToday} Adv / ${b.decToday} Dec (${b.advPctToday}%) | &gt;20-EMA: ${b.pctAboveEma20}%`,
     `──────────────────────────`,
   ];
@@ -565,7 +571,11 @@ export function formatTwoPillarTelegramHtml(scan) {
   }
 
   // Pillar 2 v2 Section
-  lines.push(`👑 <b>PILLAR 2 v2: ALL-WEATHER RS LEADERS</b> <i>(Active in All Regimes)</i>`);
+  lines.push(
+    isCashGate
+      ? `🟡 <b>PILLAR 2 v2: RS LEADERS (STANDBY — Cash Gate 0%, Do Not Chase)</b>`
+      : `👑 <b>PILLAR 2 v2: ALL-WEATHER RS LEADERS</b> <i>(Verify FastGate ≥ 50%)</i>`
+  );
   if (scan.pillar2AllWeatherLeaders.length > 0) {
     for (const p of scan.pillar2AllWeatherLeaders) {
       const epsTag = p.eps !== null && p.eps > 0 ? ` | EPS ${p.eps}` : '';
