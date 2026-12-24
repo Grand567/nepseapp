@@ -1,0 +1,5 @@
+group,n,avg_gap_pct,touch_20d_pct,full_fill_20d_pct,touch_40d_pct,full_fill_40d_pct,touch_60d_pct,full_fill_60d_pct
+Bullish FVG — Normal,12129,1.84,87.15,32.26,90.42,33.37,92.32,34.01
+Bullish FVG — Circuit/Big Gap,1609,6.46,77.87,14.79,83.34,15.85,86.95,16.59
+Bearish FVG — Normal,10620,1.31,89.36,48.76,92.12,50.38,93.42,51.11
+Bearish FVG — Circuit/Big Gap,406,9.58,72.91,20.2,79.56,21.43,80.05,21.67

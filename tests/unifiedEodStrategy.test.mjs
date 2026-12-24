@@ -6,6 +6,8 @@ import path from 'path';
 import {
   buildUnifiedEodSelection,
   computeDynamicNepseOutlook,
+  computeOpenSlotSummary,
+  computeRiskKittaDisplay,
   formatLowCapUnder2000TelegramHtml,
   formatUnifiedEodTelegramHtml,
 } from '../proxy/utils/unifiedEodStrategy.mjs';
@@ -18,6 +20,7 @@ import {
 
 test('buildUnifiedEodSelection ranks P1 > P2 > P3, deduplicates with confluence, and caps at Top 3', () => {
   const selection = buildUnifiedEodSelection({
+    maxLtp: 1000, // Explicit opt-in Rs. 1,000 cap
     dotSnapshot: {
       asOfDate: '2026-12-04',
       marketRegime: 'NEUTRAL',
@@ -473,6 +476,7 @@ test('Unified EOD derives Tier A+ trailArmPct (+8.5%), shows rupee Trail/Chase, 
   assert.match(html, /1D Adv\/Dec:/);
 
   const emptySel = buildUnifiedEodSelection({
+    maxLtp: 1000,
     dotSnapshot: {
       asOfDate: '2026-12-22',
       topSignals: [
@@ -482,6 +486,7 @@ test('Unified EOD derives Tier A+ trailArmPct (+8.5%), shows rupee Trail/Chase, 
     },
   });
   assert.equal(emptySel.picks.length, 0);
+  assert.equal(emptySel.counts.p1Dot, 0, 'counts.p1Dot must match qualified picks (no footer drift)');
   assert.equal(emptySel.filterStats.highPriceCount, 1);
   assert.equal(emptySel.filterStats.lowSsdCount, 1);
   const emptyHtml = formatUnifiedEodTelegramHtml(emptySel);
@@ -490,4 +495,58 @@ test('Unified EOD derives Tier A+ trailArmPct (+8.5%), shows rupee Trail/Chase, 
   const lowCapEmptyHtml = formatLowCapUnder2000TelegramHtml({ sessionDate: '2026-12-22', breadthPct: 45, breadthGatePassed: true, candidates: [] });
   assert.doesNotMatch(lowCapEmptyHtml, /all 4 Operator Coil gates/);
   assert.match(lowCapEmptyHtml, /Match &lt; 15%/);
+});
+
+test('Unified EOD lifts maxLtp on #5/#8 (keeps 1000 on #9), enforces safety gates on #8/#9, adds dip limit, open slots, kitta sizing, and sector overlap note', () => {
+  const lockinMap = new Map([['LOCKEDCO', '2027-01-10']]);
+  const sel = buildUnifiedEodSelection({
+    lockinMap,
+    openSlots: { openCount: 3, maxDotsSlots: 5, freeDotsSlots: 2 },
+    dotSnapshot: {
+      asOfDate: '2026-12-23',
+      fastGate: { exposure: 1.0, label: 'RISK_ON_100', maxDotsSlots: 5, maxSsdSlots: 10, breadthMa20Pct: 55.0, turnoverRatio10v60: 1.25 },
+      topSignals: [
+        { symbol: 'HIGHINS', convictionTier: 'A+', historicalWinRatePct: 80.0, dotScore: 95, sector: 'Life Insurance', ltp: 2500, ssd: { ssdPct: 88.0 }, tradePlan: { chaseCapPrice: 2600, stopLossPrice: 2275, targetPrice: 2875 } },
+        { symbol: 'GBBL', convictionTier: 'A', historicalWinRatePct: 79.0, dotScore: 90, sector: 'Development Banks', ltp: 400, ssd: { ssdPct: 82.0 }, tradePlan: { chaseCapPrice: 416, stopLossPrice: 364, targetPrice: 460 } },
+        { symbol: 'MNBBL', convictionTier: 'A', historicalWinRatePct: 79.0, dotScore: 89, sector: 'Development Banks', ltp: 360, ssd: { ssdPct: 80.0 }, tradePlan: { chaseCapPrice: 374.4, stopLossPrice: 327.6, targetPrice: 414 } },
+        { symbol: 'BADTIERB', stance: 'BUY_SETUP', convictionTier: 'B', dotScore: 80, sector: 'Hydro Power', ltp: 500, ssd: { ssdPct: 92.0 }, fundamentalHealth: { status: 'FAIL', vetoes: ['D/E > 3x'], warnings: [] } },
+        { symbol: 'LOCKEDCO', stance: 'BUY_SETUP', convictionTier: 'B', dotScore: 82, sector: 'Hydro Power', ltp: 450, ssd: { ssdPct: 95.0 } },
+        { symbol: 'GOODTB', stance: 'BUY_SETUP', convictionTier: 'B', dotScore: 84, sector: 'Microfinance', ltp: 1400, ssd: { ssdPct: 91.0 } },
+      ],
+      ssdMomentumTop10: [
+        { symbol: 'EXPENSIVE', ssdPct: 99.0, ltp: 1500, tradePlan: { gapCapPrice: 1527 } }, // >1000 dropped on #9
+        { symbol: 'LOCKEDCO', ssdPct: 98.0, ltp: 450, tradePlan: { gapCapPrice: 458.1 } }, // lock-in cliff dropped on #9
+        { symbol: 'CHEAPOK', ssdPct: 97.0, ltp: 500, tradePlan: { gapCapPrice: 509 } },
+      ],
+    },
+  });
+
+  // #5 accepts > Rs. 1,000 stock HIGHINS and counts match qualified picks exactly
+  assert.equal(sel.picks.length, 3);
+  assert.equal(sel.picks[0].symbol, 'HIGHINS');
+  assert.equal(sel.picks[0].dipLimitPrice, 2462.5);
+  assert.equal(sel.counts.p1Dot, 3);
+
+  // #8 accepts > Rs. 1,000 GOODTB, rejects FAIL BADTIERB and lock-in LOCKEDCO
+  assert.deepEqual(sel.tierBSsd85.map((s) => s.symbol), ['GOODTB']);
+
+  // #9 keeps Rs. 1,000 cap (drops EXPENSIVE) and rejects lock-in LOCKEDCO
+  assert.deepEqual(sel.cleanSsdTop5.map((r) => r.symbol), ['CHEAPOK']);
+
+  // Risk kitta sizing handles < 10 kitta gracefully on Rs. 2,500 stock
+  const sizingHigh = computeRiskKittaDisplay(2500, 2275, 100000, 1.0);
+  assert.match(sizingHigh, /Min 10/);
+  const sizingLow = computeRiskKittaDisplay(400, 364, 500000, 1.0);
+  assert.match(sizingLow, /130 kitta/);
+
+  // Open slot warning & sector overlap info note render cleanly
+  const html = formatUnifiedEodTelegramHtml(sel);
+  assert.match(html, /Open Slots:.*3\/5 Dots used.*2 free/);
+  assert.match(html, /Dip Limit.*2462\.5.*-1\.5%/);
+  assert.match(html, /Sector Overlap:.*2 picks in Development Banks/);
+  assert.match(html, /Sizing \(1% risk\):/);
+  assert.doesNotMatch(html, /#8 Tier-B S_SD.*BADTIERB/);
+  assert.doesNotMatch(html, /#8 Tier-B S_SD.*LOCKEDCO/);
+  assert.doesNotMatch(html, /#9 Clean S_SD.*EXPENSIVE/);
+  assert.doesNotMatch(html, /#9 Clean S_SD.*LOCKEDCO/);
 });

@@ -5396,7 +5396,7 @@ export async function handleTelegramCommand(text, {
       `I monitor NEPSE institutional accumulation and send validated setups directly to your lockscreen!`,
       ``,
       `👑 <b>Automated Unified EOD &amp; On-Demand Scanners:</b>`,
-      `• <code>/unified</code>: Unified EOD Picks + FastGate_MA20 (#5 Dots ≤ Rs. 1,000 → #8 Tier-B → #9 Clean S_SD)`,
+      `• <code>/unified</code>: Unified EOD Picks + FastGate_MA20 (#5 Dots → #8 Tier-B → #9 Clean S_SD ≤ Rs. 1,000)`,
       `• <code>/lowcap</code> (<code>/lowfloat</code>, <code>/smallcap</code>): Low-Cap Operator Coil Radar ≤ Rs. 2,000 (excl. Commercial Banks)`,
       `• <code>/dots</code> or <code>/dots SYMBOL</code>: Empirical Dot Predictor v3 — A+ VCP, Combo B3 &amp; H2 Stealth Radar`,
       `• <code>/sniper</code> (<code>/dualtier</code>): Dual-Tier Break &amp; Retest Radar (Rs. 100–650 band) + FastGate_MA20`,
