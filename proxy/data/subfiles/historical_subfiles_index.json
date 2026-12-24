@@ -1,7 +1,7 @@
 {
   "file_type": "HISTORICAL_SUBFILES_INDEX",
   "version": "1.0",
-  "compiled_at": "2026-12-23T09:33:07.231Z",
+  "compiled_at": "2026-12-24T13:06:28.941Z",
   "total_subfiles": 5,
   "calendar_regime": "Monday–Friday Trading Week (Saturday & Sunday Closed)",
   "available_sessions": [
@@ -20,8 +20,8 @@
       "total_scrips": 296,
       "file_raw_kb": 1157.5,
       "file_gz_kb": 150.7,
-      "file_path": "/home/runner/work/Drabyashree-Nepse-Hub/Drabyashree-Nepse-Hub/proxy/data/subfiles/historical_day_1.json",
-      "file_gz_path": "/home/runner/work/Drabyashree-Nepse-Hub/Drabyashree-Nepse-Hub/proxy/data/subfiles/historical_day_1.json.gz"
+      "file_path": "C:\\Users\\Hp\\Desktop\\Software\\nepse app\\proxy\\data\\subfiles\\historical_day_1.json",
+      "file_gz_path": "C:\\Users\\Hp\\Desktop\\Software\\nepse app\\proxy\\data\\subfiles\\historical_day_1.json.gz"
     },
     {
       "day_offset": 2,
@@ -31,8 +31,8 @@
       "total_scrips": 295,
       "file_raw_kb": 1154.1,
       "file_gz_kb": 150.4,
-      "file_path": "/home/runner/work/Drabyashree-Nepse-Hub/Drabyashree-Nepse-Hub/proxy/data/subfiles/historical_day_2.json",
-      "file_gz_path": "/home/runner/work/Drabyashree-Nepse-Hub/Drabyashree-Nepse-Hub/proxy/data/subfiles/historical_day_2.json.gz"
+      "file_path": "C:\\Users\\Hp\\Desktop\\Software\\nepse app\\proxy\\data\\subfiles\\historical_day_2.json",
+      "file_gz_path": "C:\\Users\\Hp\\Desktop\\Software\\nepse app\\proxy\\data\\subfiles\\historical_day_2.json.gz"
     },
     {
       "day_offset": 3,
@@ -42,8 +42,8 @@
       "total_scrips": 294,
       "file_raw_kb": 1150.7,
       "file_gz_kb": 148.8,
-      "file_path": "/home/runner/work/Drabyashree-Nepse-Hub/Drabyashree-Nepse-Hub/proxy/data/subfiles/historical_day_3.json",
-      "file_gz_path": "/home/runner/work/Drabyashree-Nepse-Hub/Drabyashree-Nepse-Hub/proxy/data/subfiles/historical_day_3.json.gz"
+      "file_path": "C:\\Users\\Hp\\Desktop\\Software\\nepse app\\proxy\\data\\subfiles\\historical_day_3.json",
+      "file_gz_path": "C:\\Users\\Hp\\Desktop\\Software\\nepse app\\proxy\\data\\subfiles\\historical_day_3.json.gz"
     },
     {
       "day_offset": 4,
@@ -53,8 +53,8 @@
       "total_scrips": 296,
       "file_raw_kb": 1154.1,
       "file_gz_kb": 149.9,
-      "file_path": "/home/runner/work/Drabyashree-Nepse-Hub/Drabyashree-Nepse-Hub/proxy/data/subfiles/historical_day_4.json",
-      "file_gz_path": "/home/runner/work/Drabyashree-Nepse-Hub/Drabyashree-Nepse-Hub/proxy/data/subfiles/historical_day_4.json.gz"
+      "file_path": "C:\\Users\\Hp\\Desktop\\Software\\nepse app\\proxy\\data\\subfiles\\historical_day_4.json",
+      "file_gz_path": "C:\\Users\\Hp\\Desktop\\Software\\nepse app\\proxy\\data\\subfiles\\historical_day_4.json.gz"
     },
     {
       "day_offset": 5,
@@ -64,8 +64,8 @@
       "total_scrips": 296,
       "file_raw_kb": 1155.6,
       "file_gz_kb": 149.5,
-      "file_path": "/home/runner/work/Drabyashree-Nepse-Hub/Drabyashree-Nepse-Hub/proxy/data/subfiles/historical_day_5.json",
-      "file_gz_path": "/home/runner/work/Drabyashree-Nepse-Hub/Drabyashree-Nepse-Hub/proxy/data/subfiles/historical_day_5.json.gz"
+      "file_path": "C:\\Users\\Hp\\Desktop\\Software\\nepse app\\proxy\\data\\subfiles\\historical_day_5.json",
+      "file_gz_path": "C:\\Users\\Hp\\Desktop\\Software\\nepse app\\proxy\\data\\subfiles\\historical_day_5.json.gz"
     }
   ],
   "days_quick_map": {
