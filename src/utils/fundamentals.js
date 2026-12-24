@@ -375,43 +375,47 @@ export function calculateFundamentalSummary(stock) {
   const valuation = evaluateValuation({ ...stock, eps: rawEps, pe, pbv, roe, npl, car });
 
   // Composite fundamental score [0, 100]
-  let fscore = 50;
+  // Calibrated so a purely average/median-ranked stock lands in Hold (45-59) rather than inflated Buy.
+  let fscore = 45;
   const fReasons = [];
 
   // EPS quality
   const hasEps = rawEps !== null && rawEps !== 0;
   if (hasEps && rawEps > bench.medianEPS * 1.2) { fscore += 12; fReasons.push(`Strong EPS Rs.${rawEps.toFixed(2)}`); }
-  else if (hasEps && rawEps > 0 && rawEps >= bench.medianEPS * 0.8) { fscore += 6; fReasons.push(`Average EPS Rs.${rawEps.toFixed(2)}`); }
+  else if (hasEps && rawEps > 0 && rawEps >= bench.medianEPS * 0.8) { fscore += 3; fReasons.push(`Average EPS Rs.${rawEps.toFixed(2)}`); }
   else if (hasEps && rawEps < 0) { fscore -= 20; fReasons.push('Loss-making — EPS negative'); }
   else if (hasEps) { fscore -= 5; fReasons.push(`Moderate EPS Rs.${rawEps.toFixed(2)}`); }
   else { fReasons.push('Periodic filings pending'); }
 
   // PE vs sector
   if (pe > 0) {
-    if (pe <= bench.medianPE * 0.75) { fscore += 12; }
-    else if (pe <= bench.medianPE * 1.10) { fscore += 6; }
+    if (pe <= bench.medianPE * 0.75) { fscore += 14; }
+    else if (pe <= bench.medianPE * 0.92) { fscore += 7; }
+    else if (pe <= bench.medianPE * 1.10) { fscore += 2; }
     else if (pe > bench.medianPE * 1.75) { fscore -= 12; fReasons.push('Expensive vs. peers'); }
   }
 
   // PBV vs sector
   if (pbv > 0) {
     if (bench.sectorKey === 'commercial_bank' && pbv < 1.0 && npl !== null && npl <= 3) { fscore += 10; fReasons.push('Graham value zone — bank PBV < 1'); }
-    else if (pbv <= bench.medianPBV * 0.80) { fscore += 8; }
+    else if (pbv <= bench.medianPBV * 0.80) { fscore += 10; }
+    else if (pbv <= bench.medianPBV * 0.95) { fscore += 3; }
     else if (pbv > bench.medianPBV * 2.0) { fscore -= 8; }
   }
 
   // ROE quality
   if (roe !== null) {
     if (roe >= bench.medianROE * 1.2) { fscore += 10; fReasons.push(`High ROE ${roe.toFixed(1)}%`); }
-    else if (roe >= bench.medianROE * 0.8) { fscore += 5; }
+    else if (roe >= bench.medianROE * 0.8) { fscore += 2; }
     else if (roe < 5) { fscore -= 8; fReasons.push('Low ROE — poor capital efficiency'); }
   }
 
   // Dividend yield
   if (divYield >= 4.0) { fscore += 8; fReasons.push(`Attractive yield ${divYield.toFixed(1)}%`); }
-  else if (divYield >= 2.0) { fscore += 4; }
+  else if (divYield >= 2.0) { fscore += 2; }
 
-  // Bank-specific
+  // Bank-specific (NRB-regulated BFIs)
+  const isBfiSector = bench.minCAR != null;
   if (npl !== null) {
     if (npl <= 2.0) { fscore += 6; fReasons.push('Excellent NPL ratio'); }
     else if (npl > 5.0) { fscore -= 15; fReasons.push(`High NPL ${npl.toFixed(2)}% — credit risk`); }
@@ -420,15 +424,25 @@ export function calculateFundamentalSummary(stock) {
     if (car >= bench.minCAR + 2) { fscore += 5; fReasons.push('Well-capitalised (CAR strong)'); }
     else if (car < bench.minCAR) { fscore -= 15; fReasons.push('Under-capitalised — regulatory risk'); }
   }
+  // If an NRB-regulated bank/finance company is missing both NPL and CAR, cap score below Buy threshold
+  // until asset quality & capital adequacy are verified from quarterly filings.
+  if (isBfiSector && npl === null && car === null && fscore >= 60) {
+    fscore = 57;
+    fReasons.push('⚠️ Asset quality (NPL/CAR) unverified — review latest NRB quarterly filing');
+  }
 
   fscore = Math.max(0, Math.min(100, fscore));
 
   let fRating;
   if (fscore >= 75) fRating = 'Strong Buy';
-  else if (fscore >= 60) fRating = 'Buy';
+  else if (fscore >= 62) fRating = 'Buy';
   else if (fscore >= 45) fRating = 'Hold';
   else if (fscore >= 30) fRating = 'Underperform';
   else fRating = 'Avoid';
+
+  const medianDisclaimer = bench.isLive
+    ? `⚠️ Fundamental analysis compares periodic filings against live NEPSE sector medians (${bench.liveSampleSize || 'sector'} peers). Verify all figures with official company financial statements. Not financial advice.`
+    : '⚠️ Fundamental analysis uses estimated sector medians (FY2080/81 fallback). Verify all figures with company financial statements and current NEPSE publications. Not financial advice.';
 
   return {
     symbol: stock.symbol,
@@ -451,10 +465,8 @@ export function calculateFundamentalSummary(stock) {
     fiscalYear: stock.fiscalYear || null,
     quarter: stock.quarter || null,
     isHistoricFilings: true,
-    // Disclaimer — always present
-    disclaimer: '⚠️ Fundamental analysis uses estimated sector medians (FY2080/81). ' +
-      'Verify all figures with company financial statements and current NEPSE publications. ' +
-      'Not financial advice.',
+    // Disclaimer — dynamically reflects live vs static fallback medians
+    disclaimer: medianDisclaimer,
   };
 }
 

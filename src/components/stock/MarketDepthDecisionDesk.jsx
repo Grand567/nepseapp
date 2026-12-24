@@ -363,17 +363,23 @@ export default function MarketDepthDecisionDesk({
 
       {/* 4 Key Execution Price Levels */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(125px, 1fr))', gap: 8, marginBottom: 12 }}>
-        <div style={{ background: 'rgba(2, 6, 23, 0.65)', border: '1px solid rgba(255,255,255,0.09)', borderRadius: 10, padding: '8px 10px' }}>
-          <div style={{ fontSize: 10, fontWeight: 800, color: '#94a3b8', textTransform: 'uppercase' }}>
-            {isHolding ? 'Suggested Exit / Bid' : 'Smart Limit Bid'}
-          </div>
-          <div style={{ fontSize: 14, fontWeight: 900, color: '#38bdf8', fontFamily: 'var(--font-mono)', marginTop: 2 }}>
-            {fmtRs(isHolding ? lv.limitSell : lv.limitBid)}
-          </div>
-          <div style={{ fontSize: 9.5, color: '#94a3b8', marginTop: 1 }}>
-            {isHolding ? 'T+2 settled shares only' : `Chase Cap: ${fmtRs(lv.chaseCap)}`}
-          </div>
-        </div>
+        {(() => {
+          const isAddAction = isHolding && decision.action === 'ADD_ON_RETEST';
+          const showExitTile = isHolding && !isAddAction;
+          return (
+            <div style={{ background: 'rgba(2, 6, 23, 0.65)', border: '1px solid rgba(255,255,255,0.09)', borderRadius: 10, padding: '8px 10px' }}>
+              <div style={{ fontSize: 10, fontWeight: 800, color: '#94a3b8', textTransform: 'uppercase' }}>
+                {isAddAction ? 'Smart Add Limit Bid' : (showExitTile ? 'Suggested Exit / Bid' : 'Smart Limit Bid')}
+              </div>
+              <div style={{ fontSize: 14, fontWeight: 900, color: '#38bdf8', fontFamily: 'var(--font-mono)', marginTop: 2 }}>
+                {fmtRs(showExitTile ? lv.limitSell : lv.limitBid)}
+              </div>
+              <div style={{ fontSize: 9.5, color: '#94a3b8', marginTop: 1 }}>
+                {showExitTile ? 'T+2 settled shares only' : `Chase Cap: ${fmtRs(lv.chaseCap)}`}
+              </div>
+            </div>
+          );
+        })()}
 
         <div style={{ background: 'rgba(2, 6, 23, 0.65)', border: '1px solid rgba(255,255,255,0.09)', borderRadius: 10, padding: '8px 10px' }}>
           <div style={{ fontSize: 10, fontWeight: 800, color: '#94a3b8', textTransform: 'uppercase' }}>
@@ -423,9 +429,9 @@ export default function MarketDepthDecisionDesk({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 800, color: '#e2e8f0' }}>
             <Layers size={13} color="#38bdf8" />
-            <span>Top-5 Executable Depth &amp; Spoof Audit</span>
+            <span>{micro.hasLiveBook ? 'Top-5 Executable Depth & Spoof Audit' : 'Settled Session VAP Proxy (L2 Closed)'}</span>
           </div>
-          {micro.isRawObirInverted && (
+          {micro.isRawObirInverted && micro.hasLiveBook && (
             <span style={{ fontSize: 10, fontWeight: 900, padding: '2px 7px', borderRadius: 5, background: 'rgba(245,158,11,0.2)', color: '#fbbf24' }}>
               ⚠️ Deep-Book Illusion Detected
             </span>
@@ -434,7 +440,7 @@ export default function MarketDepthDecisionDesk({
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(115px, 1fr))', gap: 8, fontSize: 11 }}>
           <div>
-            <div style={{ color: '#94a3b8', fontSize: 10 }}>Top-5 Executable OBIR</div>
+            <div style={{ color: '#94a3b8', fontSize: 10 }}>{micro.hasLiveBook ? 'Top-5 Executable OBIR' : 'VAP Proxy Imbalance'}</div>
             <div style={{ fontWeight: 900, fontFamily: 'var(--font-mono)', color: micro.top5Obir >= 0.15 ? '#34d399' : micro.top5Obir <= -0.15 ? '#fb7185' : '#e2e8f0' }}>
               {micro.top5Obir >= 0 ? '+' : ''}{fmtNum(micro.top5Obir, 2)} ({micro.top5BidQty.toLocaleString()} / {micro.top5AskQty.toLocaleString()})
             </div>
@@ -442,19 +448,21 @@ export default function MarketDepthDecisionDesk({
           <div>
             <div style={{ color: '#94a3b8', fontSize: 10 }}>Raw Book vs Deep Parked</div>
             <div style={{ fontWeight: 800, fontFamily: 'var(--font-mono)', color: '#cbd5e1' }}>
-              Raw {micro.rawObir >= 0 ? '+' : ''}{fmtNum(micro.rawObir, 2)} • {Math.round(Math.max(micro.deepBidIllusionPct, micro.deepAskIllusionPct))}% deep
+              {micro.hasLiveBook
+                ? `Raw ${micro.rawObir >= 0 ? '+' : ''}${fmtNum(micro.rawObir, 2)} • ${Math.round(Math.max(micro.deepBidIllusionPct, micro.deepAskIllusionPct))}% deep`
+                : 'Closed • L2 Queue Pending'}
             </div>
           </div>
           <div>
-            <div style={{ color: '#94a3b8', fontSize: 10 }}>Spread / Microprice</div>
+            <div style={{ color: '#94a3b8', fontSize: 10 }}>{micro.hasLiveBook ? 'Spread / Microprice' : 'VAP Spread / Ref Price'}</div>
             <div style={{ fontWeight: 800, fontFamily: 'var(--font-mono)', color: micro.isWideSpread ? '#fb7185' : '#cbd5e1' }}>
               {fmtNum(micro.spreadPct, 2)}% • {fmtRs(micro.microPrice)}
             </div>
           </div>
           <div>
-            <div style={{ color: '#94a3b8', fontSize: 10 }}>Live Tape CVD</div>
+            <div style={{ color: '#94a3b8', fontSize: 10 }}>{micro.hasLiveBook ? 'Live Tape CVD' : 'Last Session Tape CVD'}</div>
             <div style={{ fontWeight: 900, fontFamily: 'var(--font-mono)', color: micro.signedCvd.cvdPct > 5 ? '#34d399' : micro.signedCvd.cvdPct < -5 ? '#fb7185' : '#94a3b8' }}>
-              {micro.signedCvd.totalQty > 0 ? `${fmtSignedPct(micro.signedCvd.cvdPct, 0)} (${micro.signedCvd.totalQty.toLocaleString()} sh)` : 'Awaiting live prints'}
+              {micro.signedCvd.totalQty > 0 ? `${fmtSignedPct(micro.signedCvd.cvdPct, 0)} (${micro.signedCvd.totalQty.toLocaleString()} sh)` : 'Awaiting prints'}
             </div>
           </div>
         </div>

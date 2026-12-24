@@ -370,7 +370,8 @@ test('Unified EOD enforces FastGate_MA20: gates #9 outside RISK_ON_100, marks pi
   const html = formatUnifiedEodTelegramHtml(selection);
   assert.match(html, /WATCHLIST \/ STANDBY ONLY/);
   assert.match(html, /Net R:R/);
-  assert.match(html, /Pullback Needed/);
+  assert.doesNotMatch(html, /Rs\. null/, 'Must never render Rs. null when chaseCapPrice/trailArmPrice omitted');
+  assert.doesNotMatch(html, /Pullback Needed/, 'Net R:R 1.69:1 above 1.35:1 threshold must not contradict with Pullback Needed');
   assert.match(html, /Q4 2081\/82/);
   assert.doesNotMatch(html, /🚀 <b>#9 Clean S_SD 20d/);
   assert.match(html, /Turn ≥ 1\.10x OR Index &gt; MA20 OR MA20 Breadth ≥ 40%/);
@@ -420,7 +421,7 @@ test('Unified EOD derives Tier A+ trailArmPct (+8.5%), shows rupee Trail/Chase, 
           sector: 'Development Banks',
           ltp: 400,
           ssd: { ssdPct: 82.0 },
-          fundamentalHealth: { status: 'FAIL', vetoes: ['NPL > 5%'], warnings: [] },
+          fundamentalHealth: { status: 'PASS', vetoes: [], warnings: [] },
           tradePlan: {
             chaseCapPrice: 416.0,
             stopLossPrice: 364.0,
@@ -428,6 +429,21 @@ test('Unified EOD derives Tier A+ trailArmPct (+8.5%), shows rupee Trail/Chase, 
             trailArmPrice: 434.0, // +8.5% (no trailArmPct field)
             trailDropPct: 4.5,
             maxHoldDays: 45,
+          },
+        },
+        {
+          symbol: 'BADBANK',
+          convictionTier: 'A',
+          historicalWinRatePct: 79.0,
+          dotScore: 90,
+          sector: 'Development Banks',
+          ltp: 350,
+          ssd: { ssdPct: 85.0 },
+          fundamentalHealth: { status: 'FAIL', vetoes: ['NPL > 5%'], warnings: [] },
+          tradePlan: {
+            chaseCapPrice: 364.0,
+            stopLossPrice: 318.5,
+            targetPrice: 402.5,
           },
         },
       ],
@@ -441,13 +457,16 @@ test('Unified EOD derives Tier A+ trailArmPct (+8.5%), shows rupee Trail/Chase, 
   });
 
   const pick = sel.picks[0];
+  assert.equal(pick.symbol, 'GBBL');
   assert.equal(pick.trailArmPct, 8.5, 'Must derive +8.5% from trailArmPrice when trailArmPct is absent');
   assert.equal(pick.trailArmPrice, 434.0);
   assert.equal(pick.chaseCapPrice, 416.0);
   assert.match(pick.exitNote, /\+8\.5% → -4\.5% Trail \| 45d/);
+  assert.equal(sel.fundamentalVetoes.length, 1);
+  assert.equal(sel.fundamentalVetoes[0].symbol, 'BADBANK');
 
   const html = formatUnifiedEodTelegramHtml(sel);
-  assert.match(html, /\[FUNDAMENTAL VETO\]/);
+  assert.match(html, /Vetoed \(Fundamental Risk\):.*BADBANK.*\[FUNDAMENTAL VETO\]/);
   assert.match(html, /Standby Ref:/);
   assert.match(html, /Chase ≤ Rs\. 416/);
   assert.match(html, /Trail Rs\. 434/);

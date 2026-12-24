@@ -8,6 +8,7 @@
 
 import { evaluateOrderFlowVeto } from './sharedBrokerAggregationEngine.js';
 import { getCachedBrokerData } from './historyCache.js';
+import { calculateEMA, calculateMACD } from './indicators.js';
 
 export const CANDLESTICK_PATTERNS_CATALOG = [
   {
@@ -592,6 +593,16 @@ export function detectCandlestickPatternsFromHistory(history = [], fallbackStock
     const prevCl = p1 ? p1.close : c.open;
     const changePct = prevCl > 0 ? +(((c.close - prevCl) / prevCl) * 100).toFixed(2) : 0;
 
+    // Prior 5-bar trend context to prevent reversal pattern spam in flat sideways ranges
+    const lookbackIdx = Math.max(0, i - 5);
+    const refPriorClose = clean[lookbackIdx]?.close || c.open;
+    const prior5RetPct = refPriorClose > 0 ? ((prevCl - refPriorClose) / refPriorClose) * 100 : 0;
+    const recent3Closes = clean.slice(Math.max(0, i - 3), i).map(x => x.close);
+    const isNearShortTermLow = recent3Closes.length > 0 && c.low <= Math.min(...recent3Closes) * 1.002;
+    const isNearShortTermHigh = recent3Closes.length > 0 && c.high >= Math.max(...recent3Closes) * 0.998;
+    const hasPriorDowntrend = prior5RetPct <= -1.0 || (p1 && p2 && p1.close < p2.close && isNearShortTermLow);
+    const hasPriorUptrend = prior5RetPct >= 1.0 || (p1 && p2 && p1.close > p2.close && isNearShortTermHigh);
+
     let detectedId = null;
 
     // 3-Candle Patterns first (highest specificity)
@@ -634,28 +645,31 @@ export function detectCandlestickPatternsFromHistory(history = [], fallbackStock
     if (!detectedId && p1) {
       const p1Bull = p1.close >= p1.open;
       const p1Body = Math.abs(p1.close - p1.open);
+      const p1Range = Math.max(0.01, p1.high - p1.low);
+      const p1BodyRatio = p1Body / p1Range;
+      const p1MeaningfulBody = p1BodyRatio >= 0.25 && (p1.close > 0 ? (p1Body / p1.close) >= 0.004 : true);
       const p1Mid = (p1.open + p1.close) / 2;
 
       // Bullish / Bearish Kicker
-      if (!p1Bull && isBull && c.open >= p1.open && changePct >= 3.0 && bodyRatio >= 0.6) {
+      if (!p1Bull && p1MeaningfulBody && isBull && c.open >= p1.open && changePct >= 3.0 && bodyRatio >= 0.6) {
         detectedId = 'bullish_kickers';
-      } else if (p1Bull && !isBull && c.open <= p1.open && changePct <= -3.0 && bodyRatio >= 0.6) {
+      } else if (p1Bull && p1MeaningfulBody && !isBull && c.open <= p1.open && changePct <= -3.0 && bodyRatio >= 0.6) {
         detectedId = 'bearish_kickers';
       }
-      // Bullish Engulfing
-      else if (!p1Bull && isBull && c.close >= p1.open && c.open <= p1.close && body > p1Body * 1.05) {
+      // Bullish Engulfing (requires genuine prior bearish body — never a Doji — and meaningful green body)
+      else if (!p1Bull && p1MeaningfulBody && isBull && bodyRatio >= 0.30 && c.close >= p1.open && c.open <= p1.close && body > p1Body * 1.05) {
         detectedId = 'bullish_engulfing';
       }
-      // Bearish Engulfing
-      else if (p1Bull && !isBull && c.open >= p1.close && c.close <= p1.open && body > p1Body * 1.05) {
+      // Bearish Engulfing (requires genuine prior bullish body — never a Doji)
+      else if (p1Bull && p1MeaningfulBody && !isBull && bodyRatio >= 0.30 && c.open >= p1.close && c.close <= p1.open && body > p1Body * 1.05) {
         detectedId = 'bearish_engulfing';
       }
       // Piercing Pattern
-      else if (!p1Bull && isBull && c.open < p1.low && c.close > p1Mid && c.close < p1.open) {
+      else if (!p1Bull && p1MeaningfulBody && hasPriorDowntrend && isBull && c.open < p1.low && c.close > p1Mid && c.close < p1.open) {
         detectedId = 'piercing_pattern';
       }
       // Dark Cloud Cover
-      else if (p1Bull && !isBull && c.open > p1.high && c.close < p1Mid && c.close > p1.open) {
+      else if (p1Bull && p1MeaningfulBody && hasPriorUptrend && !isBull && c.open > p1.high && c.close < p1Mid && c.close > p1.open) {
         detectedId = 'dark_cloud_cover';
       }
       // Rising Window / Falling Window
@@ -665,33 +679,35 @@ export function detectCandlestickPatternsFromHistory(history = [], fallbackStock
         detectedId = 'falling_window';
       }
       // Tweezer Bottom / Top
-      else if (!p1Bull && isBull && Math.abs(c.low - p1.low) / c.low <= 0.004 && changePct > 0.5) {
+      else if (!p1Bull && hasPriorDowntrend && isBull && Math.abs(c.low - p1.low) / c.low <= 0.004 && changePct > 0.5) {
         detectedId = 'tweezer_bottom';
-      } else if (p1Bull && !isBull && Math.abs(c.high - p1.high) / c.high <= 0.004 && changePct < -0.5) {
+      } else if (p1Bull && hasPriorUptrend && !isBull && Math.abs(c.high - p1.high) / c.high <= 0.004 && changePct < -0.5) {
         detectedId = 'tweezer_top';
       }
       // Bullish / Bearish Harami
-      else if (!p1Bull && isBull && c.high <= p1.open && c.low >= p1.close && body < p1Body * 0.6) {
+      else if (!p1Bull && p1MeaningfulBody && isBull && c.high <= p1.open && c.low >= p1.close && body < p1Body * 0.6) {
         detectedId = 'bullish_harami';
-      } else if (p1Bull && !isBull && c.high <= p1.close && c.low >= p1.open && body < p1Body * 0.6) {
+      } else if (p1Bull && p1MeaningfulBody && !isBull && c.high <= p1.close && c.low >= p1.open && body < p1Body * 0.6) {
         detectedId = 'bearish_harami';
       }
     }
 
-    // 1-Candle Patterns
+    // 1-Candle Patterns (with trend-context gating for reversal candles)
     if (!detectedId) {
       if (bodyRatio <= 0.12) {
-        if (lowerRatio >= 0.62 && upperRatio <= 0.18) detectedId = 'dragonfly_doji';
-        else if (upperRatio >= 0.62 && lowerRatio <= 0.18) detectedId = 'gravestone_doji';
+        if (lowerRatio >= 0.62 && upperRatio <= 0.18 && hasPriorDowntrend) detectedId = 'dragonfly_doji';
+        else if (upperRatio >= 0.62 && lowerRatio <= 0.18 && hasPriorUptrend) detectedId = 'gravestone_doji';
         else if ((range / c.close) >= 0.035) detectedId = 'long_legged_doji';
-        else detectedId = 'doji';
+        else if ((range / c.close) >= 0.015) detectedId = 'doji';
       } else if (bodyRatio >= 0.84 && Math.abs(changePct) >= 1.8) {
         detectedId = isBull ? 'bullish_marubozu' : 'bearish_marubozu';
       } else if (lowerWick >= body * 2.0 && upperWick <= body * 0.5) {
-        detectedId = (p1 && c.close < p1.close && !isBull) ? 'hanging_man' : 'hammer';
+        if (hasPriorUptrend && !isBull) detectedId = 'hanging_man';
+        else if (hasPriorDowntrend) detectedId = 'hammer';
       } else if (upperWick >= body * 2.0 && lowerWick <= body * 0.5) {
-        detectedId = isBull ? 'inverted_hammer' : 'shooting_star';
-      } else if (bodyRatio >= 0.14 && bodyRatio <= 0.30 && upperRatio >= 0.28 && lowerRatio >= 0.28) {
+        if (hasPriorDowntrend && isBull) detectedId = 'inverted_hammer';
+        else if (hasPriorUptrend) detectedId = 'shooting_star';
+      } else if (bodyRatio >= 0.14 && bodyRatio <= 0.30 && upperRatio >= 0.28 && lowerRatio >= 0.28 && (range / c.close) >= 0.018) {
         detectedId = 'spinning_top';
       }
     }
@@ -735,26 +751,19 @@ function calculateRsiFromCloses(closes, period = 14) {
 }
 
 function calculateMacdHistFromCloses(closes) {
-  if (!Array.isArray(closes) || closes.length < 26) return null;
-  const calcEma = (arr, p) => {
-    const k = 2 / (p + 1);
-    let ema = arr.slice(0, p).reduce((a, b) => a + b, 0) / p;
-    for (let i = p; i < arr.length; i++) {
-      ema = arr[i] * k + ema * (1 - k);
-    }
-    return ema;
-  };
-  const ema12 = calcEma(closes, 12);
-  const ema26 = calcEma(closes, 26);
-  const macdLine = ema12 - ema26;
-  return Number((macdLine * 0.35).toFixed(2));
+  if (!Array.isArray(closes) || closes.length < 35) return null;
+  const macd = calculateMACD(closes, 12, 26, 9);
+  if (!macd || macd.histogram === null || !Number.isFinite(macd.histogram)) return null;
+  return Number(macd.histogram.toFixed(2));
 }
 
 function calculateRvolFromHistory(history, stock) {
   if (!Array.isArray(history) || history.length < 5) return null;
   const vols = history.map(h => Number(h.volume || h.totalTradedQuantity || 0)).filter(v => v > 0);
   if (vols.length < 5) return null;
-  const recent20 = vols.slice(-20);
+  // Exclude the latest candle from the 20D baseline to prevent self-dilution on volume surges
+  const baselinePool = vols.length > 5 ? vols.slice(0, -1) : vols;
+  const recent20 = baselinePool.slice(-20);
   const avg = recent20.reduce((a, b) => a + b, 0) / recent20.length;
   if (avg <= 0) return null;
   const currVol = Number(stock?.volume || stock?.totalTradedQuantity || (history.length > 0 ? history[history.length - 1].volume : 0));
@@ -781,10 +790,19 @@ export function calculateTechnicalSpeedometer(stock = {}, history = [], explicit
     return null;
   };
 
-  const ema10 = Number(stock.ema10 || avgSlice(10) || 0);
-  const ema20 = Number(stock.ema20 || avgSlice(20) || 0);
-  const sma50 = Number(stock.sma50 || stock.ema50 || avgSlice(50) || 0);
-  const ema50 = Number(stock.ema50 || sma50 || 0);
+  const emaSlice = (n) => {
+    if (closes.length >= n) {
+      const arr = calculateEMA(closes, n);
+      const lastVal = arr[arr.length - 1];
+      return (lastVal != null && Number.isFinite(lastVal)) ? +lastVal.toFixed(2) : null;
+    }
+    return null;
+  };
+
+  const ema10 = Number(stock.ema10 || emaSlice(10) || 0);
+  const ema20 = Number(stock.ema20 || emaSlice(20) || 0);
+  const sma50 = Number(stock.sma50 || avgSlice(50) || 0);
+  const ema50 = Number(stock.ema50 || emaSlice(50) || 0);
   const sma100 = Number(avgSlice(100) || stock.avg120d || 0);
   const sma200 = Number(stock.sma200 || avgSlice(200) || stock.avg180d || 0);
 
@@ -836,20 +854,34 @@ export function calculateTechnicalSpeedometer(stock = {}, history = [], explicit
     oscItems.push({ label: 'MACD (12, 26, 9)', value: '—', action: 'Neutral' });
   }
 
-  // 3. Stochastic %K (52-week)
-  if (stock.high52w && stock.low52w && Number(stock.high52w) > Number(stock.low52w)) {
+  // 3. Stochastic %K (14-period standard oscillator; falls back to 52W range only when < 14 bars exist)
+  let stochKVal = null;
+  if (Array.isArray(history) && history.length >= 14) {
+    const win14 = history.slice(-14);
+    const highs14 = win14.map(h => Number(h.high || h.close || h.ltp || 0)).filter(v => v > 0);
+    const lows14 = win14.map(h => Number(h.low || h.close || h.ltp || 0)).filter(v => v > 0);
+    if (highs14.length > 0 && lows14.length > 0) {
+      const h14 = Math.max(...highs14);
+      const l14 = Math.min(...lows14);
+      if (h14 > l14 && ltp > 0) {
+        stochKVal = +Math.min(100, Math.max(0, ((ltp - l14) / (h14 - l14)) * 100)).toFixed(1);
+      }
+    }
+  } else if (stock.high52w && stock.low52w && Number(stock.high52w) > Number(stock.low52w)) {
     const high52 = Number(stock.high52w);
     const low52 = Number(stock.low52w);
-    const stochK = +(((ltp - low52) / (high52 - low52)) * 100).toFixed(1);
-    const isStochUptrend = pChange >= 0 || (stock.ema50 && ltp >= stock.ema50);
-    const stochAction = stochK >= 50 && stochK <= 85 ? 'Buy'
-      : stochK > 85 && isStochUptrend && stochK <= 94 ? 'Neutral'
-      : stochK < 22 ? 'Buy'
-      : stochK < 40 || stochK > 94 ? 'Sell'
+    stochKVal = +Math.min(100, Math.max(0, ((ltp - low52) / (high52 - low52)) * 100)).toFixed(1);
+  }
+  if (stochKVal != null) {
+    const isStochUptrend = pChange >= 0 || (ema50 > 0 && ltp >= ema50);
+    const stochAction = stochKVal >= 50 && stochKVal <= 85 ? 'Buy'
+      : stochKVal > 85 && isStochUptrend && stochKVal <= 94 ? 'Neutral'
+      : stochKVal < 22 ? 'Buy'
+      : stochKVal < 40 || stochKVal > 94 ? 'Sell'
       : 'Neutral';
-    oscItems.push({ label: 'Stochastic %K', value: `${stochK}%`, action: stochAction });
+    oscItems.push({ label: 'Stochastic %K (14)', value: `${stochKVal}%`, action: stochAction });
   } else {
-    oscItems.push({ label: 'Stochastic %K', value: '—', action: 'Neutral' });
+    oscItems.push({ label: 'Stochastic %K (14)', value: '—', action: 'Neutral' });
   }
 
   // 4. Volume RVOL (20D)

@@ -17,6 +17,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { isPureNepseEquity } from '../../src/utils/nepseEquityFilter.js';
 import { NEPSE_UNIVERSE } from '../../src/data/nepseUniverse.js';
+import { latestTradingSession } from '../../src/utils/nepseCalendar.js';
 import { syncNepseIndexSeries } from './nepseIndexSync.mjs';
 import { evaluateFundamentalFreshness, evaluateFundamentalHealthGate, fetchDeepCompanyQuarterlyReport, upsertQuarterlyHistoryRow } from './liveFundamentalsFetcher.mjs';
 import { calculateNepseNetReturn } from '../db/signalTrackerStore.js';
@@ -88,6 +89,95 @@ function calcEmaSimple(vals = [], period = 20) {
   const k = 2 / (period + 1);
   for (let i = period; i < vals.length; i++) ema = vals[i] * k + ema * (1 - k);
   return ema;
+}
+
+/**
+ * Canonical 1-Day NEPSE Pure-Equity Breadth (BUG-TG3 & BUG-TG13):
+ * Single source of truth shared across /unified, /lowcap, /sniper, and /nepse.
+ * Compares close vs previous settled close across pure equities (`adv / (adv + dec)`).
+ */
+export function computeCanonicalSessionBreadth(db, targetDate = null) {
+  if (!db) return null;
+  try {
+    let summaryFilter = '';
+    try {
+      const sumCols = new Set(db.prepare(`PRAGMA table_info(daily_stock_summary)`).all().map((c) => c.name));
+      if (sumCols.has('calendar_status')) summaryFilter += ` AND calendar_status != 'PARTIAL_SESSION'`;
+      if (sumCols.has('is_quarantined')) summaryFilter += ` AND COALESCE(is_quarantined, 0) = 0`;
+    } catch (_) {}
+
+    const dateRows = targetDate
+      ? db.prepare(`SELECT DISTINCT trade_date FROM daily_stock_summary WHERE trade_date <= ? ${summaryFilter} ORDER BY trade_date DESC LIMIT 3`).all(String(targetDate).slice(0, 10))
+      : db.prepare(`SELECT DISTINCT trade_date FROM daily_stock_summary WHERE 1=1 ${summaryFilter} ORDER BY trade_date DESC LIMIT 3`).all();
+    const dates = dateRows.map((r) => String(r.trade_date).slice(0, 10));
+    if (dates.length < 2) return null;
+
+    const dToday = dates[0];
+    const dPrev1 = dates[1];
+    const dPrev2 = dates[2] || null;
+    const ph = dates.map(() => '?').join(',');
+    const rows = db.prepare(`
+      SELECT symbol, trade_date, close_price
+      FROM daily_stock_summary
+      WHERE trade_date IN (${ph}) ${summaryFilter}
+    `).all(...dates);
+
+    const bySym = new Map();
+    for (const r of rows) {
+      const sym = String(r.symbol || '').toUpperCase().trim();
+      if (!sym || !isPureNepseEquity(sym)) continue;
+      const c = Number(r.close_price || 0);
+      if (c <= 0) continue;
+      if (!bySym.has(sym)) bySym.set(sym, {});
+      bySym.get(sym)[String(r.trade_date).slice(0, 10)] = c;
+    }
+
+    let advToday = 0;
+    let decToday = 0;
+    let unchToday = 0;
+    let advPrev = 0;
+    let decPrev = 0;
+    for (const map of bySym.values()) {
+      const cT = map[dToday];
+      const c1 = map[dPrev1];
+      const c2 = dPrev2 ? map[dPrev2] : null;
+      if (cT > 0 && c1 > 0) {
+        if (cT > c1) advToday++;
+        else if (cT < c1) decToday++;
+        else unchToday++;
+      }
+      if (c1 > 0 && c2 > 0) {
+        if (c1 > c2) advPrev++;
+        else if (c1 < c2) decPrev++;
+      }
+    }
+    const advPctToday = (advToday + decToday) > 0 ? round((advToday / (advToday + decToday)) * 100, 1) : 50;
+    const advPctPrev = (advPrev + decPrev) > 0 ? round((advPrev / (advPrev + decPrev)) * 100, 1) : 50;
+    const isMarketPanic2D = advPctToday < 28 && advPctPrev < 28;
+    const structuralRegime = isMarketPanic2D ? 'BEAR' : (advPctToday >= 55 ? 'BULL' : 'NEUTRAL');
+    return {
+      sessionDate: dToday,
+      prevDate: dPrev1,
+      advToday,
+      decToday,
+      unchToday,
+      advPctToday,
+      advPctPrev,
+      isMarketPanic2D,
+      structuralRegime,
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+function isSessionStale(sessionDate, expectedDate) {
+  if (!sessionDate || !expectedDate) return false;
+  const s = String(sessionDate).slice(0, 10);
+  const e = String(expectedDate).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || !/^\d{4}-\d{2}-\d{2}$/.test(e)) return false;
+  const diffDays = Math.round((Date.parse(`${e}T00:00:00Z`) - Date.parse(`${s}T00:00:00Z`)) / 86400000);
+  return diffDays >= 2;
 }
 
 /**
@@ -368,18 +458,39 @@ export function formatLowCapUnder2000TelegramHtml(scan) {
   const dt = escapeHtml(scan?.sessionDate || 'Latest');
   const brPct = scan?.breadthPct !== undefined ? `${scan.breadthPct}%` : '—';
   const brPass = scan?.breadthGatePassed !== false;
+  const fg = scan?.fastGate || null;
+  const isCashGate = Boolean(fg && Number(fg.exposure) === 0);
+  const isSelectiveGate = Boolean(fg && Number(fg.exposure) > 0 && Number(fg.exposure) < 1);
+  const staleWarn = isSessionStale(scan?.sessionDate, scan?.expectedSessionDate)
+    ? `⚠️ <b>STALE SESSION DATA:</b> Showing <code>${dt}</code> (latest settled: <code>${escapeHtml(scan.expectedSessionDate)}</code>)`
+    : null;
   const lines = [
+    ...(staleWarn ? [staleWarn] : []),
     `💎 <b>LOW-CAP OPERATOR COIL RADAR (LTP ≤ Rs. 2,000)</b>`,
     `📅 <b>Session:</b> <code>${dt}</code> | <b>Breadth:</b> ${brPct} ${brPass ? '✅ (≥ 40%)' : '⚠️ (&lt; 40% Conditional)'}`,
+  ];
+  if (fg) {
+    const fgBadge = isCashGate
+      ? `🛡️ <b>DEFENSIVE CASH (0%)</b> — Auto-entries paused`
+      : isSelectiveGate
+        ? `⚖️ <b>SELECTIVE (50%)</b> — Half-Risk Sizing`
+        : `🟢 <b>RISK-ON (100%)</b>`;
+    lines.push(`🚦 <b>FastGate_MA20:</b> ${fgBadge}${fg.breadthMa20Pct != null ? ` (MA20 Breadth ${round(fg.breadthMa20Pct, 1)}%, Turn ${round(fg.turnoverRatio10v60, 2)}x)` : ''}`);
+  }
+  lines.push(
     `<i>66.7% WR • 1.51x PF (Deduplicated) • 15D Operator + 10D Coil ≤ 8.5% + VDU + EMA Stack + Dispersion</i>`,
     `──────────────────────────`,
-  ];
+  );
   if (!scan?.candidates || scan.candidates.length === 0) {
     lines.push(
       `🛡️ <b>No Qualified Operator Coil Setups Today</b>`,
       `<i>Zero non-bank stocks under Rs. 2,000 cleared all Operator Coil gates (TO ≥ 25L, 15D Top3 ≥ 20%, Coil ≤ 8.5%, VDU ≤ 0.85x, EMA20 &gt; EMA50, Dispersion ≥ 1.25x, Match &lt; 15%, SCR3 &lt; 55%, 5D RS ≥ 0, EPS &gt; 0).</i>`
     );
   } else {
+    if (isCashGate) {
+      lines.push(`🟡 <b>STANDBY ONLY (Cash Gate 0% — Do Not Enter Until FastGate ≥ 50%)</b>`);
+    }
+    const planLabel = isCashGate ? 'Standby Ref' : 'Plan';
     scan.candidates.forEach((c, i) => {
       const microTag = c.isMicroFloat ? ' ⚡ <b>[MICRO-FLOAT ≤ 10L]</b>' : '';
       const epsTag = c.eps !== null ? ` | EPS ${c.eps}` : '';
@@ -388,11 +499,11 @@ export function formatLowCapUnder2000TelegramHtml(scan) {
         `<b>#${i + 1} <code>$${escapeHtml(c.symbol)}</code></b> (${escapeHtml(c.sector)}) — <b>Rs. ${c.ltp}</b>${microTag}`,
         `• ${floatInfo}TO Rs. ${c.turnoverCr} Cr | Coil ${c.range10Pct}% | VDU ${c.vdu3d}x | 5D RS +${c.rs5dPct}%${epsTag}`,
         `• Operator: 15D Top3 <b>+${c.imb15Pct}%</b> (${c.leadRet15Pct}% Ret) | Disp <b>${c.sbRatio}x</b>${c.repeatWhale5d >= 2 ? ` | Repeat Whale ${c.repeatWhale5d}x` : ''}`,
-        `• Plan: SL <b>Rs. ${c.ticket.slPrice}</b> (-7%) | Book 50% @ <b>Rs. ${c.ticket.tp1Price}</b> (+12%) | Trail 50% (-5.5%)`,
+        `• ${planLabel}: SL <b>Rs. ${c.ticket.slPrice}</b> (-7%) | Book 50% @ <b>Rs. ${c.ticket.tp1Price}</b> (+12%) | Trail 50% (-5.5%)`,
         ``
       );
     });
-    if (!brPass) {
+    if (!brPass && !isCashGate) {
       lines.push(`⚠️ <b>Breadth Gate (&lt; 40%):</b> <i>Wait until 11:45 AM for NEPSE breadth ≥ 40% before entering.</i>`);
     }
   }
@@ -419,6 +530,13 @@ export async function dispatchLowCapUnder2000({
   }
   if (!activeDb) return { dispatched: false, reason: 'db_unavailable' };
   const scan = scanLowCapUnder2000Candidates({ db: activeDb, targetDate });
+  // Attach canonical FastGate_MA20 + session freshness metadata (BUG-TG7 & BUG-TG15)
+  try {
+    const { getEmpiricalDotsSnapshotWithFallback } = await import('./empiricalDotsService.mjs');
+    const snap = getEmpiricalDotsSnapshotWithFallback({ db: activeDb, forceRefresh: false });
+    if (snap?.fastGate) scan.fastGate = snap.fastGate;
+  } catch (_) {}
+  scan.expectedSessionDate = targetDate || latestTradingSession(new Date(), true);
   const html = formatLowCapUnder2000TelegramHtml(scan);
   if (dryRun) return { dispatched: false, dryRun: true, scan, html };
   let sendFn = sendMessage;
@@ -980,7 +1098,8 @@ export function buildUnifiedEodSelection({
   };
 
   const dotTop = Array.isArray(dotSnapshot?.topSignals) ? dotSnapshot.topSignals : [];
-  const filterStats = { highPriceCount: 0, lowSsdCount: 0 };
+  const filterStats = { highPriceCount: 0, lowSsdCount: 0, fundamentalVetoCount: 0 };
+  const fundamentalVetoes = [];
   for (const s of dotTop) {
     if (s.convictionTier !== 'A+' && s.convictionTier !== 'A') continue;
     const ssdVal = s.ssd?.ssdPct != null && Number.isFinite(Number(s.ssd.ssdPct)) ? Number(s.ssd.ssdPct) : null;
@@ -1009,6 +1128,23 @@ export function buildUnifiedEodSelection({
     const fundamentalHealth = s.fundamentalHealth
       || (s.fundamentals ? evaluateFundamentalHealthGate(s.fundamentals) : null);
 
+    // BUG-TG1: Hard-exclude FUNDAMENTAL VETO (FAIL) stocks from active Top-3 buy slots
+    if (fundamentalHealth?.status === 'FAIL') {
+      filterStats.fundamentalVetoCount += 1;
+      fundamentalVetoes.push({
+        symbol: String(s.symbol || '').toUpperCase().trim(),
+        reasons: (fundamentalHealth.vetoes || []).concat(fundamentalHealth.warnings || []),
+        trailArmPct,
+        trailArmPrice,
+        chaseCapPrice,
+        exitNote: `+${trailArmPct}% → -${trailDropPct}% Trail | ${maxHoldDays}d`,
+      });
+      continue;
+    }
+
+    // BUG-TG4: Standard Dots (-9% SL / +15% TP) has ~1.40:1 statutory Net R:R; only flag Pullback Needed if Net R:R < 1.35 or LTP > Chase Cap
+    const needsPullback = (netRR !== null && netRR < 1.35) || (chaseCapPrice !== null && ltp > chaseCapPrice);
+
     addPick({
       symbol: s.symbol,
       sector: s.sector || 'Others',
@@ -1024,7 +1160,7 @@ export function buildUnifiedEodSelection({
       trailArmPct,
       chaseCapPrice,
       netRR,
-      needsPullback: netRR !== null && netRR < 2.0,
+      needsPullback,
       fundamentalFreshness,
       fundamentalHealth,
       deepMetrics: s.deepMetrics || null,
@@ -1122,6 +1258,7 @@ export function buildUnifiedEodSelection({
       cleanSsd: Array.isArray(dotSnapshot?.ssdMomentumTop10) ? dotSnapshot.ssdMomentumTop10.length : 0,
     },
     picks,
+    fundamentalVetoes,
     filterStats,
     tierBSsd85,
     cleanSsdTop5,
@@ -1142,7 +1279,12 @@ export function formatUnifiedEodTelegramHtml(selection) {
   const breadthStr = b ? `1D Adv/Dec: ${b.advToday} Adv / ${b.decToday} Dec (${b.advPctToday}%)` : '';
   const hasLegacyStacks = (selection?.counts?.p2TwoPillar || 0) > 0 || (selection?.counts?.p3SixStage || 0) > 0;
 
+  const staleWarn = isSessionStale(selection?.sessionDate, selection?.expectedSessionDate)
+    ? `⚠️ <b>STALE SESSION DATA:</b> Showing <code>${dt}</code> (latest settled: <code>${escapeHtml(selection.expectedSessionDate)}</code>)`
+    : null;
+
   const lines = [
+    ...(staleWarn ? [staleWarn] : []),
     `🎯 <b>DRAVYASHREE UNIFIED EOD PICKS</b>`,
     `📅 <b>Session:</b> <code>${dt}</code> | <b>Regime:</b> ${o ? escapeHtml(o.regimeLabel) : regime}`,
   ];
@@ -1212,14 +1354,22 @@ export function formatUnifiedEodTelegramHtml(selection) {
     const planLabel = fg && fg.exposure === 0 ? 'Standby Ref' : 'Plan';
     selection.picks.forEach((p, idx) => {
       const conf = p.engines.length > 1 ? ` | 🔥 <b>${p.engines.length}/3 Confluence</b>` : '';
-      const ssdTag = Number.isFinite(Number(p.ssdPct)) ? ` | S_SD ${round(p.ssdPct, 1)}%` : '';
+      const ssdTag = p.ssdPct != null && Number.isFinite(Number(p.ssdPct)) ? ` | S_SD ${round(p.ssdPct, 1)}%` : '';
       const hydroTag = p.isHydroRotation ? ` <i>[Hydro Rotation]</i>` : '';
       const vetoHeaderTag = p.fundamentalHealth?.status === 'FAIL' ? ` 🔴 <b>[FUNDAMENTAL VETO]</b>` : '';
-      const chaseTag = Number.isFinite(Number(p.chaseCapPrice)) ? ` | Chase ≤ Rs. ${p.chaseCapPrice}` : '';
-      const trailPxTag = Number.isFinite(Number(p.trailArmPrice)) ? ` | Trail Rs. ${p.trailArmPrice}` : '';
-      const rrTag = Number.isFinite(Number(p.netRR))
+      const hasChaseCap = p.chaseCapPrice != null && Number.isFinite(Number(p.chaseCapPrice)) && Number(p.chaseCapPrice) > 0;
+      const hasTrailPx = p.trailArmPrice != null && Number.isFinite(Number(p.trailArmPrice)) && Number(p.trailArmPrice) > 0;
+      const hasNetRR = p.netRR != null && Number.isFinite(Number(p.netRR)) && Number(p.netRR) > 0;
+      const chaseTag = p.needsPullback
+        ? ` | Pullback ≤ Rs. ${round(p.ltp * 0.985, 1)}`
+        : (hasChaseCap ? ` | Chase ≤ Rs. ${p.chaseCapPrice}` : '');
+      const trailPxTag = hasTrailPx ? ` | Trail Rs. ${p.trailArmPrice}` : '';
+      const rrTag = hasNetRR
         ? ` | Net R:R ${round(p.netRR, 2)}:1${p.needsPullback ? ' (⚠️ Pullback Needed)' : ''}`
         : '';
+      const wrDisp = Number(p.winRatePct) >= 85 && p.priority === 1
+        ? `<b>${round(p.winRatePct, 1)}% pattern WR</b> • 64.2% OOS`
+        : `<b>${round(p.winRatePct, 1)}% WR</b>`;
       const freshTag = p.fundamentalFreshness?.isStale
         ? `\n• ⚠️ <i>Stale Fundamentals: ${escapeHtml(p.fundamentalFreshness.label)} — Verify Q-Report</i>`
         : '';
@@ -1244,18 +1394,29 @@ export function formatUnifiedEodTelegramHtml(selection) {
       }
       lines.push(
         `<b>#${idx + 1} <code>$${escapeHtml(p.symbol)}</code></b> (${escapeHtml(p.sector)})${hydroTag}${vetoHeaderTag}`,
-        `• <b>Engine:</b> ${escapeHtml(p.engineLabel)} (<b>${round(p.winRatePct, 1)}% WR</b>${ssdTag})${conf}`,
+        `• <b>Engine:</b> ${escapeHtml(p.engineLabel)} (${wrDisp}${ssdTag})${conf}`,
         `• <b>${planLabel}:</b> LTP Rs. ${p.ltp}${chaseTag} | SL Rs. ${p.slPrice}${trailPxTag} | TP Rs. ${p.tpPrice}${rrTag} (<i>${escapeHtml(p.exitNote)}</i>)${freshTag}${healthTag}`,
         ``
       );
     });
   }
 
+  if (Array.isArray(selection?.fundamentalVetoes) && selection.fundamentalVetoes.length > 0) {
+    const vetoStr = selection.fundamentalVetoes
+      .slice(0, 4)
+      .map((v) => `<code>$${escapeHtml(v.symbol)}</code> [FUNDAMENTAL VETO]${v.reasons?.length ? ` (${escapeHtml(v.reasons[0])})` : ''}`)
+      .join(', ');
+    lines.push(`🚫 <b>Vetoed (Fundamental Risk):</b> ${vetoStr}`);
+  }
+
   if (Array.isArray(selection?.tierBSsd85) && selection.tierBSsd85.length > 0) {
     const tbList = selection.tierBSsd85.slice(0, 4).map(
       (s) => `<code>$${escapeHtml(s.symbol)}</code> (${round(s.ssd?.ssdPct, 1)}%)`
     );
-    lines.push(`⚡ <b>#8 Tier-B S_SD ≥ 85% (72.1% OOS WR):</b> ${tbList.join(', ')}`);
+    const tbHeader = fg && fg.exposure === 0
+      ? `🟡 <b>#8 Tier-B S_SD ≥ 85% (STANDBY — Cash Gate 0%):</b>`
+      : `⚡ <b>#8 Tier-B S_SD ≥ 85% (72.1% OOS WR):</b>`;
+    lines.push(`${tbHeader} ${tbList.join(', ')}`);
   }
 
   if (Array.isArray(selection?.cleanSsdTop5) && selection.cleanSsdTop5.length > 0) {
@@ -1309,9 +1470,9 @@ export async function dispatchUnifiedEodStrategy({
   }
   if (!activeDb) return { dispatched: false, reason: 'db_unavailable' };
 
-  const { evaluateTwoPillarQuantScan } = await import('./twoPillarQuantEngine.mjs');
-  const twoPillarScan = evaluateTwoPillarQuantScan({ db: activeDb, targetDate });
-  const effectiveDate = twoPillarScan?.sessionDate || targetDate;
+  // BUG-TG3 & BUG-TG13: Use lightweight canonical pure-equity breadth instead of running full legacy Two-Pillar scan and discarding its picks
+  const canonicalBreadth = computeCanonicalSessionBreadth(activeDb, targetDate);
+  const effectiveDate = canonicalBreadth?.sessionDate || targetDate;
 
   if (!dryRun && !force && !chatId && effectiveDate) {
     if (hasUnifiedEodDispatchedForDate(effectiveDate)) {
@@ -1391,13 +1552,13 @@ export async function dispatchUnifiedEodStrategy({
     const outlook = computeDynamicNepseOutlook({
       db: activeDb,
       targetDate: effectiveDate,
-      breadth: twoPillarScan?.marketBreadth || null,
+      breadth: canonicalBreadth || null,
       indexSeries: syncedIndexSeries,
     });
-    const cleanBreadthOnlyScan = twoPillarScan
+    const cleanBreadthOnlyScan = canonicalBreadth
       ? {
           sessionDate: effectiveDate,
-          marketBreadth: twoPillarScan.marketBreadth || null,
+          marketBreadth: canonicalBreadth,
           pillar1BearBounce: [],
           pillar2AllWeatherLeaders: [],
         }
@@ -1409,6 +1570,7 @@ export async function dispatchUnifiedEodStrategy({
       lowCapScan: null,
       outlook,
     });
+    selection.expectedSessionDate = targetDate || latestTradingSession(new Date(), true);
     const html = formatUnifiedEodTelegramHtml(selection);
 
     if (dryRun) {

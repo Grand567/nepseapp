@@ -56,7 +56,7 @@ export function FundamentalValuationCard({ stock, allStocks = [] }) {
     const color = warn || isNegative ? '#f87171' : metricStatus(val, median, lowerIsBetter);
     let formattedVal = '—';
     if (val !== null && val !== undefined && !isNaN(val)) {
-      const decimals = (label === 'P/BV' || label === 'EPS Rs.') ? 2 : 1;
+      const decimals = (label === 'P/BV' || label === 'EPS Rs.' || label === 'Div Yield %') ? 2 : 1;
       const absVal = Math.abs(val).toFixed(decimals);
       if (label === 'P/E') {
         formattedVal = isNegative ? `-${absVal}x (Loss)` : `${absVal}x`;

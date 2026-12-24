@@ -259,9 +259,10 @@ export function calculateNepseNetTrade({
 }
 
 /**
- * Evaluates Day T+1 Execution Fill at VWAP (turnover / volume) with +14.9% Circuit Gap-Trap Filter
+ * Evaluates Day T+1 Execution Fill at VWAP (turnover / volume) with regime-aware Circuit Gap-Trap Filter
+ * (±10% pre-April 20, 2026 -> ±15% from April 20, 2026 onward).
  */
-export function evaluateDayTPlus1VwapFill(signalCloseDayT, candleDayTPlus1) {
+export function evaluateDayTPlus1VwapFill(signalCloseDayT, candleDayTPlus1, tradeDate = null) {
   const sigClose = Number(signalCloseDayT) || 0;
   if (!candleDayTPlus1 || sigClose <= 0) {
     return { status: 'PENDING_T1_SESSION', entryVwap: null, gapPct: 0 };
@@ -280,11 +281,15 @@ export function evaluateDayTPlus1VwapFill(signalCloseDayT, candleDayTPlus1) {
   const checkPrice = openPx > 0 ? Math.max(openPx, t1Vwap) : t1Vwap;
   const gapPct = +(((checkPrice - sigClose) / sigClose) * 100).toFixed(2);
 
-  // Gap trap >= +14.9% (upper circuit lock on Day T+1) -> UNFILLABLE_SKIP
-  if (gapPct >= 14.9) {
+  // Regime-aware circuit lock threshold: 9.9% prior to 2026-04-20, 14.9% from 2026-04-20 onward
+  const effectiveDate = tradeDate || candleDayTPlus1.date || candleDayTPlus1.businessDate || null;
+  const circuitBandPct = getNepseCircuitLimitPct(effectiveDate);
+  const gapLockThreshold = +(circuitBandPct - 0.1).toFixed(1);
+
+  if (gapPct >= gapLockThreshold) {
     return {
       status: 'UNFILLABLE_SKIP',
-      reason: `GAP_TRAP_CIRCUIT_LOCK (+${gapPct}% >= +14.9% ceiling)`,
+      reason: `GAP_TRAP_CIRCUIT_LOCK (+${gapPct}% >= +${gapLockThreshold}% ceiling)`,
       entryVwap: null,
       gapPct,
     };

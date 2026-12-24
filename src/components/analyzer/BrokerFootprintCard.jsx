@@ -1,5 +1,6 @@
 import React from 'react';
 import { Layers, AlertTriangle, TrendingUp, TrendingDown, Users, ShieldAlert } from 'lucide-react';
+import { isWashTradingAlertActive } from '../../utils/sharedBrokerAggregationEngine.js';
 
 /**
  * BrokerFootprintCard
@@ -21,8 +22,10 @@ export function BrokerFootprintCard({ footprint, compact = false }) {
     smartMoneyStance,
     stanceExplanation,
     topBrokerDominancePct,
-    washTradingRisk
+    washTradingRisk,
+    coverage
   } = footprint;
+  const hasWashWarning = isWashTradingAlertActive(washTradingRisk);
 
   // Stance styling
   let stanceLabel = 'Retail Fragmented';
@@ -106,10 +109,12 @@ export function BrokerFootprintCard({ footprint, compact = false }) {
         <div>
           <div style={{ fontSize: 13.5, fontWeight: 900, color: '#ffffff', display: 'flex', alignItems: 'center', gap: 6 }}>
             <Layers style={{ width: 16, height: 16, color: '#60a5fa' }} />
-            Multi-Session Smart Money Footprint ({totalSessions} Sessions)
+            Multi-Session Smart Money Footprint ({totalSessions > 0 ? `${Number(totalSessions).toLocaleString()} Sessions` : 'Multi-Session'})
           </div>
           <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 2 }}>
-            Aggregated institutional broker accumulation vs distribution volume
+            {coverage?.startDate
+              ? `Covered since ${coverage.startDate} • Unadjusted for bonus/right shares • Pre-${coverage.startDate} baseline unknown`
+              : 'Aggregated institutional broker accumulation vs distribution volume (unadjusted for corporate actions)'}
           </div>
         </div>
 
@@ -144,8 +149,8 @@ export function BrokerFootprintCard({ footprint, compact = false }) {
         💡 {stanceExplanation}
       </div>
 
-      {/* Wash Trading Warning Banner */}
-      {washTradingRisk && (
+      {/* Wash Trading Warning Banner (only fires for genuine elevated churn, never 'LOW') */}
+      {hasWashWarning && (
         <div style={{
           background: 'rgba(245, 158, 11, 0.1)',
           border: '1px solid rgba(245, 158, 11, 0.35)',

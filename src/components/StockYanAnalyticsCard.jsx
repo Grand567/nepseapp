@@ -223,25 +223,34 @@ export default function StockYanAnalyticsCard({
     const recentCloses = closes.slice(-20);
     const recentVols = volumes.slice(-20);
 
-    // Compute volume-weighted price support node
+    // Compute volume-weighted structural demand support node below LTP (preferring swing lows / lower-half volume)
+    const minLow = Math.min(...recentLows) || ltp * 0.95;
     let volSum = 0;
     let vwapSum = 0;
     for (let i = 0; i < recentCloses.length; i++) {
       const v = recentVols[i] || 1000;
-      const c = recentCloses[i];
-      if (c <= ltp) {
+      const lo = recentLows[i] || recentCloses[i];
+      if (lo < ltp * 0.992) {
         volSum += v;
-        vwapSum += c * v;
+        vwapSum += lo * v;
       }
     }
-    const vwapNode = volSum > 0 ? (vwapSum / volSum) : (Math.min(...recentLows) || ltp * 0.96);
-    const minLow = Math.min(...recentLows) || ltp * 0.95;
-    const magneticSupport = +(Math.max(minLow, vwapNode)).toFixed(1);
+    const vwapNode = volSum > 0 ? (vwapSum / volSum) : minLow;
+    const magneticSupport = +(Math.min(ltp * 0.99, Math.max(minLow, vwapNode))).toFixed(1);
 
-    // Breakable Resistance: highest swing high or supply cluster above LTP
-    const overheadHighs = recentHighs.filter(h => h > ltp);
-    const peakHigh = overheadHighs.length > 0 ? Math.min(...overheadHighs) : Math.max(...recentHighs);
-    const breakableResistance = +(Math.max(ltp * 1.01, peakHigh)).toFixed(1);
+    // Overhead Supply Resistance: genuine 20-day overhead swing ceiling (75th-percentile / peak cluster above LTP),
+    // never collapsing to Math.min(...overheadHighs) or hardcoded ltp * 1.01 (+1%)
+    const overheadHighs = recentHighs.filter(h => h > ltp * 1.005).sort((a, b) => a - b);
+    let peakHigh;
+    if (overheadHighs.length >= 3) {
+      const p75Idx = Math.min(overheadHighs.length - 1, Math.floor(overheadHighs.length * 0.75));
+      peakHigh = overheadHighs[p75Idx];
+    } else if (overheadHighs.length > 0) {
+      peakHigh = Math.max(...overheadHighs);
+    } else {
+      peakHigh = Math.max(...recentHighs, ltp * 1.03);
+    }
+    const breakableResistance = +(Math.max(ltp * 1.015, peakHigh)).toFixed(1);
 
     // Volume test score for resistance: require volume confirmation alongside proximity
     const avgVol = recentVols.length > 0 ? (recentVols.reduce((a, b) => a + b, 0) / recentVols.length) : 1;

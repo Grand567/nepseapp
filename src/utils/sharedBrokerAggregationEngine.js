@@ -1192,3 +1192,238 @@ export function aggregateBrokerMicrostructure(params = {}) {
           : `${smartMoneyBias}: Top 3 buyers hold ${bcr3BuyPct}% concentration with ticket ratio ${tradeSizeRatio}x.`))
   };
 }
+
+/**
+ * Canonical Top-N Net Accumulator Buy VWAP / Top-N Net Distributor Sell VWAP.
+ * Shared single source of truth between BrokerSmartMoneyCard and Broker Footprint Ledger
+ * so both cards always display the exact same Buy VWAP and Sell VWAP for the same session.
+ */
+export function computeTopBrokerSideVwap(rows = [], side = 'buy', limit = 5) {
+  if (!Array.isArray(rows) || rows.length === 0) return 0;
+  const isBuy = side === 'buy';
+
+  const normalized = rows
+    .filter((b) => b && typeof b === 'object')
+    .map((b) => {
+      const buyVol = Math.max(0, Number(b.buyVolume ?? b.buyVol ?? b.buyQty ?? b.volume ?? 0) || 0);
+      const sellVol = Math.max(0, Number(b.sellVolume ?? b.sellVol ?? b.sellQty ?? 0) || 0);
+      const explicitNet = Number(b.netVolume ?? b.netQty ?? b.holdQty);
+      const netVol = Number.isFinite(explicitNet) && explicitNet !== 0 ? explicitNet : (buyVol - sellVol);
+
+      const rawBuyAmt = Number(b.buyTurnoverNpr ?? b.buyAmt ?? b.buyAmount ?? 0) || 0;
+      const rawSellAmt = Number(b.sellTurnoverNpr ?? b.sellAmt ?? b.sellAmount ?? 0) || 0;
+      const buyPx = Number(b.buyVwap ?? b.avgBuyPrice ?? b.avgBuyRate ?? b.avgPrice ?? 0) || 0;
+      const sellPx = Number(b.sellVwap ?? b.avgSellPrice ?? b.avgSellRate ?? b.avgPrice ?? 0) || 0;
+
+      const buyAmt = rawBuyAmt > 0 ? rawBuyAmt : (buyVol > 0 && buyPx > 0 ? buyVol * buyPx : 0);
+      const sellAmt = rawSellAmt > 0 ? rawSellAmt : (sellVol > 0 && sellPx > 0 ? sellVol * sellPx : 0);
+      return { buyVol, sellVol, netVol, buyAmt, sellAmt, buyPx, sellPx };
+    })
+    .filter((b) => (isBuy ? b.netVol > 0 : b.netVol < 0))
+    .sort((a, b) => (isBuy ? b.netVol - a.netVol : a.netVol - b.netVol))
+    .slice(0, limit);
+
+  if (normalized.length === 0) return 0;
+
+  let amtSum = 0;
+  let volSum = 0;
+  for (const b of normalized) {
+    const vol = isBuy ? b.buyVol : b.sellVol;
+    const amt = isBuy ? b.buyAmt : b.sellAmt;
+    if (amt > 0 && vol > 0) {
+      amtSum += amt;
+      volSum += vol;
+    } else {
+      const px = isBuy ? b.buyPx : b.sellPx;
+      const wt = Math.abs(b.netVol) || vol;
+      if (px > 0 && wt > 0) {
+        amtSum += px * wt;
+        volSum += wt;
+      }
+    }
+  }
+  return volSum > 0 ? Number((amtSum / volSum).toFixed(2)) : 0;
+}
+
+/**
+ * Strict boolean guard for Wash Trading / Churn warning banner (BUG-BF1).
+ * Prevents truthy non-empty strings like 'LOW' or 'NONE' from triggering false warnings.
+ */
+export function isWashTradingAlertActive(washTradingRisk) {
+  if (washTradingRisk === true) return true;
+  if (typeof washTradingRisk === 'string') {
+    const norm = washTradingRisk.trim().toUpperCase();
+    return norm === 'MODERATE_CHURN' || norm === 'HIGH' || norm === 'CRITICAL' || norm === 'CHURN_CROSS_TRADING' || norm === 'TRUE';
+  }
+  return false;
+}
+
+/**
+ * Resolves authentic session count from cumulative broker ledger objects (BUG-BF2).
+ * Prioritizes coverage.sessionCount / coverage.tradingDays before legacy sessionsCount.
+ */
+export function resolveCumulativeSessionCount(cum) {
+  if (!cum || typeof cum !== 'object') return 0;
+  const count = Number(
+    cum.coverage?.sessionCount ??
+    cum.coverage?.tradingDays ??
+    cum.sessionsCount ??
+    cum.totalSessions ??
+    0
+  );
+  return Number.isFinite(count) && count > 0 ? Math.round(count) : 0;
+}
+
+/**
+ * Computes distinct Net Accumulators' Buy VWAP vs Net Distributors' Sell VWAP (BUG-BF3)
+ * alongside overall Market VWAP so execution pricing is never a mathematical tautology.
+ */
+export function computeBrokerSideVwaps(rows = []) {
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return { marketVwap: 0, netAccumulatorsVwap: 0, netDistributorsVwap: 0, top5BuyVwap: 0, top5SellVwap: 0 };
+  }
+  let allBuyAmt = 0;
+  let allBuyQty = 0;
+  let accBuyAmt = 0;
+  let accBuyQty = 0;
+  let distSellAmt = 0;
+  let distSellQty = 0;
+
+  for (const b of rows) {
+    if (!b || b.isHistoricalHolderOnly) continue;
+    const buyQty = Math.max(0, Number(b.buyQty ?? b.buyVol ?? b.buyVolume ?? 0) || 0);
+    const sellQty = Math.max(0, Number(b.sellQty ?? b.sellVol ?? b.sellVolume ?? 0) || 0);
+    const buyPx = Number(b.avgBuy ?? b.avgBuyRate ?? b.avgBuyPrice ?? 0) || 0;
+    const sellPx = Number(b.avgSell ?? b.avgSellRate ?? b.avgSellPrice ?? 0) || 0;
+    const buyAmt = Number(b.buyAmt ?? b.buyAmount ?? b.buyTurnoverNpr ?? 0) || (buyQty * buyPx);
+    const sellAmt = Number(b.sellAmt ?? b.sellAmount ?? b.sellTurnoverNpr ?? 0) || (sellQty * sellPx);
+    const netQty = Number(b.signedHoldQty ?? b.netQty ?? (buyQty - sellQty)) || 0;
+
+    if (buyQty > 0 && buyAmt > 0) {
+      allBuyQty += buyQty;
+      allBuyAmt += buyAmt;
+    }
+    if (netQty > 0 && buyQty > 0 && buyAmt > 0) {
+      accBuyQty += buyQty;
+      accBuyAmt += buyAmt;
+    } else if (netQty < 0 && sellQty > 0 && sellAmt > 0) {
+      distSellQty += sellQty;
+      distSellAmt += sellAmt;
+    }
+  }
+
+  const marketVwap = allBuyQty > 0 ? Number((allBuyAmt / allBuyQty).toFixed(2)) : 0;
+  const top5BuyVwap = computeTopBrokerSideVwap(rows, 'buy', 5);
+  const top5SellVwap = computeTopBrokerSideVwap(rows, 'sell', 5);
+  const netAccumulatorsVwap = accBuyQty > 0 ? Number((accBuyAmt / accBuyQty).toFixed(2)) : (top5BuyVwap || marketVwap);
+  const netDistributorsVwap = distSellQty > 0 ? Number((distSellAmt / distSellQty).toFixed(2)) : (top5SellVwap || marketVwap);
+
+  return {
+    marketVwap,
+    netAccumulatorsVwap,
+    netDistributorsVwap,
+    top5BuyVwap,
+    top5SellVwap
+  };
+}
+
+/**
+ * Canonical Daily Institutional Net Flow (BUG-BF7):
+ * Top-5 Net Accumulators + Top-5 Net Distributors (exact parity with localLedgerManager).
+ */
+export function computeCanonicalDailyInstNetFlow(dayBrokers = []) {
+  if (!Array.isArray(dayBrokers) || dayBrokers.length === 0) return 0;
+  const normalized = dayBrokers
+    .filter((b) => b && typeof b === 'object')
+    .map((b) => {
+      const buyQty = Math.max(0, Number(b.buyQty ?? b.buyVol ?? b.buyVolume ?? 0) || 0);
+      const sellQty = Math.max(0, Number(b.sellQty ?? b.sellVol ?? b.sellVolume ?? 0) || 0);
+      const explicitNet = b.signedHoldQty ?? b.netQty ?? b.netVol;
+      const netQty = explicitNet !== undefined && explicitNet !== null && !Number.isNaN(Number(explicitNet))
+        ? Number(explicitNet)
+        : (buyQty - sellQty);
+      return netQty;
+    });
+
+  const top5BuyNet = normalized
+    .filter((n) => n > 0)
+    .sort((a, b) => b - a)
+    .slice(0, 5)
+    .reduce((s, n) => s + n, 0);
+
+  const top5SellNet = normalized
+    .filter((n) => n < 0)
+    .sort((a, b) => a - b)
+    .slice(0, 5)
+    .reduce((s, n) => s + n, 0);
+
+  return Math.round(top5BuyNet + top5SellNet);
+}
+
+/**
+ * Balanced Zero-Sum Floorsheet rows & conservation totals (BUG-BF4).
+ * Never chops off top sellers via blind .slice(0, 30): when collapsed (> 30 active brokers),
+ * shows Top-15 Net Buyers + Top-15 Net Sellers while computing exact conservation totals across ALL active brokers.
+ */
+export function buildZeroSumRows(brokerRecords = [], showAll = false) {
+  const active = (Array.isArray(brokerRecords) ? brokerRecords : [])
+    .filter((b) => b && !b.isHistoricalHolderOnly && (Number(b.buyQty || 0) > 0 || Number(b.sellQty || 0) > 0));
+
+  const totals = {
+    brokerCount: active.length,
+    buyQty: 0,
+    sellQty: 0,
+    buyAmt: 0,
+    sellAmt: 0,
+    matchedQty: 0,
+    matchedAmt: 0,
+    netQty: 0,
+    netAmt: 0,
+  };
+
+  for (const b of active) {
+    const bq = Number(b.buyQty || 0);
+    const sq = Number(b.sellQty || 0);
+    const ba = Number(b.buyAmt || 0);
+    const sa = Number(b.sellAmt || 0);
+    const mq = Number(b.matchedQty || 0);
+    const ma = Number(b.matchedAmt || (mq * (Number(b.avgBuy) || 0)) || 0);
+    totals.buyQty += bq;
+    totals.sellQty += sq;
+    totals.buyAmt += ba;
+    totals.sellAmt += sa;
+    totals.matchedQty += mq;
+    totals.matchedAmt += ma;
+    totals.netQty += (bq - sq);
+    totals.netAmt += (ba - sa);
+  }
+
+  totals.netQty = Math.round(totals.netQty);
+  totals.netAmt = Number(totals.netAmt.toFixed(2));
+
+  const sorted = [...active].sort((a, b) => {
+    const na = Number(a.signedHoldQty ?? (Number(a.buyQty || 0) - Number(a.sellQty || 0)));
+    const nb = Number(b.signedHoldQty ?? (Number(b.buyQty || 0) - Number(b.sellQty || 0)));
+    return nb - na;
+  });
+
+  if (showAll || sorted.length <= 30) {
+    return { rows: sorted, hiddenCount: 0, totals };
+  }
+
+  const topBuyers = sorted.slice(0, 15);
+  const topSellers = sorted.slice(-15);
+  const seen = new Set();
+  const balanced = [];
+  for (const row of [...topBuyers, ...topSellers]) {
+    const key = String(row.id ?? row.brokerId ?? row.broker ?? '');
+    if (key && seen.has(key)) continue;
+    if (key) seen.add(key);
+    balanced.push(row);
+  }
+  return {
+    rows: balanced,
+    hiddenCount: Math.max(0, sorted.length - balanced.length),
+    totals
+  };
+}

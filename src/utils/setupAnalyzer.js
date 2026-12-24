@@ -280,7 +280,9 @@ export function buildIndicatorSeries(candles, { minWarmup = 60 } = {}) {
     const rsi14 = calculateRSI(closesToDate.slice(-120), 14);
     const atr14 = calculateATR(candlesToDate.slice(-60), 14);
 
-    const vol20 = sma(volsToDate.slice(-20), Math.min(20, volsToDate.length)) || volumes[i] || 1;
+    // Exclude current bar's volume from 20D baseline to prevent RVOL self-dilution on volume surges
+    const priorVols = volsToDate.length > 1 ? volsToDate.slice(0, -1) : volsToDate;
+    const vol20 = sma(priorVols.slice(-20), Math.min(20, priorVols.length)) || volumes[i] || 1;
     const rvol  = vol20 > 0 ? volumes[i] / vol20 : 1;
 
     // 52-week window (up to 252 trading days back, NEVER forward)
@@ -882,7 +884,7 @@ export function scoreToVerdict(score, riskGate = {}, setupType = '') {
     return 'NO TRADE (UPSIDE < TRANSACTION FRICTION)';
   }
   if (riskGate.isUnfavorableRRR) {
-    return 'HOLD / WAIT FOR PULLBACK (NET R:R < 3.0:1)';
+    return 'HOLD / WAIT FOR PULLBACK (LOW NET R:R)';
   }
   if (riskGate.isFestiveLowVolumeTrap && score < 68) {
     return 'NO TRADE (FESTIVE CASH DRAIN / LOW RVOL)';
@@ -1091,12 +1093,15 @@ export function calculateT2LockupRisk(candles, ltp, atr, stock = {}) {
     }
   }
 
-  // 2. Frequency of severe single-day drops (>= 10.0% drop indicating circuit / near-circuit plunge under ±15% band)
+  // 2. Frequency of severe single-day circuit drops (regime-aware: >= 9.5% pre-2026-04-20, >= 14.0% from 2026-04-20)
+  const subCandles = candles.slice(-windowLen);
   let circuitDropsCount = 0;
-  for (let i = 1; i < subCloses.length; i++) {
-    const prevC = subCloses[i - 1];
-    const currC = subCloses[i];
-    if (prevC > 0 && ((prevC - currC) / prevC) * 100 >= 10.0) {
+  for (let i = 1; i < subCandles.length; i++) {
+    const prevC = Number(subCandles[i - 1]?.close || 0);
+    const currC = Number(subCandles[i]?.close || 0);
+    const currDate = String(subCandles[i]?.date || '').slice(0, 10);
+    const circuitDropThreshold = (currDate && currDate < '2026-04-20') ? 9.5 : 14.0;
+    if (prevC > 0 && currC > 0 && ((prevC - currC) / prevC) * 100 >= circuitDropThreshold) {
       circuitDropsCount++;
     }
   }
@@ -1420,7 +1425,8 @@ export function generateEntryExitPlan(stock, rawCandlesOrMeta, dividendHistoryOr
   const strictChaseCap = +(entryZoneMax * 1.025).toFixed(1);
   const isChaseCapExceeded = ltp > strictChaseCap;
 
-  // Statutory Net Post-Tax/Fee R:R (>= 3.0:1 requirement at Target 1) & Stop-to-Breakeven Plan
+  // Statutory Net Post-Tax/Fee R:R (harmonized with 1.5R T1 / 3.0R T2 swing geometry:
+  // T1 Net R:R >= 0.90 after round-trip brokerage, SEBON, DP & 5% CGT, and T2 Net R:R >= 1.80)
   const netRrrEval = calculateNetRiskRewardRatio({
     quantity: 100,
     entryPrice: ltp,
@@ -1428,7 +1434,7 @@ export function generateEntryExitPlan(stock, rawCandlesOrMeta, dividendHistoryOr
     target1Price: t1Cap.price,
     target2Price: t2Cap.price,
     holdingType: 'short',
-    requiredNetRRR: 3.0
+    requiredNetRRR: 0.9
   });
 
   // Attach netRrrEval fields to levels:
@@ -1575,13 +1581,15 @@ export function generateEntryExitPlan(stock, rawCandlesOrMeta, dividendHistoryOr
   const pePbMultiple = epsVal > 0 && peVal > 0 && pbVal > 0 ? peVal * pbVal : 0;
 
   // Guard against stale EPS: NEPSE announces annual results during Ashwin-Poush (Oct-Jan).
-  // If the stored EPS is from a fiscal year > 2 years ago, it may reflect a prior loss that
-  // has since been reversed — treat as potentially stale and apply only a soft penalty.
-  const epsYear = Number(stock?.epsYear || stock?.fiscalYear || 0);
+  // Properly convert Bikram Sambat fiscal years (e.g. "2083/84" -> 2083 - 57 = 2026 AD) before comparing to AD year.
+  const rawFiscalStr = String(stock?.epsYear || stock?.fiscalYear || '').trim();
+  const fyStartMatch = rawFiscalStr.match(/(20\d{2})/);
+  let epsAdYear = fyStartMatch ? parseInt(fyStartMatch[1], 10) : 0;
+  if (epsAdYear >= 2065) epsAdYear -= 57; // Convert BS year (e.g. 2083) to approximate AD year (2026)
   const epsUpdatedAt = stock?.epsUpdatedAt || stock?.fundamentalsUpdatedAt || null;
   let epsIsStale = false;
-  if (epsYear > 0) {
-    epsIsStale = (new Date().getFullYear() - epsYear) > 2;
+  if (epsAdYear > 1990 && epsAdYear <= 2060) {
+    epsIsStale = (new Date().getFullYear() - epsAdYear) > 2;
   } else if (epsUpdatedAt) {
     const updatedMs = typeof epsUpdatedAt === 'string' ? new Date(epsUpdatedAt).getTime() : Number(epsUpdatedAt);
     epsIsStale = !isNaN(updatedMs) && (Date.now() - updatedMs) > 2 * 365 * 24 * 60 * 60 * 1000;
@@ -2024,8 +2032,8 @@ export function generateEntryExitPlan(stock, rawCandlesOrMeta, dividendHistoryOr
   const isDeepHydroDryBreakout = isDeepHydroDry && (priceActionReport?.breakout?.detected || (stock?.pChange || 0) >= 5.0);
   const isOverheadResistanceCeiling = ema200Val > 0 && Math.abs(ltp - ema200Val) / ema200Val <= 0.015 && (analogWinRate !== null && analogWinRate < 45);
 
-  // Net Post-Tax/Fee R:R Gate (< 3.0:1 blocks BUY signal)
-  const isUnfavorableRRR = !netRrrEval.isBuyAllowed || netRrrEval.netRRR1 < 3.0;
+  // Net Post-Tax/Fee R:R Gate (T1 Net R:R < 0.90 or T2 Net R:R < 1.80 blocks BUY signal)
+  const isUnfavorableRRR = !netRrrEval.isBuyAllowed || netRrrEval.netRRR1 < 0.90 || (netRrrEval.netRRR2 > 0 && netRrrEval.netRRR2 < 1.80);
 
   const isFestiveLowVolumeTrap = Boolean(
     festivalSeason.isFestiveLull &&

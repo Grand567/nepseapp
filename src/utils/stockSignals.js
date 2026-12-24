@@ -16,8 +16,13 @@ export function calculateStockSignals(symbol, currentQuote = {}, priceHistory = 
   const high52w = Number(quote.high52w || quote.high52 || 0);
   const low52w = Number(quote.low52w || quote.low52 || 0);
 
-  // Normalize history sorted newest first
+  // Normalize history sorted newest first; prepend live quote if newer than history[0]
   const history = Array.isArray(priceHistory) ? [...priceHistory].sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0)) : [];
+  const latestQuoteDate = String(quote.businessDate || quote.date || '').slice(0, 10);
+  const topHistDate = String(history[0]?.date || '').slice(0, 10);
+  if (ltp > 0 && latestQuoteDate && topHistDate && latestQuoteDate > topHistDate) {
+    history.unshift({ date: latestQuoteDate, close: ltp, volume: currentVol });
+  }
   const closes = history.map(h => Number(h.close || h.ltp || 0)).filter(c => c > 0);
   const volumes = history.map(h => Number(h.volume || 0)).filter(v => v > 0);
 
@@ -123,10 +128,10 @@ export function calculateStockSignals(symbol, currentQuote = {}, priceHistory = 
     }
   }
 
-  // 4. Multi-Period Momentum Gains (1-Week & 1-Month)
-  // 1-Week (approx 5 trading days)
-  if (closes.length >= 5) {
-    const p1wClose = closes[4];
+  // 4. Multi-Period Momentum Gains (1-Week = 5 trading sessions ago & 1-Month = 20 trading sessions ago)
+  // closes[0] is latest session -> closes[5] is 5 sessions prior (exact 1-week lookback)
+  if (closes.length >= 6) {
+    const p1wClose = closes[5];
     if (p1wClose > 0 && ltp > 0) {
       const ch1w = ((ltp - p1wClose) / p1wClose) * 100;
       if (Math.abs(ch1w) >= 3) {
@@ -144,9 +149,9 @@ export function calculateStockSignals(symbol, currentQuote = {}, priceHistory = 
     }
   }
 
-  // 1-Month (approx 20 trading days)
-  if (closes.length >= 20) {
-    const p1mClose = closes[19];
+  // 1-Month (20 trading sessions ago = closes[20])
+  if (closes.length >= 21) {
+    const p1mClose = closes[20];
     if (p1mClose > 0 && ltp > 0) {
       const ch1m = ((ltp - p1mClose) / p1mClose) * 100;
       if (Math.abs(ch1m) >= 5) {
