@@ -874,11 +874,20 @@ export async function runPreMarketMorningScan(force = false) {
       console.warn('[Pre-Market Worker] Live NEPSE index value unavailable; reporting status honestly.');
     }
 
+    let morningFastGate = null;
+    try {
+      const dotSnap = getEmpiricalDotsSnapshotWithFallback({ db, forceRefresh: false });
+      morningFastGate = dotSnap?.fastGate || null;
+    } catch (_) {}
+
     const adv = list.filter(s => Number(s.pChange || 0) > 0).length;
     const dec = list.filter(s => Number(s.pChange || 0) < 0).length;
     const total = Math.max(1, adv + dec);
     const breadthPct = list.length > 0 ? Math.round((adv / total) * 100) : null;
-    const isCashDefense = breadthPct !== null ? breadthPct < 38 : true;
+    const isCashDefense = Boolean(
+      (morningFastGate && typeof morningFastGate.exposure === 'number' && morningFastGate.exposure === 0)
+      || (breadthPct !== null ? breadthPct < 38 : true)
+    );
 
     const candidates = [];
     if (cachedPostMarketPrimePick && cachedPostMarketPrimePick.symbol) {
@@ -905,6 +914,7 @@ export async function runPreMarketMorningScan(force = false) {
       breadthDec: dec,
       breadthPct,
       isCashDefense,
+      fastGate: morningFastGate,
       nepseValue: nepseVal != null ? String(nepseVal) : 'Unavailable',
       nepseChange: nepseChg != null ? String(nepseChg) : '—',
       candidates
@@ -914,6 +924,72 @@ export async function runPreMarketMorningScan(force = false) {
   } catch (err) {
     console.warn('[Pre-Market Worker] Error in runPreMarketMorningScan:', err.message);
   }
+}
+
+/**
+ * Resolves fresh L2 Market Depth (Bid/Ask Kitta & OBIR) for a symbol:
+ *   1. Live `nepseClient.getMarketDepth(sym)` (when liveFetch=true, 2.5s timeout)
+ *   2. Fresh SQLite `market_depth_cache` snapshot (updated within `maxAgeMs`, default 2h)
+ */
+export async function resolvePreOpenL2Depth(sym, {
+  dbInstance = db,
+  liveFetch = true,
+  maxAgeMs = 2 * 60 * 60 * 1000,
+  nowMs = Date.now(),
+} = {}) {
+  const cleanSym = String(sym || '').toUpperCase().trim();
+  const empty = { bidVol: null, askVol: null, obir: 'DEPTH_UNAVAILABLE', obirNum: null, source: 'none' };
+  if (!cleanSym) return empty;
+
+  const formatDepth = (bid, ask, source) => {
+    const b = Number(bid || 0);
+    const a = Number(ask || 0);
+    if (!(b > 0 || a > 0)) return empty;
+    const raw = (b - a) / (b + a);
+    const obirNum = +raw.toFixed(2);
+    return {
+      bidVol: Math.round(b),
+      askVol: Math.round(a),
+      obir: `${obirNum >= 0 ? '+' : ''}${obirNum.toFixed(2)}`,
+      obirNum,
+      source,
+    };
+  };
+
+  if (liveFetch) {
+    try {
+      const { default: nepseClient } = await import('./nepseClientManager.mjs');
+      if (nepseClient && typeof nepseClient.getMarketDepth === 'function') {
+        const live = await Promise.race([
+          nepseClient.getMarketDepth(cleanSym),
+          new Promise((resolve) => setTimeout(() => resolve(null), 2500)),
+        ]);
+        const b = Number(live?.totalMarketDepthBuyQuantity ?? live?.totalBuyQty ?? live?.totalBidKitta ?? 0);
+        const a = Number(live?.totalMarketDepthSellQuantity ?? live?.totalSellQty ?? live?.totalAskKitta ?? 0);
+        if (b > 0 || a > 0) return formatDepth(b, a, 'live_nepse');
+      }
+    } catch (_) {}
+  }
+
+  if (dbInstance) {
+    try {
+      const row = dbInstance.prepare(`
+        SELECT total_bid_kitta, total_ask_kitta, updated_at
+        FROM market_depth_cache
+        WHERE UPPER(symbol) = ?
+        LIMIT 1
+      `).get(cleanSym);
+      if (row) {
+        const ts = Date.parse(String(row.updated_at || ''));
+        const isFresh = Number.isFinite(ts) && (nowMs - ts) >= -60_000 && (nowMs - ts) <= maxAgeMs;
+        if (isFresh && (Number(row.total_bid_kitta || 0) > 0 || Number(row.total_ask_kitta || 0) > 0)) {
+          return formatDepth(row.total_bid_kitta, row.total_ask_kitta, 'sqlite_cache');
+        }
+      }
+    } catch (_) {}
+  }
+
+  return empty;
 }
 
 // Phase 2: 10:50 AM Pre-Open Order Book Gate Check
@@ -936,10 +1012,13 @@ export async function runPreOpenGateScan(force = false) {
     }
     const chaseCap = +(basePivot * 1.025).toFixed(1);
 
+    let preOpenFastGate = null;
+    try {
+      const dotSnap = getEmpiricalDotsSnapshotWithFallback({ db, forceRefresh: false });
+      preOpenFastGate = dotSnap?.fastGate || null;
+    } catch (_) {}
+
     let indicativeOpen = basePivot;
-    let bidVol = null;
-    let askVol = null;
-    let obir = 'DEPTH_UNAVAILABLE';
 
     // Query live indicative open price from hot cache if available
     if (_getCache) {
@@ -954,8 +1033,23 @@ export async function runPreOpenGateScan(force = false) {
       } catch (_) {}
     }
 
+    const depth = await resolvePreOpenL2Depth(sym, { dbInstance: db, liveFetch: true });
     const gapPct = +(((indicativeOpen - basePivot) / basePivot) * 100).toFixed(1);
-    const verdict = gapPct > 2.5 ? 'ABORT' : 'CLEAR';
+    const isCashGate = Boolean(preOpenFastGate && typeof preOpenFastGate.exposure === 'number' && preOpenFastGate.exposure === 0);
+    const isSupplyWall = depth.obirNum !== null && depth.obirNum <= -0.35;
+
+    let verdict = 'CLEAR';
+    let abortReason = null;
+    if (isCashGate) {
+      verdict = 'CASH_GATE';
+      abortReason = 'FastGate_MA20 is in DEFENSIVE CASH (0%) — hold cash until >= 50% unlocks.';
+    } else if (gapPct > 2.5) {
+      verdict = 'ABORT';
+      abortReason = `Price gapped +${gapPct}% (exceeds +2.5% Chase Cap of Rs. ${chaseCap}).`;
+    } else if (isSupplyWall) {
+      verdict = 'ABORT';
+      abortReason = `Heavy pre-open ask wall detected (OBIR ${depth.obir} ≤ -0.35). Wait for supply to clear.`;
+    }
 
     await sendTelegramPreOpenGate({
       sessionDate: targetDate,
@@ -964,10 +1058,12 @@ export async function runPreOpenGateScan(force = false) {
       basePivot,
       chaseCap,
       gapPct,
-      obir,
-      bidVolume: bidVol,
-      askVolume: askVol,
-      verdict
+      obir: depth.obir,
+      bidVolume: depth.bidVol,
+      askVolume: depth.askVol,
+      verdict,
+      abortReason,
+      fastGate: preOpenFastGate,
     });
 
     lastPreOpenDispatchedDate = targetDate;
