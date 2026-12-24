@@ -6,11 +6,22 @@ import path from 'path';
 import {
   buildUnifiedEodSelection,
   computeDynamicNepseOutlook,
+  computeNepseBounceRadar,
   computeOpenSlotSummary,
   computeRiskKittaDisplay,
   formatLowCapUnder2000TelegramHtml,
   formatUnifiedEodTelegramHtml,
 } from '../proxy/utils/unifiedEodStrategy.mjs';
+import {
+  formatEarlyIgnitionAlertHtml,
+  formatBroker58RadarHtml,
+  formatEodStealthOfTheDayHtml,
+  formatInstantExecutionTicketHtml,
+  sendTelegramPreMarketScan,
+  sendTelegramPreOpenGate,
+} from '../proxy/telegramNotifier.mjs';
+import { formatEmpiricalDotsTelegramSummary } from '../proxy/utils/empiricalDotsService.mjs';
+import { formatTwoPillarTelegramHtml } from '../proxy/utils/twoPillarQuantEngine.mjs';
 import {
   mergeIndexBars,
   parseChukulUdfBars,
@@ -549,4 +560,70 @@ test('Unified EOD lifts maxLtp on #5/#8 (keeps 1000 on #9), enforces safety gate
   assert.doesNotMatch(html, /#8 Tier-B S_SD.*LOCKEDCO/);
   assert.doesNotMatch(html, /#9 Clean S_SD.*EXPENSIVE/);
   assert.doesNotMatch(html, /#9 Clean S_SD.*LOCKEDCO/);
+});
+
+test('computeNepseBounceRadar detects 2D MA20 reclaim, FTD arming, Investor Verdict & clean System Tracker slots', () => {
+  const series = Array.from({ length: 28 }, (_, i) => ({
+    date: `2026-11-${String(i + 1).padStart(2, '0')}`,
+    close: i < 25 ? 2600 - i * 3 : (i === 25 ? 2525 : 2620 + (i - 26) * 15),
+    low: i < 25 ? 2595 - i * 3 : 2520,
+    turnover: 4_000_000_000,
+  }));
+  const radar = computeNepseBounceRadar({ indexSeries: series });
+  assert.ok(radar && radar.ma20 > 0);
+  assert.equal(radar.ma20Reclaimed2d, true);
+  assert.match(radar.statusBadge, /2D > MA20 Reclaimed/);
+
+  const sel = buildUnifiedEodSelection({
+    openSlots: { openCount: 13, maxDotsSlots: 0, freeDotsSlots: 0 },
+    outlook: computeDynamicNepseOutlook({ indexSeries: series.slice(0, 22), breadth: { advToday: 90, decToday: 160, advPctToday: 36 } }),
+    dotSnapshot: {
+      asOfDate: '2026-11-22',
+      fastGate: { exposure: 0, label: 'DEFENSIVE_CASH_0', maxDotsSlots: 0, maxSsdSlots: 0, breadthMa20Pct: 21.8, turnoverRatio10v60: 0.72 },
+      topSignals: [],
+    },
+  });
+  const html = formatUnifiedEodTelegramHtml(sel);
+  assert.match(html, /VERDICT: HOLD CASH \(0%\)/);
+  assert.match(html, /Bounce Radar:/);
+  assert.match(html, /System Tracker:.*13 open signals/);
+  assert.doesNotMatch(html, /13\/0 Dots used/);
+});
+
+test('Telegram bot audit regressions: zero leadBrokerDisplay crashes, honest Pre-Open depth, FastGate parity in /dots and /pillars', async () => {
+  process.env.SUPPRESS_TEST_ALERTS = 'true';
+  assert.match(formatEarlyIgnitionAlertHtml({ symbol: 'NABIL', ltp: 520, brokerId: 58, buyQty: 20000, sellQty: 1000 }), /EARLY IGNITION ALERT/);
+  assert.match(formatBroker58RadarHtml([], '2026-12-23'), /BROKER #58 OPERATOR RADAR/);
+  assert.match(formatBroker58RadarHtml([{ symbol: 'GHL', ltp: 300, buy_vol: 25000, net_vol: 20000, buy_amt: 7500000 }], '2026-12-23'), /PRE-BOOM SETUPS/);
+  assert.match(formatEodStealthOfTheDayHtml(null, [], '2026-12-23'), /EOD STEALTH ACCUMULATION REPORT/);
+  assert.match(formatInstantExecutionTicketHtml({ symbol: 'SHIVM', ltp: 510, limitPrice: 510 }), /INSTANT BUY TRIGGER/);
+
+  const preMkt = await sendTelegramPreMarketScan({
+    sessionDate: '2026-12-23',
+    candidates: [{ symbol: 'GBBL', ltp: 416, entryLow: 410, entryHigh: 418, chaseCap: 426, stopLoss: 380, target1: 450, target2: 490 }],
+  });
+  assert.equal(preMkt.success, true);
+
+  const preOpen = await sendTelegramPreOpenGate({
+    sessionDate: '2026-12-23', symbol: 'GBBL', indicativeOpen: 416, basePivot: 416, chaseCap: 426.4, gapPct: 0, obir: 'DEPTH_UNAVAILABLE', bidVolume: null, askVolume: null, verdict: 'CLEAR',
+  });
+  assert.doesNotMatch(preOpen.text, /positive buyer depth/);
+  assert.match(preOpen.text, /Verify Live L2 Depth/);
+
+  const dotsHtml = formatEmpiricalDotsTelegramSummary({
+    success: true, asOfDate: '2026-12-23', marketRegime: 'NEUTRAL',
+    fastGate: { exposure: 0, breadthMa20Pct: 21.8, turnoverRatio10v60: 0.72, isSufficientUniverse: true },
+    topSignals: [{ symbol: 'GBBL', convictionTier: 'A', stance: 'STRONG_BUY', ltp: 416, dotScore: 92, historicalWinRatePct: 79.3, ssd: { ssdPct: 94 }, tradePlan: { stopLossPrice: 378.7, targetPrice: 491, chaseCapPrice: 432.7, trailArmPrice: 457.7, trailDropPct: 5 } }],
+    tierBSsd85: [{ symbol: 'NMB', ssd: { ssdPct: 95.7 } }],
+    ssdMomentumTop10: [{ rank: 1, symbol: 'CZBIL', ssdPct: 98, ltp: 220, tradePlan: { gapCapPrice: 224 } }],
+  });
+  assert.match(dotsHtml, /#8 High-Demand Tier-B \(STANDBY — Cash Gate 0%\)/);
+  assert.match(dotsHtml, /#9 CLEAN S_SD 20d \(STANDBY — Needs RISK-ON 100%\)/);
+
+  const pillarsHtml = formatTwoPillarTelegramHtml(
+    { success: true, sessionDate: '2026-12-23', marketBreadth: { structuralRegime: 'BEAR', advToday: 90, decToday: 160, advPctToday: 36, pctAboveEma20: 21.8, isMarketPanic2D: false }, pillar1BearBounce: [], pillar2AllWeatherLeaders: [] },
+    { fastGate: { exposure: 0 } }
+  );
+  assert.match(pillarsHtml, /DEFENSIVE CASH \(0%\)/);
+  assert.match(pillarsHtml, /STANDBY — Cash Gate 0%/);
 });

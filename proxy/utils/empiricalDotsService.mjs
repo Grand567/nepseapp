@@ -1096,6 +1096,9 @@ export function formatEmpiricalDotsTelegramSummary(snapshot, options = {}) {
     });
   }
 
+  const isCashGate = Boolean(fg && fg.exposure === 0 && fg.isSufficientUniverse !== false);
+  const allowActiveSsd = !fg || fg.isSufficientUniverse === false || Number(fg.exposure) >= 1.0;
+
   const tierBSsd85 = Array.isArray(snapshot.tierBSsd85)
     ? snapshot.tierBSsd85
     : allTop.filter((s) => s.stance === 'BUY_SETUP' && Number(s.ssd?.ssdPct || 0) >= 85);
@@ -1103,19 +1106,27 @@ export function formatEmpiricalDotsTelegramSummary(snapshot, options = {}) {
     const tierBTags = tierBSsd85.slice(0, 6).map(
       (s) => `<code>$${escapeTgHtml(s.symbol)}</code> (${fmtNum(s.ssd?.ssdPct, 1)}%)`
     );
-    lines.push(`\n⚡ <b>#8 High-Demand Tier-B (BUY_SETUP + S_SD ≥ 85%, 72.1% OOS WR):</b> ${tierBTags.join(', ')}`);
+    const tbTitle = isCashGate
+      ? `\n🟡 <b>#8 High-Demand Tier-B (STANDBY — Cash Gate 0%):</b>`
+      : `\n⚡ <b>#8 High-Demand Tier-B (BUY_SETUP + S_SD ≥ 85%, 72.1% OOS WR):</b>`;
+    lines.push(`${tbTitle} ${tierBTags.join(', ')}`);
   }
 
   const ssdTop10 = Array.isArray(snapshot.ssdMomentumTop10) ? snapshot.ssdMomentumTop10.slice(0, 10) : [];
   if (ssdTop10.length > 0) {
     const filteredCount = Number(summary.ssdAvoidFilteredCount || 0);
     const filteredNote = filteredCount > 0 ? ` • ${filteredCount} AVOID/Trap filtered` : '';
-    lines.push(`\n🚀 <b>#9 CLEAN S_SD 20d TOP-10 (Excl. AVOID/Traps${filteredNote} • +1.8% Cap, 20d Hold):</b>`);
-    for (const r of ssdTop10) {
-      const overlapStar = displayedSyms.has(r.symbol) ? ' ★' : '';
-      lines.push(
-        `• #${r.rank} <code>$${escapeTgHtml(r.symbol)}</code>${overlapStar} S_SD ${fmtNum(r.ssdPct, 1)}% | Rs. ${fmtNum(r.ltp, 1)} (Cap ≤ ${fmtNum(r.tradePlan?.gapCapPrice, 1)}) | Dots: ${escapeTgHtml(r.stance || 'WATCH')} (${r.dotScore ?? 0})`
-      );
+    if (!allowActiveSsd) {
+      const standbyList = ssdTop10.slice(0, 6).map((r) => `<code>$${escapeTgHtml(r.symbol)}</code> (${fmtNum(r.ssdPct, 1)}%)`).join(', ');
+      lines.push(`\n🟡 <b>#9 CLEAN S_SD 20d (STANDBY — Needs RISK-ON 100%):</b> ${standbyList}`);
+    } else {
+      lines.push(`\n🚀 <b>#9 CLEAN S_SD 20d TOP-10 (≤1K Cap • Excl. AVOID/Traps${filteredNote} • +1.8% Cap, 20d Hold):</b>`);
+      for (const r of ssdTop10) {
+        const overlapStar = displayedSyms.has(r.symbol) ? ' ★' : '';
+        lines.push(
+          `• #${r.rank} <code>$${escapeTgHtml(r.symbol)}</code>${overlapStar} S_SD ${fmtNum(r.ssdPct, 1)}% | Rs. ${fmtNum(r.ltp, 1)} (Cap ≤ ${fmtNum(r.tradePlan?.gapCapPrice, 1)}) | Dots: ${escapeTgHtml(r.stance || 'WATCH')} (${r.dotScore ?? 0})`
+        );
+      }
     }
   }
 
