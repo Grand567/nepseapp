@@ -794,6 +794,7 @@ export function evaluateEmpiricalStockPrediction({
     price,
     tradePlan: {
       entryPrice: ltp,
+      dipLimitPrice: +(ltp * 0.985).toFixed(2),
       chaseCapPrice: +(ltp * 1.04).toFixed(2),
       breakevenArmPrice: +(ltp * 1.075).toFixed(2),
       breakevenStopPrice: +(ltp * 1.015).toFixed(2),

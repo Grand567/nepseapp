@@ -844,6 +844,9 @@ function ensureEmpiricalDotSignalsTable(activeDb) {
     ['breakeven_arm_price', 'REAL DEFAULT 0'],
     ['breakeven_stop_price', 'REAL DEFAULT 0'],
     ['last_reconcile_date', 'TEXT'],
+    ['dip_limit_price', 'REAL DEFAULT 0'],
+    ['dip_filled', 'INTEGER DEFAULT 0'],
+    ['dip_pnl_net_pct', 'REAL DEFAULT 0'],
   ];
   try {
     const existing = new Set(activeDb.prepare('PRAGMA table_info(empirical_dot_signals)').all().map((c) => c.name));
@@ -879,13 +882,13 @@ export function reconcileEmpiricalDotSignals(options = {}) {
   const stmtUpdateOpen = activeDb.prepare(`
     UPDATE empirical_dot_signals
     SET peak_price = ?, current_price = ?, current_pnl_net_pct = ?, sessions_held = ?,
-        be_ratchet_armed = ?, trail_armed = ?, last_reconcile_date = ?, updated_at = ?
+        be_ratchet_armed = ?, trail_armed = ?, dip_filled = ?, dip_pnl_net_pct = ?, last_reconcile_date = ?, updated_at = ?
     WHERE id = ?
   `);
   const stmtClose = activeDb.prepare(`
     UPDATE empirical_dot_signals
     SET status = ?, peak_price = ?, current_price = ?, current_pnl_net_pct = ?, sessions_held = ?,
-        be_ratchet_armed = ?, trail_armed = ?, exit_date = ?, exit_price = ?, exit_reason = ?, last_reconcile_date = ?, updated_at = ?
+        be_ratchet_armed = ?, trail_armed = ?, dip_filled = ?, dip_pnl_net_pct = ?, exit_date = ?, exit_price = ?, exit_reason = ?, last_reconcile_date = ?, updated_at = ?
     WHERE id = ?
   `);
 
@@ -918,6 +921,12 @@ export function reconcileEmpiricalDotSignals(options = {}) {
     }
     const trailArmed = Number(row.trail_armed || 0) || (peak >= trailArmPrice ? 1 : 0);
     const netPnlPct = calculateNepseNetReturn(entry, ltp, 200000, SHORT_TERM_CGT_RATE).netReturnPct;
+    const dipLimitPx = Number(row.dip_limit_price) > 0 ? Number(row.dip_limit_price) : +(entry * 0.985).toFixed(2);
+    const dayLow = Number(pred.price?.low || ltp);
+    const dipFilled = Number(row.dip_filled || 0) || (sessionsHeld === 1 && dayLow > 0 && dayLow <= dipLimitPx ? 1 : 0);
+    const dipPnlNetPct = dipFilled
+      ? calculateNepseNetReturn(dipLimitPx, ltp, 200000, SHORT_TERM_CGT_RATE).netReturnPct
+      : 0;
 
     let closeStatus = null;
     let closeReason = null;
@@ -945,11 +954,11 @@ export function reconcileEmpiricalDotSignals(options = {}) {
     }
 
     if (closeStatus) {
-      stmtClose.run(closeStatus, peak, ltp, netPnlPct, sessionsHeld, beArmed, trailArmed, asOfDate, ltp, closeReason, asOfDate, nowIso, row.id);
-      closed.push({ ...row, status: closeStatus, peak_price: peak, current_price: ltp, current_pnl_net_pct: netPnlPct, exit_date: asOfDate, exit_price: ltp, exit_reason: closeReason });
+      stmtClose.run(closeStatus, peak, ltp, netPnlPct, sessionsHeld, beArmed, trailArmed, dipFilled, dipPnlNetPct, asOfDate, ltp, closeReason, asOfDate, nowIso, row.id);
+      closed.push({ ...row, status: closeStatus, peak_price: peak, current_price: ltp, current_pnl_net_pct: netPnlPct, dip_filled: dipFilled, dip_pnl_net_pct: dipPnlNetPct, exit_date: asOfDate, exit_price: ltp, exit_reason: closeReason });
       openSymbolSet.delete(row.symbol);
     } else {
-      stmtUpdateOpen.run(peak, ltp, netPnlPct, sessionsHeld, beArmed, trailArmed, asOfDate, nowIso, row.id);
+      stmtUpdateOpen.run(peak, ltp, netPnlPct, sessionsHeld, beArmed, trailArmed, dipFilled, dipPnlNetPct, asOfDate, nowIso, row.id);
     }
   }
 
@@ -959,14 +968,17 @@ export function reconcileEmpiricalDotSignals(options = {}) {
       market_regime, dot_score, sector, status, peak_price, current_price, current_pnl_net_pct,
       sessions_held, be_ratchet_armed, trail_armed, last_reconcile_date, updated_at,
       target_price, trail_arm_price, trail_drop_pct, stop_loss_price, max_hold_days,
-      use_be_ratchet, breakeven_arm_price, breakeven_stop_price
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, 0, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      use_be_ratchet, breakeven_arm_price, breakeven_stop_price, dip_limit_price, dip_filled, dip_pnl_net_pct
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, 0, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)
   `);
 
   const maxDotsSlots = Number.isFinite(Number(snapshot?.fastGate?.maxDotsSlots))
     ? Math.max(0, Number(snapshot.fastGate.maxDotsSlots))
     : 5;
-  const candidates = (snapshot?.topSignals || []).filter((s) => s.stance === 'STRONG_BUY');
+  // Track #5 STRONG_BUY (priority) + #8 High-Demand Tier-B (BUY_SETUP + S_SD >= 85%, 72.1% OOS WR)
+  const candidates = (snapshot?.topSignals || []).filter(
+    (s) => s.stance === 'STRONG_BUY' || (s.stance === 'BUY_SETUP' && Number(s.ssd?.ssdPct || 0) >= 85)
+  );
 
   for (const sig of candidates) {
     if (openSymbolSet.size >= maxDotsSlots) break;
@@ -974,8 +986,9 @@ export function reconcileEmpiricalDotSignals(options = {}) {
     const entryPx = Number(sig.ltp);
     const plan = sig.tradePlan || {};
     const chaseCap = Number(plan.chaseCapPrice || +(entryPx * 1.04).toFixed(2));
+    const dipLimitPx = Number(plan.dipLimitPrice || +(entryPx * 0.985).toFixed(2));
     const patternsJson = JSON.stringify(sig.matchedPatterns || []);
-    const tier = sig.convictionTier || 'A';
+    const tier = sig.stance === 'BUY_SETUP' && Number(sig.ssd?.ssdPct || 0) >= 85 ? 'B-85' : (sig.convictionTier || 'A');
     const tpPx = Number(plan.targetPrice || +(entryPx * (tier === 'A+' ? 1.15 : 1.18)).toFixed(2));
     const trArmPx = Number(plan.trailArmPrice || +(entryPx * (tier === 'A+' ? 1.085 : 1.10)).toFixed(2));
     const trDrop = Number(plan.trailDropPct || (tier === 'A+' ? 4.5 : 5.0));
@@ -990,7 +1003,7 @@ export function reconcileEmpiricalDotSignals(options = {}) {
       sig.symbol, asOfDate, entryPx, chaseCap, patternsJson, tier,
       snapshot.marketRegime || 'NEUTRAL', Number(sig.dotScore || 0), sig.sector || 'Other',
       entryPx, entryPx, initNetPct, asOfDate, nowIso,
-      tpPx, trArmPx, trDrop, slPx, maxHold, useBe, beArmPx, beStopPx
+      tpPx, trArmPx, trDrop, slPx, maxHold, useBe, beArmPx, beStopPx, dipLimitPx
     );
     openSymbolSet.add(sig.symbol);
     opened.push({
@@ -1087,11 +1100,12 @@ export function formatEmpiricalDotsTelegramSummary(snapshot, options = {}) {
         : 'N/A';
       const highPxTag = Number(s.ltp || 0) > 1000 ? ' [>1K]' : '';
       const ssdBadge = Number.isFinite(Number(s.ssd?.ssdPct)) ? ` | S_SD: ${fmtNum(s.ssd.ssdPct, 1)}%` : '';
+      const dipPx = Number(tp.dipLimitPrice || (Number(s.ltp || 0) * 0.985));
       lines.push(
         `\n<b>#${idx + 1} <code>$${escapeTgHtml(s.symbol)}</code> [Tier ${tier}]${highPxTag} — ${wr}% WR (Mean ${mean})</b>\n` +
         `• LTP: Rs. ${fmtNum(s.ltp, 2)} | Score: ${s.dotScore ?? 0}/100${ssdBadge} | 3d BCR3: ${bcr3}% | Ret: ${retStr}\n` +
         `• Models: <code>${patterns}</code>\n` +
-        `• Plan: Chase ≤ ${fmtNum(tp.chaseCapPrice, 1)} | TP: ${fmtNum(tp.targetPrice, 1)} | Trail: ${fmtNum(tp.trailArmPrice, 1)} (-${fmtNum(tp.trailDropPct, 1)}%) | SL: ${fmtNum(tp.stopLossPrice ?? tp.stopLoss, 1)}`
+        `• Plan: Dip Limit ≤ ${fmtNum(dipPx, 1)} (-1.5%) | Chase ≤ ${fmtNum(tp.chaseCapPrice, 1)} | TP: ${fmtNum(tp.targetPrice, 1)} | Trail: ${fmtNum(tp.trailArmPrice, 1)} (-${fmtNum(tp.trailDropPct, 1)}%) | SL: ${fmtNum(tp.stopLossPrice ?? tp.stopLoss, 1)}`
       );
     });
   }
@@ -1161,7 +1175,7 @@ export function formatEmpiricalDotSingleSymbolTelegram(result) {
     `• <b>Calibrated Win Rate:</b> <b>${fmtNum(p.historicalWinRatePct, 1)}%</b> (Mean: ${Number(p.expectedMeanPct) >= 0 ? '+' : ''}${fmtNum(p.expectedMeanPct, 1)}%)`,
     `• <b>Matched Models:</b> <code>${patterns}</code>`,
     `• <b>Broker Flow:</b> 3d BCR3 ${fmtNum(p.broker?.bcr3Net3Pct, 1)}% | 10d ${fmtNum(p.broker?.bcr3Net10Pct, 1)}% | Ret ${Number(p.broker?.whaleRetentionPct) > 100 ? `100% (${(Number(p.broker?.whaleRetentionPct) / 100).toFixed(2)}x)` : `${fmtNum(p.broker?.whaleRetentionPct, 0)}%`} | HHI ${fmtNum(p.broker?.buyerSellerHhiRatio, 2)}x`,
-    `• <b>Execution Plan:</b> LTP Rs. ${fmtNum(p.ltp, 2)} | Chase ≤ ${fmtNum(tp.chaseCapPrice, 1)} | TP ${fmtNum(tp.targetPrice, 1)} | Trail ${fmtNum(tp.trailArmPrice, 1)} (-${fmtNum(tp.trailDropPct, 1)}%) | SL ${fmtNum(tp.stopLossPrice ?? tp.stopLoss, 1)} (${tp.maxHoldDays || 45}d)`,
+    `• <b>Execution Plan:</b> LTP Rs. ${fmtNum(p.ltp, 2)} | Dip Limit ≤ ${fmtNum(tp.dipLimitPrice || (Number(p.ltp || 0) * 0.985), 1)} (-1.5%) | Chase ≤ ${fmtNum(tp.chaseCapPrice, 1)} | TP ${fmtNum(tp.targetPrice, 1)} | Trail ${fmtNum(tp.trailArmPrice, 1)} (-${fmtNum(tp.trailDropPct, 1)}%) | SL ${fmtNum(tp.stopLossPrice ?? tp.stopLoss, 1)} (${tp.maxHoldDays || 45}d)`,
   ];
   if (Array.isArray(p.vetoReasons) && p.vetoReasons.length > 0) {
     lines.push(`⛔ <b>Vetoes:</b> ${p.vetoReasons.map(escapeTgHtml).join(' | ')}`);
@@ -1210,14 +1224,15 @@ export async function dispatchEmpiricalDotTelegramAlerts(reconcileResult, option
     const tg = getStatus();
     if (!tg?.isConfigured || !tg?.enabled) return { sent: 0 };
 
-    for (const op of (reconcileResult.opened || []).filter((x) => x.convictionTier === 'A+' || x.convictionTier === 'A').slice(0, 4)) {
+    for (const op of (reconcileResult.opened || []).filter((x) => x.convictionTier === 'A+' || x.convictionTier === 'A' || x.convictionTier === 'B-85').slice(0, 4)) {
       const wrText = Number.isFinite(Number(op.historicalWinRatePct)) ? ` | WR: ${Number(op.historicalWinRatePct).toFixed(1)}%` : '';
       const tp = op.tradePlan || {};
+      const dipText = Number.isFinite(Number(tp.dipLimitPrice)) ? ` | Dip Limit (-1.5%): Rs. ${tp.dipLimitPrice}` : '';
       const planText = Number.isFinite(Number(tp.targetPrice))
         ? `\nTP: Rs. ${tp.targetPrice} | Trail: Rs. ${tp.trailArmPrice} | SL: Rs. ${tp.stopLossPrice ?? tp.stopLoss}`
         : '';
       await sendMessage(
-        `🧬 <b>Empirical Dot ${escapeTgHtml(op.convictionTier)} Entry: ${escapeTgHtml(op.symbol)}</b>\nEntry: Rs. ${op.entryPrice} | Patterns: ${(op.matchedPatterns || []).map(escapeTgHtml).join(', ')} | Score: ${op.dotScore}/100${wrText}${planText}`
+        `🧬 <b>Empirical Dot ${escapeTgHtml(op.convictionTier)} Entry: ${escapeTgHtml(op.symbol)}</b>\nEntry: Rs. ${op.entryPrice}${dipText} | Patterns: ${(op.matchedPatterns || []).map(escapeTgHtml).join(', ')} | Score: ${op.dotScore}/100${wrText}${planText}`
       ).catch(() => {});
       sent++;
     }
@@ -1262,6 +1277,12 @@ export function getEmpiricalDotTrackerSummary(options = {}) {
   const avgNetPnlPct = closedSignals.length > 0
     ? +(closedSignals.reduce((a, b) => a + Number(b.current_pnl_net_pct || 0), 0) / closedSignals.length).toFixed(2)
     : null;
+  const dipClosed = closedSignals.filter((c) => Number(c.dip_filled) === 1);
+  const dipWins = dipClosed.filter((c) => Number(c.dip_pnl_net_pct) > 0).length;
+  const dipWinRatePct = dipClosed.length > 0 ? +((dipWins / dipClosed.length) * 100).toFixed(1) : null;
+  const dipAvgNetPnlPct = dipClosed.length > 0
+    ? +(dipClosed.reduce((a, b) => a + Number(b.dip_pnl_net_pct || 0), 0) / dipClosed.length).toFixed(2)
+    : null;
 
   return {
     success: true,
@@ -1272,6 +1293,9 @@ export function getEmpiricalDotTrackerSummary(options = {}) {
       winsCount: wins,
       liveWinRatePct,
       avgNetPnlPct,
+      dipFilledCount: dipClosed.length,
+      dipWinRatePct,
+      dipAvgNetPnlPct,
     },
     openSignals,
     closedSignals,
