@@ -901,6 +901,7 @@ export function buildStockDeepAnalysis({
     },
     tradePlan: {
       planMode,
+      dipLimitPrice: round(ltp * 0.985, 1),
       chaseCapPrice: round(chaseCapPrice, 1),
       targetPrice: round(targetPrice, 1),
       trailArmPrice: round(trailArmPrice, 1),
@@ -1023,7 +1024,7 @@ export function formatStockDeepAnalysisTelegramHtml(a) {
     );
   } else {
     lines.push(
-      `• <b>Dots Plan${isStandbyOrAvoid ? ' (Standby)' : ''}:</b> Cap ≤ <code>Rs. ${fmt(tp.chaseCapPrice, 1)}</code> | TP <code>Rs. ${fmt(tp.targetPrice, 1)}</code> | Trail <code>Rs. ${fmt(tp.trailArmPrice, 1)}</code> (-${fmt(tp.trailDropPct, 1)}%)`,
+      `• <b>Dots Plan${isStandbyOrAvoid ? ' (Standby)' : ''}:</b> Dip Limit ≤ <code>Rs. ${fmt(tp.dipLimitPrice ?? (p.ltp * 0.985), 1)}</code> (-1.5%) | Cap ≤ <code>Rs. ${fmt(tp.chaseCapPrice, 1)}</code> | TP <code>Rs. ${fmt(tp.targetPrice, 1)}</code> | Trail <code>Rs. ${fmt(tp.trailArmPrice, 1)}</code> (-${fmt(tp.trailDropPct, 1)}%)`,
       `• <b>Hard SL:</b> <code>Rs. ${fmt(tp.stopPrice, 1)}</code> (-${fmt(tp.slPct, 1)}%) | Max ${tp.maxHoldDays}d <i>(No premature BE shakeout)</i>`,
     );
   }

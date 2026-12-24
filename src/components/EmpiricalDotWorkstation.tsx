@@ -99,7 +99,10 @@ export function EmpiricalDotWorkstation({ onSelectSymbol }: EmpiricalDotWorkstat
     const sec = String(s.sector || 'Other');
     sectorCounts[sec] = (sectorCounts[sec] || 0) + 1;
   }
-  const perStockBudget = Math.max(10000, Math.round(capitalNpr * 0.22)); // ~22% per stock (4-5 max positions)
+  // Scale per-stock budget strictly by FastGate_MA20 exposure (0% cash gate = 0 kitta, 50% selective = half-sized)
+  const perStockBudget = fgExposure <= 0
+    ? 0
+    : Math.max(10000, Math.round(activeDeployedNpr / Math.max(1, fgMaxDots)));
 
   const activeRows =
     filterMode === 'actionable' ? topSignals :
@@ -586,7 +589,9 @@ export function EmpiricalDotWorkstation({ onSelectSymbol }: EmpiricalDotWorkstat
             const price = row.price || {};
             const plan = row.tradePlan || {};
             const ltpNum = Number(row.ltp || 0);
-            const suggestedKitta = ltpNum > 0 ? Math.max(10, Math.floor(perStockBudget / ltpNum / 10) * 10) : 0;
+            const dipLimitPx = Number(plan.dipLimitPrice || (ltpNum > 0 ? +(ltpNum * 0.985).toFixed(2) : 0));
+            const isTierBSsd85 = row.stance === 'BUY_SETUP' && Number(row.ssd?.ssdPct || 0) >= 85;
+            const suggestedKitta = (ltpNum > 0 && perStockBudget > 0) ? Math.max(10, Math.floor(perStockBudget / ltpNum / 10) * 10) : 0;
             const sectorOverCap = filterMode === 'actionable' && (sectorCounts[String(row.sector || 'Other')] || 0) > 2;
 
             return (
@@ -615,6 +620,11 @@ export function EmpiricalDotWorkstation({ onSelectSymbol }: EmpiricalDotWorkstat
                       {isAPlus && (
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 11, fontWeight: 900, padding: '2px 6px', borderRadius: 6, background: 'rgba(245,158,11,0.22)', color: '#fbbf24' }}>
                           <Award size={11} /> A+ TIER
+                        </span>
+                      )}
+                      {isTierBSsd85 && (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 11, fontWeight: 900, padding: '2px 6px', borderRadius: 6, background: 'rgba(16,185,129,0.22)', color: '#34d399' }}>
+                          #8 S_SD ≥85% · 72% OOS
                         </span>
                       )}
                       {row.isStealthRadar && !isAPlus && (
@@ -789,9 +799,14 @@ export function EmpiricalDotWorkstation({ onSelectSymbol }: EmpiricalDotWorkstat
                       </span>
                       <span>Stop: <strong style={{ color: '#fb7185' }}>Rs.{fmt(plan.stopLossPrice, 0)}</strong></span>
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#94a3b8' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, fontSize: 11, color: '#94a3b8' }}>
+                      {dipLimitPx > 0 && (
+                        <span style={{ color: '#6ee7b7' }}>Dip Limit (-1.5%): <strong>Rs.{fmt(dipLimitPx, 1)}</strong></span>
+                      )}
                       <span>Chase Cap (+4%): <strong>Rs.{fmt(plan.chaseCapPrice, 0)}</strong></span>
-                      {suggestedKitta > 0 && <span>Lot Size: <strong style={{ color: '#93c5fd' }}>{suggestedKitta} kitta</strong></span>}
+                      {fgExposure <= 0
+                        ? <span style={{ color: '#fb7185', fontWeight: 700 }}>Cash Gate (0%)</span>
+                        : (suggestedKitta > 0 && <span>Lot Size ({Math.round(fgExposure * 100)}%): <strong style={{ color: '#93c5fd' }}>{suggestedKitta} kitta</strong></span>)}
                     </div>
                   </div>
                 )}

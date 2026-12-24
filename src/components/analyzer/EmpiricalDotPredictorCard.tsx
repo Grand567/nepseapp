@@ -195,6 +195,11 @@ export function EmpiricalDotPredictorCard({ symbol }: EmpiricalDotPredictorCardP
               <Award size={12} /> A+ CONVICTION (COMBO B3)
             </span>
           )}
+          {pred.stance === 'BUY_SETUP' && Number(pred.ssd?.ssdPct || 0) >= 85 && (
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, padding: '3px 8px', borderRadius: 8, background: 'rgba(16,185,129,0.2)', color: '#34d399', fontSize: 11.5, fontWeight: 900 }}>
+              #8 HIGH-DEMAND (S_SD ≥85% · 72% OOS WR)
+            </span>
+          )}
           {pred.isStealthRadar && !isAPlus && (
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, padding: '3px 8px', borderRadius: 8, background: 'rgba(139,92,246,0.2)', color: '#c4b5fd', fontSize: 11.5, fontWeight: 800 }}>
               STEALTH RADAR (H2)
@@ -383,6 +388,7 @@ export function EmpiricalDotPredictorCard({ symbol }: EmpiricalDotPredictorCardP
             <span>Adaptive Execution Plan:</span>
           </div>
           <span>Entry: <strong>Rs. {fmtNum(plan.entryPrice, '', 0)}</strong></span>
+          <span style={{ color: '#6ee7b7' }}>Dip Limit (-1.5%): <strong>Rs. {fmtNum(plan.dipLimitPrice ?? (Number(plan.entryPrice) * 0.985), '', 1)}</strong></span>
           <span style={{ color: '#93c5fd' }}>Chase Cap (+4%): <strong>Rs. {fmtNum(plan.chaseCapPrice, '', 0)}</strong></span>
           <span style={{ color: '#34d399' }}>Target: <strong>Rs. {fmtNum(plan.targetPrice, '', 0)}</strong></span>
           {plan.useBreakevenRatchet && (
