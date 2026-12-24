@@ -4992,15 +4992,26 @@ export async function sendTelegramPreMarketScan({
   breadthDec = 0,
   breadthPct = null,
   isCashDefense = false,
+  fastGate = null,
   nepseValue = 'Unavailable',
   nepseChange = '—',
   candidates = []
 } = {}) {
   const dateStr = sessionDate || formatNptDateIso(new Date());
-  const breadthEmoji = isCashDefense ? '🛡️' : '🟢';
-  const breadthStatus = isCashDefense
-    ? '⚠️ CASH DEFENSE ACTIVE (Hold 70–80% Cash)'
-    : '✅ GREEN LIGHT: Healthy Breadth & Capital Deployment';
+  const isCashGate = Boolean(fastGate && typeof fastGate.exposure === 'number' && fastGate.exposure === 0);
+  const defensive = Boolean(isCashDefense || isCashGate);
+  const breadthEmoji = defensive ? '🛡️' : '🟢';
+  const breadthStatus = isCashGate
+    ? '🔴 DEFENSIVE CASH (0% FastGate) — Hold Cash, Watchlist Only'
+    : defensive
+      ? '⚠️ CASH DEFENSE ACTIVE (Hold 70–80% Cash)'
+      : '✅ GREEN LIGHT: Healthy Breadth & Capital Deployment';
+  const fgLine = fastGate && typeof fastGate.exposure === 'number'
+    ? `🚦 <b>FastGate_MA20:</b> ${isCashGate ? '🛡️ DEFENSIVE CASH (0%)' : (fastGate.exposure >= 1 ? '🟢 RISK-ON (100%)' : '⚖️ SELECTIVE (50%)')}`
+    : null;
+  const candHeader = defensive
+    ? `🟡 <b>STANDBY WATCHLIST (Cash Defense — Do Not Chase):</b>`
+    : `👑 <b>QUALIFIED 8-GATE CANDIDATES:</b>`;
 
   const candidateLines = candidates.length > 0
     ? candidates.map((c, idx) => {
@@ -5010,7 +5021,7 @@ export async function sendTelegramPreMarketScan({
         return [
           `<b>${idx + 1}. <code>${c.symbol}</code></b> (${c.sector || 'Equities'})`,
           `• LTP: Rs. ${c.ltp} | Base Pivot: Rs. ${c.basePrice || c.ltp}`,
-          `• 🎯 Pullback Buy Zone: Rs. ${c.entryLow} – Rs. ${c.entryHigh}`,
+          `• 🎯 ${defensive ? 'Standby Zone' : 'Pullback Buy Zone'}: Rs. ${c.entryLow} – Rs. ${c.entryHigh}`,
           `• ⚠️ Chase Cap (+2.5% max): Rs. ${c.chaseCap}`,
           `• 🛡️ Stop-Loss Floor: Rs. ${c.stopLoss}${c.slPct != null ? ` (-${c.slPct}%)` : ''}`,
           `• 🚀 Target 1: Rs. ${c.target1}${c.t1Pct != null ? ` (+${c.t1Pct}%)` : ''} | T2: Rs. ${c.target2}`,
@@ -5027,10 +5038,11 @@ export async function sendTelegramPreMarketScan({
     `<b>Date:</b> ${dateStr} | <b>Time:</b> 10:15 AM NPT`,
     `──────────────────────────`,
     `📊 <b>NEPSE Composite:</b> ${nepseValue} (${chgFormatted})`,
+    ...(fgLine ? [fgLine] : []),
     `📈 <b>Market Breadth:</b> ${breadthAdv} Adv / ${breadthDec} Dec (${breadthPct !== null ? `${breadthPct}%` : 'N/A'} Bullish)`,
     `${breadthEmoji} <b>Directive:</b> ${breadthStatus}`,
     `──────────────────────────`,
-    `👑 <b>QUALIFIED 8-GATE CANDIDATES:</b>`,
+    candHeader,
     candidateLines,
     `──────────────────────────`,
     `📌 <b>Execution Notice:</b> Pre-open depth check begins at 10:30 AM. Do NOT place market buy orders. Limit orders only!`
@@ -5052,19 +5064,28 @@ export async function sendTelegramPreOpenGate({
   obir = '+0.00',
   bidVolume = 0,
   askVolume = 0,
-  verdict = 'CLEAR'
+  verdict = 'CLEAR',
+  abortReason = null,
+  fastGate = null,
 } = {}) {
-  const isAbort = verdict === 'ABORT' || gapPct > 2.5;
-  const header = isAbort
-    ? `🚨 <b>DRAVYASHREE PRE-OPEN GATE: ABORT ORDER ($${symbol})</b>`
-    : `✅ <b>DRAVYASHREE PRE-OPEN GATE: GREEN LIGHT ($${symbol})</b>`;
-
+  const isCashGate = verdict === 'CASH_GATE' || Boolean(fastGate && typeof fastGate.exposure === 'number' && fastGate.exposure === 0);
+  const isAbort = !isCashGate && (verdict === 'ABORT' || gapPct > 2.5);
   const hasDepth = obir !== 'DEPTH_UNAVAILABLE' && bidVolume !== null && bidVolume !== undefined && askVolume !== null && askVolume !== undefined;
-  const verdictText = isAbort
-    ? `❌ <b>VERDICT: ABORT / DO NOT CHASE</b>\nPrice gapped +${gapPct}% (exceeds +2.5% Chase Cap of Rs. ${chaseCap}). Chasing exposes your trade to the T+2 settlement dump trap!`
-    : hasDepth
-      ? `🟢 <b>VERDICT: CLEAR TO PLACE LIMIT ORDER</b>\nIndicative open is within the +2.5% safe band with buyer depth (OBIR = ${obir}).`
-      : `🟡 <b>VERDICT: PRICE BAND CLEAR (Verify Live L2 Depth)</b>\nIndicative open is within the +2.5% safe band, but live L2 depth is unavailable — inspect TMS order book before placing limit buy.`;
+  const header = isCashGate
+    ? `🛡️ <b>DRAVYASHREE PRE-OPEN GATE: HOLD CASH ($${symbol})</b>`
+    : isAbort
+      ? `🚨 <b>DRAVYASHREE PRE-OPEN GATE: ABORT ORDER ($${symbol})</b>`
+      : hasDepth
+        ? `✅ <b>DRAVYASHREE PRE-OPEN GATE: GREEN LIGHT ($${symbol})</b>`
+        : `🟡 <b>DRAVYASHREE PRE-OPEN GATE: PRICE BAND CLEAR ($${symbol})</b>`;
+
+  const verdictText = isCashGate
+    ? `🛡️ <b>VERDICT: HOLD CASH (FastGate 0%)</b>\n${escapeHtml(abortReason || 'FastGate_MA20 is in DEFENSIVE CASH (0%). Keep cash safe until exposure unlocks ≥ 50%.')}`
+    : isAbort
+      ? `❌ <b>VERDICT: ABORT / DO NOT CHASE</b>\n${escapeHtml(abortReason || `Price gapped +${gapPct}% (exceeds +2.5% Chase Cap of Rs. ${chaseCap}). Chasing exposes your trade to the T+2 settlement dump trap!`)}`
+      : hasDepth
+        ? `🟢 <b>VERDICT: CLEAR TO PLACE LIMIT ORDER</b>\nIndicative open is within the +2.5% safe band with live L2 depth (OBIR = ${obir}).`
+        : `🟡 <b>VERDICT: PRICE BAND CLEAR (Verify Live L2 Depth)</b>\nIndicative open is within the +2.5% safe band, but live L2 depth is unavailable — inspect TMS order book before placing limit buy.`;
 
   const depthText = (bidVolume !== null && bidVolume !== undefined && askVolume !== null && askVolume !== undefined)
     ? `${Number(bidVolume).toLocaleString()} Bids vs ${Number(askVolume).toLocaleString()} Asks`
@@ -5346,19 +5367,14 @@ export async function handleTelegramCommand(text, {
     const greetMsg = [
       `👋 <b>Namaste! Welcome to Dravyashree NEPSE Assistant.</b>`,
       `──────────────────────────`,
-      `I monitor NEPSE institutional accumulation and send validated setups directly to your lockscreen!`,
-      ``,
-      `<b>⚡ Quick Commands to Send:</b>`,
-      `• <code>/unified</code> — Unified EOD Picks + FastGate_MA20 (#5 Dots / #8 Tier-B / #9 Clean S_SD)`,
-      `• <code>/lowcap</code> (<code>/lowfloat</code>) — Low-Cap Operator Coil Radar (≤ Rs. 2,000)`,
-      `• <code>/dots [SYMBOL]</code> — Empirical Dot Predictor v3 (A+ VCP / Combo B3 / H2)`,
-      `• <code>/sniper</code> (<code>/dualtier</code>) — Dual-Tier Sniper Radar (Rs. 100–650 Agile Band)`,
-      `• <code>/analyze SHIVM</code> or <code>/analyze SHIVM 510</code> — Deep Audit + Key Zones + Position P&amp;L`,
-      `• <code>/nepse</code> — NEPSE Benchmark, FastGate_MA20 &amp; Strong Support/Resistance`,
+      `<b>🎯 Core Investor Commands:</b>`,
+      `• <code>/unified</code> — Daily Verdict (Hold / Half / Full) + Bounce Radar + Top Picks`,
+      `• <code>/nepse</code> — NEPSE Index, Bounce-Back Radar &amp; Strong Support/Resistance`,
+      `• <code>/analyze SHIVM</code> (or <code>/analyze SHIVM 510</code>) — 5-Section Deep Audit + Net P&amp;L`,
+      `• <code>/lowcap</code> — Low-Cap Operator Coil Radar (≤ Rs. 2,000)`,
       `• <code>/news [SYMBOL]</code> | <code>/ipo</code> | <code>/dividend [SYMBOL]</code> — Headlines, IPOs &amp; Book Closures`,
-      `• <code>/track SHIVM 510 484 100</code> — Arm real-time Exit Guard &amp; T+2 Defense`,
-      `• <code>/list</code> | <code>/sl</code> | <code>/remove SHIVM</code> — Holdings (Net P&amp;L), SL/Targets &amp; Untrack`,
-      `• <code>/help</code> — Full trading guide &amp; manual`,
+      `• <code>/track SHIVM 510 484 100</code> | <code>/list</code> | <code>/sl</code> | <code>/remove SHIVM</code> — Exit Guard`,
+      `• <code>/help</code> — Full guide &amp; Pro scanners`,
       `──────────────────────────`,
       `💡 <i>Tap any command above to run it instantly!</i>`
     ].join('\n');
@@ -5370,35 +5386,26 @@ export async function handleTelegramCommand(text, {
     const helpMsg = [
       `🤖 <b>DRAVYASHREE NEPSE TRADING ASSISTANT</b>`,
       `──────────────────────────`,
-      `I monitor NEPSE institutional accumulation and send validated setups directly to your lockscreen!`,
+      `🎯 <b>1. Where to Invest &amp; Market Bounce:</b>`,
+      `• <code>/unified</code>: Daily Traffic-Light Verdict (🔴/🟡/🟢), NEPSE Bounce Radar &amp; Top Picks (#5 Dots • #8 Tier-B • #9 Clean S_SD ≤1K)`,
+      `• <code>/nepse</code>: Live NEPSE Benchmark, FastGate_MA20, Bounce-Back Radar &amp; Support/Resistance`,
+      `• <code>/lowcap</code>: Low-Cap Operator Coil Radar (≤ Rs. 2,000, excl. Commercial Banks)`,
       ``,
-      `👑 <b>Automated Unified EOD &amp; On-Demand Scanners:</b>`,
-      `• <code>/unified</code>: Unified EOD Picks + FastGate_MA20 (#5 Dots → #8 Tier-B → #9 Clean S_SD ≤ Rs. 1,000)`,
-      `• <code>/lowcap</code> (<code>/lowfloat</code>, <code>/smallcap</code>): Low-Cap Operator Coil Radar ≤ Rs. 2,000 (excl. Commercial Banks)`,
-      `• <code>/dots</code> or <code>/dots SYMBOL</code>: Empirical Dot Predictor v3 — A+ VCP, Combo B3 &amp; H2 Stealth Radar`,
-      `• <code>/sniper</code> (<code>/dualtier</code>): Dual-Tier Break &amp; Retest Radar (Rs. 100–650 band) + FastGate_MA20`,
-      `• <code>/guide</code> or <code>/pillars</code> or <code>/breakout</code>: Secondary Quantitative Scanners`,
-      `• <code>/playbook</code>: Educational "Great Alert" Accumulation Matrix`,
-      ``,
-      `🔍 <b>5-Section Deep Stock Audit &amp; Market Intelligence:</b>`,
-      `• <code>/analyze SYMBOL [BUY_PRICE]</code>: FastGate_MA20, Calibrated Verdict, 1% Sizing, Fundamentals, Broker Flow, HH/HL/LH/LL &amp; Strong Support/Resistance`,
+      `🔍 <b>2. Deep Stock Audit &amp; Market Events:</b>`,
+      `• <code>/analyze SYMBOL [BUY_PRICE]</code>: FastGate_MA20, Verdict, 1% Sizing, Fundamentals, Broker Flow &amp; Support/Distribution`,
       `  👉 <code>/analyze SHIVM</code> or <code>/analyze SHIVM 510</code>`,
-      `• <code>/nepse</code>: Live NEPSE Benchmark, FastGate_MA20, Breadth &amp; NEPSE Support/Resistance`,
       `• <code>/news [SYMBOL]</code>: Latest NEPSE headlines &amp; corporate event tags`,
       `• <code>/ipo</code>: Upcoming &amp; open IPO/FPO/Right Share pipeline`,
       `• <code>/dividend [SYMBOL]</code> (<code>/bookclose</code>): Bonus, Cash Dividend, Right Shares &amp; Book-Close dates`,
       ``,
-      `🛡️ <b>Real-Time Exit Guard &amp; Stop-Loss Defense:</b>`,
+      `🛡️ <b>3. Holdings &amp; Real-Time Exit Guard:</b>`,
       `• <code>/track SYMBOL [BUY] [SL] [KITTA] [settled]</code>`,
-      `  👉 <code>/track SHIVM 510 484 100</code> (custom entry Rs. 510, SL Rs. 484, 100 Shares)`,
-      `  👉 <code>/track GHL 285</code> (auto-sets -5% SL and +8%/+14.5% targets)`,
-      `  👉 <code>/track NABIL</code> (uses verified last settled close price)`,
-      `  👉 <code>/track SHIVM, GHL, CIT</code> (bulk track using settled closes)`,
-      `• <code>/list</code> or <code>/holdings</code>: View tracked holdings, Net P&amp;L (after fees/5% CGT) &amp; T+2 status`,
-      `• <code>/sl</code> or <code>/targets</code>: View Stop-Loss floors and profit targets`,
-      `• <code>/remove SYMBOL</code>: Stop exit alerts for a stock`,
+      `  👉 <code>/track SHIVM 510 484 100</code> | <code>/track GHL 285</code> | <code>/track SHIVM, GHL</code>`,
+      `• <code>/list</code> (<code>/holdings</code>): Tracked holdings, Net P&amp;L (after fees &amp; CGT) &amp; T+2 status`,
+      `• <code>/sl</code> (<code>/targets</code>): Stop-Loss floors &amp; profit targets | <code>/remove SYMBOL</code>: Untrack`,
       `• <code>/ping</code>: Verify server connection`,
       `──────────────────────────`,
+      `⚙️ <i>Pro / Legacy Scanners (all active): <code>/dots [SYM]</code>, <code>/sniper</code>, <code>/pillars</code>, <code>/guide</code>, <code>/breakout</code>, <code>/b58</code>, <code>/playbook</code></i>`,
       `<i>All alerts factor in NEPSE T+2 settlement, statutory fees (5% ST-CGT / 3.75% LT-CGT), and ±15% circuit limits.</i>`
     ].join('\n');
     return await sendTelegramMessage(helpMsg, { chatId });
@@ -6283,17 +6290,14 @@ export async function handleTelegramCommand(text, {
   const fallbackMsg = [
     `❓ <b>Unrecognized Request:</b> <code>${escapeHtml(raw)}</code>`,
     `──────────────────────────`,
-    `Here are verified commands you can send right now:`,
-    `• <code>/unified</code> — Unified EOD Picks + FastGate_MA20 (#5 Dots / #8 Tier-B / #9 Clean S_SD)`,
+    `<b>🎯 Core Investor Commands:</b>`,
+    `• <code>/unified</code> — Daily Verdict (Hold / Half / Full) + Bounce Radar + Top Picks`,
+    `• <code>/nepse</code> — NEPSE Index, Bounce-Back Radar &amp; Support/Resistance`,
+    `• <code>/analyze SHIVM</code> (or <code>/analyze SHIVM 510</code>) — Deep Audit + Key Zones + Net P&amp;L`,
     `• <code>/lowcap</code> — Low-Cap Operator Coil Radar (≤ Rs. 2,000)`,
-    `• <code>/dots</code> — Empirical Dot Predictor v3`,
-    `• <code>/sniper</code> — Dual-Tier Sniper Radar (Rs. 100–650)`,
-    `• <code>/analyze SHIVM</code> or <code>/analyze SHIVM 510</code> — Deep Audit + Key Zones + Net P&amp;L`,
-    `• <code>/nepse</code> — NEPSE Benchmark, FastGate_MA20 &amp; Support/Resistance`,
     `• <code>/news [SYMBOL]</code> | <code>/ipo</code> | <code>/dividend [SYMBOL]</code> — Market Events`,
-    `• <code>/track SHIVM 510 484 100</code> — Track a holding for Exit Guard`,
-    `• <code>/list</code> | <code>/sl</code> | <code>/remove SHIVM</code> — Manage tracked holdings`,
-    `• <code>/help</code> — Full trading guide &amp; manual`,
+    `• <code>/track SHIVM 510 484 100</code> | <code>/list</code> | <code>/sl</code> | <code>/remove SHIVM</code> — Exit Guard`,
+    `• <code>/help</code> — Full guide &amp; Pro scanners`,
     `──────────────────────────`,
     `💡 <i>Tap any command above to run it instantly!</i>`
   ].join('\n');

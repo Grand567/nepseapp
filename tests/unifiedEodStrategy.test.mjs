@@ -17,9 +17,11 @@ import {
   formatBroker58RadarHtml,
   formatEodStealthOfTheDayHtml,
   formatInstantExecutionTicketHtml,
+  handleTelegramCommand,
   sendTelegramPreMarketScan,
   sendTelegramPreOpenGate,
 } from '../proxy/telegramNotifier.mjs';
+import { resolvePreOpenL2Depth } from '../proxy/workers.mjs';
 import { formatEmpiricalDotsTelegramSummary } from '../proxy/utils/empiricalDotsService.mjs';
 import { formatTwoPillarTelegramHtml } from '../proxy/utils/twoPillarQuantEngine.mjs';
 import {
@@ -626,4 +628,46 @@ test('Telegram bot audit regressions: zero leadBrokerDisplay crashes, honest Pre
   );
   assert.match(pillarsHtml, /DEFENSIVE CASH \(0%\)/);
   assert.match(pillarsHtml, /STANDBY — Cash Gate 0%/);
+});
+
+test('Pre-Open L2 Depth resolver, Cash Gate pre-open/pre-market guards, and streamlined /help menu', async () => {
+  process.env.SUPPRESS_TEST_ALERTS = 'true';
+  const nowMs = Date.parse('2026-12-24T05:05:00Z');
+  const mockDbFresh = {
+    prepare: () => ({
+      get: () => ({ total_bid_kitta: 18000, total_ask_kitta: 6000, updated_at: '2026-12-24T04:55:00Z' }),
+    }),
+  };
+  const freshDepth = await resolvePreOpenL2Depth('GBBL', { dbInstance: mockDbFresh, liveFetch: false, nowMs });
+  assert.equal(freshDepth.source, 'sqlite_cache');
+  assert.equal(freshDepth.bidVol, 18000);
+  assert.equal(freshDepth.askVol, 6000);
+  assert.equal(freshDepth.obir, '+0.50');
+  assert.equal(freshDepth.obirNum, 0.5);
+
+  const mockDbStale = {
+    prepare: () => ({
+      get: () => ({ total_bid_kitta: 18000, total_ask_kitta: 6000, updated_at: '2026-12-23T09:00:00Z' }),
+    }),
+  };
+  const staleDepth = await resolvePreOpenL2Depth('GBBL', { dbInstance: mockDbStale, liveFetch: false, nowMs });
+  assert.equal(staleDepth.obir, 'DEPTH_UNAVAILABLE');
+
+  const cashGatePreOpen = await sendTelegramPreOpenGate({
+    sessionDate: '2026-12-24', symbol: 'GBBL', indicativeOpen: 416, basePivot: 416, chaseCap: 426.4, gapPct: 0,
+    obir: '+0.50', bidVolume: 18000, askVolume: 6000, verdict: 'CASH_GATE', fastGate: { exposure: 0 },
+  });
+  assert.match(cashGatePreOpen.text, /HOLD CASH/);
+  assert.doesNotMatch(cashGatePreOpen.text, /GREEN LIGHT/);
+
+  const preMktCash = await sendTelegramPreMarketScan({
+    sessionDate: '2026-12-24', fastGate: { exposure: 0 },
+    candidates: [{ symbol: 'GBBL', ltp: 416, entryLow: 410, entryHigh: 418, chaseCap: 426, stopLoss: 380, target1: 450, target2: 490 }],
+  });
+  assert.match(preMktCash.text, /DEFENSIVE CASH \(0% FastGate\)/);
+  assert.match(preMktCash.text, /STANDBY WATCHLIST/);
+
+  const helpRes = await handleTelegramCommand('/help', { chatId: '12345' });
+  assert.match(helpRes.text, /Where to Invest &amp; Market Bounce/);
+  assert.match(helpRes.text, /Pro \/ Legacy Scanners/);
 });
