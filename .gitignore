@@ -117,6 +117,8 @@ qa/recordings/
 
 # Daily swing dispatch state (runtime-generated)
 proxy/data/daily_swing_dispatch_state.json
+proxy/data/last_known_macro.json
+proxy/data/live_fundamentals_cache.json
 
 # Automation lock/log files
 qa/logs/

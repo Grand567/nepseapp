@@ -1,0 +1,15 @@
+feature,mean_slope_bps_per_1sd,fm_tstat_nw,pct_days_positive,valid_days
+ticket_size_z,20.6,3.28,57.6,1081
+dist_from_60d_high,66.39,3.26,69.2,1081
+clean_accum_10d,29.67,3.06,60.0,1081
+sector_ret_20d,25.79,1.82,52.0,1081
+vcp_vol_tightness,8.95,1.07,57.0,1081
+asymmetry_5d,15.62,0.85,46.0,1081
+rs_20d,-0.31,-0.01,46.0,1081
+ret_5d,-5.55,-0.67,49.4,1081
+buyer_vwap_prem_5d,-4.48,-0.85,45.8,1081
+rvol_20d,-9.08,-1.17,45.9,1081
+log_turnover_20d,-39.9,-2.52,39.7,1081
+accum_persistence_10d,-24.31,-2.77,40.1,1081
+top1_whale_5d,-32.92,-3.22,43.7,1081
+broker_overlap_ratio,-21.12,-3.37,39.5,1081

@@ -1,0 +1,4 @@
+test_year,train_rows_purged,test_rows,test_rally_rate_%,oos_roc_auc
+2024,48616,49315,14.59,0.6
+2025,96340,49357,4.67,0.5318
+2026,145781,44009,1.64,0.514
