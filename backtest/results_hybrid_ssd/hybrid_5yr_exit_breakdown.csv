@@ -1,0 +1,27 @@
+variant,exit_reason,trades,avg_net_ret_pct,win_rate_pct,avg_sessions
+Flowchart_v2_Exact + exp_AlwaysIn_100,CORP_ACTION_SAFE_EXIT,5,2.95,60.0,7.4
+Flowchart_v2_Exact + exp_AlwaysIn_100,RATCHET_BE (+2.2%),84,0.89,88.1,9.9
+Flowchart_v2_Exact + exp_AlwaysIn_100,STOP_LOSS,605,-4.62,0.0,5.5
+Flowchart_v2_Exact + exp_AlwaysIn_100,T1_SPLIT_T2 (+15%),117,10.42,100.0,8.9
+Flowchart_v2_Exact + exp_AlwaysIn_100,T1_SPLIT_TIME,41,6.26,100.0,20.0
+Flowchart_v2_Exact + exp_AlwaysIn_100,T1_SPLIT_TRAIL,136,3.91,100.0,10.2
+Flowchart_v2_Exact + exp_AlwaysIn_100,TARGET_2 (+15%),18,13.57,100.0,3.9
+Flowchart_v2_Exact + exp_AlwaysIn_100,TIME_EXIT,66,0.19,57.6,20.0
+Flowchart_v2_Exact + exp_SmoothGate_MA50,CORP_ACTION_SAFE_EXIT,2,0.44,50.0,9.5
+Flowchart_v2_Exact + exp_SmoothGate_MA50,RATCHET_BE (+2.2%),48,0.9,85.4,9.7
+Flowchart_v2_Exact + exp_SmoothGate_MA50,STOP_LOSS,378,-4.61,0.0,5.7
+Flowchart_v2_Exact + exp_SmoothGate_MA50,T1_SPLIT_T2 (+15%),85,10.49,100.0,8.3
+Flowchart_v2_Exact + exp_SmoothGate_MA50,T1_SPLIT_TIME,27,6.48,100.0,20.0
+Flowchart_v2_Exact + exp_SmoothGate_MA50,T1_SPLIT_TRAIL,87,3.99,100.0,9.5
+Flowchart_v2_Exact + exp_SmoothGate_MA50,TARGET_2 (+15%),11,13.76,100.0,4.0
+Flowchart_v2_Exact + exp_SmoothGate_MA50,TIME_EXIT,28,-0.12,42.9,20.0
+Swing_Trail_Uncapped + exp_AlwaysIn_100,CORP_ACTION_SAFE_EXIT,5,0.41,40.0,14.8
+Swing_Trail_Uncapped + exp_AlwaysIn_100,STOP_LOSS,284,-7.02,0.0,9.1
+Swing_Trail_Uncapped + exp_AlwaysIn_100,T1_SPLIT_TIME,46,8.45,100.0,25.0
+Swing_Trail_Uncapped + exp_AlwaysIn_100,T1_SPLIT_TRAIL,227,6.76,100.0,11.8
+Swing_Trail_Uncapped + exp_AlwaysIn_100,TIME_EXIT,94,-0.81,35.1,25.0
+Swing_Trail_Uncapped + exp_SmoothGate_MA50,CORP_ACTION_SAFE_EXIT,2,6.99,50.0,13.0
+Swing_Trail_Uncapped + exp_SmoothGate_MA50,STOP_LOSS,163,-6.91,0.0,9.1
+Swing_Trail_Uncapped + exp_SmoothGate_MA50,T1_SPLIT_TIME,27,9.9,100.0,25.0
+Swing_Trail_Uncapped + exp_SmoothGate_MA50,T1_SPLIT_TRAIL,147,7.2,100.0,11.3
+Swing_Trail_Uncapped + exp_SmoothGate_MA50,TIME_EXIT,68,-1.02,29.4,25.0

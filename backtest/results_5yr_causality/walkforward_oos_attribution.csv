@@ -1,0 +1,15 @@
+feature,avg_std_coef,avg_perm_auc_drop,avg_oos_auc,test_years
+rvol_20d,0.2404,0.024,0.5486,3
+top1_whale_5d,-0.0816,0.02125,0.5486,3
+ticket_size_z,0.0534,0.00476,0.5486,3
+rs_20d,0.0387,0.00405,0.5486,3
+asymmetry_5d,0.1267,0.00276,0.5486,3
+clean_accum_10d,0.0405,0.00168,0.5486,3
+vcp_vol_tightness,-0.0338,0.00039,0.5486,3
+buyer_vwap_prem_5d,0.011,0.00035,0.5486,3
+accum_persistence_10d,0.0354,0.0001,0.5486,3
+ret_5d,0.0148,0.0001,0.5486,3
+dist_from_60d_high,0.1157,-4e-05,0.5486,3
+sector_ret_20d,-0.0306,-0.00081,0.5486,3
+log_turnover_20d,-0.2851,-0.00479,0.5486,3
+broker_overlap_ratio,-0.0486,-0.00837,0.5486,3

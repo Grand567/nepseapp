@@ -1,0 +1,14 @@
+variant,exit_mode,regime_gate,total_net_ret_%,cagr_%,ann_vol_%,daily_sharpe,max_dd_%,calmar,trades,net_win_rate_%,profit_factor,avg_win_%,avg_loss_%,realized_rr,avg_invested_exp_%,yr_2023_%,yr_2024_%,yr_2025_%,yr_2026_%
+Benchmark_EW_NEPSE,Index_Hold,AlwaysIn_100,-59.65,-21.54,17.89,-1.27,-64.73,-0.33,0,,,,,,100.0,-14.07,-17.23,-25.49,-23.86
+Fixed_20d_Hold + exp_AlwaysIn_100,Fixed_20d_Hold,exp_AlwaysIn_100,24.26,5.98,18.98,0.4,-35.88,0.17,445,44.9,1.13,8.74,-5.81,1.5,94.1,1.06,60.1,-7.41,-17.05
+Fixed_20d_Hold + exp_HardGate_MA50,Fixed_20d_Hold,exp_HardGate_MA50,71.64,15.53,16.79,0.94,-16.14,0.96,285,48.8,1.59,9.77,-5.21,1.88,59.6,20.74,56.89,-9.52,0.15
+Fixed_20d_Hold + exp_SmoothGate_MA50,Fixed_20d_Hold,exp_SmoothGate_MA50,43.68,10.17,17.28,0.65,-20.73,0.49,312,48.1,1.33,9.01,-5.61,1.61,66.5,15.03,41.68,-10.24,-1.78
+Fixed_20d_Hold + exp_FastGate_MA20,Fixed_20d_Hold,exp_FastGate_MA20,72.67,15.72,17.26,0.93,-17.12,0.92,325,48.3,1.54,9.77,-5.39,1.81,68.1,20.39,40.49,0.88,1.21
+Flowchart_v2_Exact + exp_AlwaysIn_100,Flowchart_v2_Exact,exp_AlwaysIn_100,-39.83,-12.7,16.14,-0.76,-47.16,-0.27,1072,39.8,0.85,5.67,-4.43,1.28,80.8,-3.28,8.7,-22.57,-26.09
+Flowchart_v2_Exact + exp_HardGate_MA50,Flowchart_v2_Exact,exp_HardGate_MA50,-16.66,-4.75,11.71,-0.36,-30.72,-0.15,606,39.4,0.9,6.24,-4.47,1.4,41.1,4.88,4.3,-10.76,-14.63
+Flowchart_v2_Exact + exp_SmoothGate_MA50,Flowchart_v2_Exact,exp_SmoothGate_MA50,-17.34,-4.96,11.89,-0.37,-33.34,-0.15,666,39.6,0.91,6.2,-4.41,1.41,48.7,6.19,8.55,-17.88,-12.68
+Flowchart_v2_Exact + exp_FastGate_MA20,Flowchart_v2_Exact,exp_FastGate_MA20,-13.59,-3.83,12.22,-0.26,-35.2,-0.11,652,41.0,0.93,6.07,-4.5,1.35,45.6,11.39,6.73,-10.97,-18.36
+Swing_Trail_Uncapped + exp_AlwaysIn_100,Swing_Trail_Uncapped,exp_AlwaysIn_100,-19.2,-5.54,16.23,-0.27,-41.09,-0.13,656,47.0,0.92,6.44,-6.12,1.05,84.4,-2.91,21.61,-20.65,-13.76
+Swing_Trail_Uncapped + exp_HardGate_MA50,Swing_Trail_Uncapped,exp_HardGate_MA50,10.14,2.62,11.57,0.28,-18.21,0.14,374,48.4,1.08,6.98,-5.87,1.19,47.2,1.66,19.68,-2.29,-7.35
+Swing_Trail_Uncapped + exp_SmoothGate_MA50,Swing_Trail_Uncapped,exp_SmoothGate_MA50,11.8,3.03,11.86,0.31,-18.53,0.16,407,47.9,1.08,7.07,-5.82,1.21,53.1,3.4,21.3,-2.41,-8.66
+Swing_Trail_Uncapped + exp_FastGate_MA20,Swing_Trail_Uncapped,exp_FastGate_MA20,7.01,1.83,12.14,0.21,-25.07,0.07,418,48.8,1.05,6.8,-5.95,1.14,53.6,0.79,25.43,-10.06,-5.89

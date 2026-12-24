@@ -1,0 +1,14 @@
+regime,observations,avg_fwd_net_ret_%,avg_fwd_excess_ret_%,rally_hit_rate_%
+Baseline (All Eligible Liquid Equities),206241,-0.76,1.59,7.19
+Price Structure Trend Only (Top 30%),31216,-0.08,2.19,6.86
+Low 5d Return + Tight Vol (Pullback Base Top 30%),38818,-1.32,1.16,6.45
+Relative Volume Surge Only (Top 30%),62128,-0.62,1.73,8.24
+Broker Accumulation Only (Top 30%),52510,-0.4,1.93,8.64
+Relative Strength Only (Top 30%),54923,-0.03,2.37,8.19
+Sector Momentum Only (Top 30%),60554,-0.42,1.94,8.01
+Non-Broker 3 Pillars (PriceTrend + Vol + RS >=70%),6347,0.07,2.39,8.11
+Non-Broker 4 Pillars (+ Sector >=70%),2421,-0.0,2.37,7.72
+ALL 5 Pillars (+ Broker >=70%),1093,0.7,2.95,8.78
+Archetype: Stealth Tight Base + Broker Accum (No Spike Yet),4975,-1.05,1.25,8.14
+Archetype: Broker Accum + Leading Sector + Tight Vol,6119,-0.36,1.77,8.66
+Trap Check: Chasing Hot 5d Spike (Top 20% ret_5d + Top 20% RVOL),17545,-0.38,2.05,10.2

@@ -1,0 +1,5 @@
+model,official_1yr_ic,ic_tstat_nw,official_top20_auc,d10_minus_d1_excess_%,d10_avg_net_ret_%,valid_days
+Old_Naive_RawRally_Logit,0.0093,0.28,0.4986,0.71,-2.02,229
+Solved_Stationary_Logit,0.0979,2.03,0.548,1.5,-1.57,229
+Solved_Purged_Ridge,0.1588,3.18,0.5338,2.74,-1.24,229
+Solved_ClosedForm_SupplyDemand,0.1927,3.6,0.5737,2.92,-0.91,229
