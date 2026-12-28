@@ -10,7 +10,6 @@
  */
 
 import { idbGet, idbSet } from './indexedDb.js';
-import { getProxyBase } from './proxyBase.js';
 
 const ALLOWED_ARCHIVES = new Set([
   'broker_matrix_latest',
@@ -30,10 +29,21 @@ function isNodeRuntime() {
 function resolveProxyBaseSafe() {
   if (typeof window === 'undefined') return 'http://127.0.0.1:5000';
   try {
-    const base = getProxyBase();
-    if (typeof base === 'string') return base.replace(/\/+$/, '');
+    const stored =
+      window.localStorage?.getItem('custom_proxy_base') ||
+      window.localStorage?.getItem('nepse_proxy_base') ||
+      window.localStorage?.getItem('proxy_base');
+    if (stored && /^https?:\/\//i.test(stored)) return stored.replace(/\/+$/, '');
   } catch (_) {}
-  return 'https://drabyashree-nepse-hub.onrender.com';
+  try {
+    const envBase = import.meta?.env?.VITE_PROXY_URL || import.meta?.env?.VITE_API_BASE_URL;
+    if (envBase && /^https?:\/\//i.test(envBase)) return String(envBase).replace(/\/+$/, '');
+  } catch (_) {}
+  try {
+    const h = window.location?.hostname || '';
+    if (h === 'localhost' || h === '127.0.0.1' || h === '0.0.0.0') return '';
+  } catch (_) {}
+  return 'https://drabyashree-nepse-cdn.shreeksuwal.workers.dev';
 }
 
 /**
