@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
   Bell, 
+  BellOff,
   X, 
   CheckCheck, 
   Trash2, 
@@ -77,7 +78,24 @@ export function NotificationCenterDrawer({
   const [diagnosticMsg, setDiagnosticMsg] = useState(null);
   const [adminKeyInput, setAdminKeyInput] = useState('');
   const [showAdminKeyInput, setShowAdminKeyInput] = useState(false);
+  const [muteBulkAlerts, setMuteBulkAlerts] = useState(() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage?.getItem('dravyashree_mute_bulk_alerts') === 'true';
+    } catch (_) {
+      return false;
+    }
+  });
   const diagnosticTimerRef = useRef(null);
+
+  const toggleMuteBulkAlerts = () => {
+    setMuteBulkAlerts((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage?.setItem('dravyashree_mute_bulk_alerts', next ? 'true' : 'false');
+      } catch (_) {}
+      return next;
+    });
+  };
 
   // Combine user symbols for portfolio/watchlist filtering
   const userTrackedSet = useMemo(() => {
@@ -134,9 +152,21 @@ export function NotificationCenterDrawer({
 
   if (!isOpen) return null;
 
-  // Filter items based on activeTab
+  // Filter items based on activeTab and Bulk Notification Mute preference (never mutes portfolio/watchlist or Pro signals)
+  const isMutedBulkItem = (item) => {
+    if (!muteBulkAlerts || !item) return false;
+    const sym = String(item.symbol || '').toUpperCase().trim();
+    if (sym && userTrackedSet.has(sym)) return false;
+    if (item.category === 'pro' || item.tier === 'pro' || item.type?.includes('SMART') || item.type?.includes('PROFIT') || item.type?.includes('STOP_LOSS')) {
+      return false;
+    }
+    return item.category === 'general' || GENERAL_NOTIFICATION_TYPES.has(item.type);
+  };
+
+  const mutedBulkCount = muteBulkAlerts ? notifications.filter(isMutedBulkItem).length : 0;
+
   const filteredNotifications = notifications.filter(item =>
-    matchesNotificationTab(item, activeTab, userTrackedSet)
+    !isMutedBulkItem(item) && matchesNotificationTab(item, activeTab, userTrackedSet)
   );
 
   const unreadCount = notifications.filter(n => !n.read).length;
@@ -326,6 +356,37 @@ export function NotificationCenterDrawer({
             {diagnosticMsg}
           </div>
         )}
+
+        {/* ── BULK NOTIFICATION MUTE CONTROL ── */}
+        <div className="mx-3 mt-2 p-2.5 rounded-xl bg-slate-900/70 border border-slate-800 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border ${muteBulkAlerts ? 'bg-amber-500/20 border-amber-500/40 text-amber-400' : 'bg-slate-800 border-slate-700 text-slate-400'}`}>
+              {muteBulkAlerts ? <BellOff className="w-3.5 h-3.5" /> : <Bell className="w-3.5 h-3.5" />}
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-white truncate">
+                Bulk Notification Mute
+                {muteBulkAlerts && mutedBulkCount > 0 && (
+                  <span className="ml-1.5 text-[10px] font-mono text-amber-400">({mutedBulkCount} muted)</span>
+                )}
+              </div>
+              <p className="text-[10px] text-slate-400 truncate">
+                Silence bulk dividend/news blasts; keep Watchlist &amp; Pro signals active
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={toggleMuteBulkAlerts}
+            className={`shrink-0 px-2.5 py-1 rounded-lg text-xs font-bold border transition-all ${
+              muteBulkAlerts
+                ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
+                : 'bg-white/5 border-white/10 text-slate-300 hover:text-white'
+            }`}
+          >
+            {muteBulkAlerts ? 'Muted' : 'Mute'}
+          </button>
+        </div>
 
         {/* ── TAB SELECTOR ── */}
         <div className="px-3 pt-3 flex items-center gap-1 border-b border-slate-800/80 bg-[#080d1a]/50">

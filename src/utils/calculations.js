@@ -22,18 +22,32 @@ export function formatSouthAsian(number) {
 }
 
 /**
- * Adjusts holdings after a Bonus Share distribution
+ * Adjusts holdings after a Bonus Share distribution.
+ * Computes both:
+ *   - newWacc (economic dilution cost basis: Rs. 0 added cash outlay)
+ *   - statutoryCdsWacc (Nepal IRD/CDSC MeroShare WACC: Rs. 100 par-value basis for CGT)
+ * Pass options.useCdsParValue = true to use statutory CDSC WACC as primary newWacc.
  * @param {number} units 
  * @param {number} wacc 
  * @param {number} bonusPercent 
+ * @param {{ useCdsParValue?: boolean, parValue?: number }} [options]
  */
-export function adjustForBonusShare(units, wacc, bonusPercent) {
+export function adjustForBonusShare(units, wacc, bonusPercent, options = {}) {
   const u = Number(units) || 0;
   const w = Number(wacc) || 0;
   const b = Number(bonusPercent) || 0;
-  const newUnits = u * (1 + (b / 100));
-  const newWacc = newUnits > 0 ? (u * w) / newUnits : w;
-  return { newUnits: Number(newUnits.toFixed(2)), newWacc: Number(newWacc.toFixed(2)) };
+  const parValue = Number(options?.parValue) || 100;
+  const bonusUnits = u * (b / 100);
+  const newUnits = u + bonusUnits;
+  const economicWacc = newUnits > 0 ? (u * w) / newUnits : w;
+  const statutoryCdsWacc = newUnits > 0 ? ((u * w) + (bonusUnits * parValue)) / newUnits : w;
+  const primaryWacc = options?.useCdsParValue ? statutoryCdsWacc : economicWacc;
+  return {
+    newUnits: Number(newUnits.toFixed(2)),
+    newWacc: Number(primaryWacc.toFixed(2)),
+    economicWacc: Number(economicWacc.toFixed(2)),
+    statutoryCdsWacc: Number(statutoryCdsWacc.toFixed(2)),
+  };
 }
 
 /**
@@ -614,17 +628,21 @@ export function calculateWacc(buyTransactions, corporateActions = []) {
   });
 
   // Apply corporate actions dynamically (bonus shares, right shares adjustments)
+  let statutoryTotalCost = totalCost;
   if (Array.isArray(corporateActions) && corporateActions.length > 0) {
     corporateActions.forEach(ca => {
       if (ca.type === 'bonus' && Number(ca.bonusPercent) > 0) {
         const bonusUnits = totalQty * (Number(ca.bonusPercent) / 100);
+        const parValue = Number(ca.parValue) || 100;
         totalQty += bonusUnits;
-        // Total cost basis remains identical; per-unit WACC dilutes
+        // Economic cost basis stays unchanged; Nepal CDSC/IRD statutory WACC adds Rs. 100 par value per bonus share
+        statutoryTotalCost += (bonusUnits * parValue);
       } else if (ca.type === 'right' && Number(ca.rightRatio) > 0) {
         const subPrice = Number(ca.subscriptionPrice) || 100;
         const rightUnits = totalQty * Number(ca.rightRatio);
         totalQty += rightUnits;
         totalCost += (rightUnits * subPrice); // Added cash subscription outlay
+        statutoryTotalCost += (rightUnits * subPrice);
       }
     });
   }
@@ -633,7 +651,9 @@ export function calculateWacc(buyTransactions, corporateActions = []) {
   return {
     totalQuantity: finalQty,
     totalCost: +totalCost.toFixed(2),
-    wacc: finalQty > 0 ? +(totalCost / finalQty).toFixed(2) : 0
+    statutoryTotalCost: +statutoryTotalCost.toFixed(2),
+    wacc: finalQty > 0 ? +(totalCost / finalQty).toFixed(2) : 0,
+    statutoryCdsWacc: finalQty > 0 ? +(statutoryTotalCost / finalQty).toFixed(2) : 0
   };
 }
 
@@ -1529,7 +1549,7 @@ export function calculateNepseStatutoryTrade({
     sellCommission,
     sellSebonFee,
     sellDpFee,
-    cgtRatePct: Number((cgtRate * 100).toFixed(1)),
+    cgtRatePct: Number((cgtRate * 100).toFixed(2)),
     cgtAmount,
     netReceivable,
     netProfit,

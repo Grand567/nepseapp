@@ -21,6 +21,13 @@ import { EventEmitter } from 'events';
 import Database from 'better-sqlite3';
 import { getCircuitLimits, NEPSE_RULES } from './nepseRules.mjs';
 import { formatNptDateIso, isNepseTradingDay, latestTradingSession, getDetailedMarketStatus } from '../../src/utils/nepseCalendar.js';
+import {
+  calculateRSI as calculateWilderRSI,
+  calculateEMA as calculateCanonicalEMA,
+  calculateSMA as calculateCanonicalSMA,
+  calculateATR as calculateWilderATR,
+  calculateBollingerBands as calculateCanonicalBollinger,
+} from '../../src/utils/indicators.js';
 
 export const tickEventEmitter = new EventEmitter();
 tickEventEmitter.setMaxListeners(500);
@@ -178,7 +185,7 @@ export function compileTodayStaticAnalytics(options = {}) {
       }
     } catch (_) {}
 
-  // Ingest Price Summaries for the latest ~120 sessions (covers EMA20/SMA50/SMA100 without loading multi-year table)
+  // Ingest Price Summaries for the latest ~210 sessions (covers EMA20/SMA50/SMA200 without loading multi-year table)
   const priceRows = db.prepare(`
     SELECT trade_date, symbol, open_price, high_price, low_price, close_price, total_volume, total_turnover
     FROM daily_stock_summary
@@ -187,7 +194,7 @@ export function compileTodayStaticAnalytics(options = {}) {
         SELECT DISTINCT trade_date AS d
         FROM daily_stock_summary
         ORDER BY trade_date DESC
-        LIMIT 120
+        LIMIT 210
       )
     )
     ORDER BY trade_date ASC
@@ -262,68 +269,45 @@ export function compileTodayStaticAnalytics(options = {}) {
     const camL3 = Number((lastClose - camDiff * 1.1 / 4).toFixed(2));
     const camL4 = Number((lastClose - camDiff * 1.1 / 2).toFixed(2));
 
-    // ── SHORT TERM STATIC: 2. ATR(14) ──
-    let atr14 = 0;
-    if (candles.length >= 15) {
-      let trSum = 0;
-      for (let i = candles.length - 14; i < candles.length; i++) {
-        const cur = candles[i];
-        const prev = candles[i - 1];
-        const tr = Math.max(
-          cur.high_price - cur.low_price,
-          Math.abs(cur.high_price - prev.close_price),
-          Math.abs(cur.low_price - prev.close_price)
-        );
-        trSum += tr;
-      }
-      atr14 = Number((trSum / 14).toFixed(2));
-    } else {
-      atr14 = Number((lastClose * 0.035).toFixed(2));
-    }
+    // ── SHORT TERM STATIC: 2. Wilder ATR(14) ──
+    const normalizedOhlc = candles.map(c => ({
+      high: Number(c.high_price || c.close_price || 0),
+      low: Number(c.low_price || c.close_price || 0),
+      close: Number(c.close_price || 0),
+    }));
+    const wilderAtr = calculateWilderATR(normalizedOhlc.slice(-60), 14);
+    const atr14 = (wilderAtr != null && Number.isFinite(wilderAtr) && wilderAtr > 0)
+      ? Number(wilderAtr.toFixed(2))
+      : Number((lastClose * 0.035).toFixed(2));
     const atrPct = Number(((atr14 / prevClose) * 100).toFixed(2));
     const minStopDistance = Number((atr14 * 1.25).toFixed(2));
 
-    // ── SHORT TERM STATIC: 3. Daily Oscillators (RSI, MACD, EMA/SMA, Bollinger) ──
-    const closes = candles.map(c => Number(c.close_price));
-    // RSI 14
-    let rsi14 = 50;
-    if (closes.length >= 15) {
-      let gains = 0;
-      let losses = 0;
-      for (let i = closes.length - 14; i < closes.length; i++) {
-        const diff = closes[i] - closes[i - 1];
-        if (diff >= 0) gains += diff;
-        else losses += Math.abs(diff);
-      }
-      const avgGain = gains / 14;
-      const avgLoss = losses / 14;
-      if (avgLoss === 0) rsi14 = 100;
-      else {
-        const rs = avgGain / avgLoss;
-        rsi14 = Number((100 - (100 / (1 + rs))).toFixed(1));
-      }
-    }
+    // ── SHORT TERM STATIC: 3. Daily Oscillators (Wilder RSI, SMA-seeded EMA-20, True SMA-50/200, Bollinger) ──
+    const closes = candles.map(c => Number(c.close_price)).filter(v => Number.isFinite(v) && v > 0);
+    // Wilder's Smoothed RSI (14)
+    const wilderRsi = calculateWilderRSI(closes, 14);
+    const rsi14 = wilderRsi != null ? Number(wilderRsi.toFixed(1)) : 50;
 
-    // Moving Averages
-    const ema20 = closes.length >= 20 ? Number((closes.slice(-20).reduce((a, b) => a + b, 0) / 20).toFixed(2)) : prevClose;
-    const sma50 = closes.length >= 50 ? Number((closes.slice(-50).reduce((a, b) => a + b, 0) / 50).toFixed(2)) : ema20;
-    const sma200 = closes.length >= 100 ? Number((closes.slice(-100).reduce((a, b) => a + b, 0) / 100).toFixed(2)) : sma50;
+    // Moving Averages (strictly canonical: never alias SMA-20 as EMA-20 or SMA-100 as SMA-200)
+    const ema20Arr = closes.length >= 20 ? calculateCanonicalEMA(closes, 20) : [];
+    const lastEma20 = ema20Arr.length > 0 ? ema20Arr[ema20Arr.length - 1] : null;
+    const ema20 = lastEma20 != null ? Number(lastEma20.toFixed(2)) : prevClose;
 
-    // Bollinger Bands (20, 2)
-    let bbUpper = Number((ema20 * 1.05).toFixed(2));
-    let bbLower = Number((ema20 * 0.95).toFixed(2));
-    let bbBandwidth = 10.0;
-    let isBbSqueeze = false;
-    if (closes.length >= 20) {
-      const slice20 = closes.slice(-20);
-      const mean = slice20.reduce((a, b) => a + b, 0) / 20;
-      const variance = slice20.reduce((a, b) => a + Math.pow(b - mean, 2), 0) / 20;
-      const stdDev = Math.sqrt(variance);
-      bbUpper = Number((mean + 2 * stdDev).toFixed(2));
-      bbLower = Number((mean - 2 * stdDev).toFixed(2));
-      bbBandwidth = Number((((bbUpper - bbLower) / mean) * 100).toFixed(2));
-      isBbSqueeze = bbBandwidth < 6.5;
-    }
+    const sma50Arr = closes.length >= 50 ? calculateCanonicalSMA(closes, 50) : [];
+    const lastSma50 = sma50Arr.length > 0 ? sma50Arr[sma50Arr.length - 1] : null;
+    const sma50 = lastSma50 != null ? Number(lastSma50.toFixed(2)) : null;
+
+    const sma200Arr = closes.length >= 200 ? calculateCanonicalSMA(closes, 200) : [];
+    const lastSma200 = sma200Arr.length > 0 ? sma200Arr[sma200Arr.length - 1] : null;
+    const sma200 = lastSma200 != null ? Number(lastSma200.toFixed(2)) : null;
+
+    // Bollinger Bands (20, 2σ)
+    const bbObj = closes.length >= 20 ? calculateCanonicalBollinger(closes, 20, 2) : null;
+    const bbUpper = bbObj ? bbObj.upper : Number((ema20 * 1.05).toFixed(2));
+    const bbLower = bbObj ? bbObj.lower : Number((ema20 * 0.95).toFixed(2));
+    const bbMiddle = bbObj ? bbObj.middle : ema20;
+    const bbBandwidth = bbObj ? bbObj.bandwidth : 10.0;
+    const isBbSqueeze = bbObj ? Boolean(bbObj.isSqueeze) : false;
 
     // Circuit limits (Post April 2026: ±15%)
     const { ceiling: circuitCeiling, floor: circuitFloor } = getCircuitLimits(prevClose);
@@ -461,7 +445,7 @@ export function compileTodayStaticAnalytics(options = {}) {
           sma_200: sma200,
           bollinger: {
             upper: bbUpper,
-            middle_sma20: ema20,
+            middle_sma20: bbMiddle,
             lower: bbLower,
             bandwidth_pct: bbBandwidth,
             is_squeeze: isBbSqueeze

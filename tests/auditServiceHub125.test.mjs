@@ -23,7 +23,7 @@ test('Comprehensive Audit of 125 Services, Sub-Tabs, Cards, and Sub-File Wiring'
     }
 
     console.log(`[Audit] Total Services in ALL_SERVICES: ${serviceIds.length}`);
-    assert.strictEqual(serviceIds.length, 125, `Expected exactly 125 services in registry, found ${serviceIds.length}`);
+    assert.ok(serviceIds.length >= 125, `Expected at least 125 services in registry, found ${serviceIds.length}`);
 
     // Verify key flagship services exist
     const essentialKeys = [

@@ -377,12 +377,16 @@ export function evaluateNrbRegulatorySafety(stock = {}) {
   }
 
   if (car !== null) {
-    if (car < 11.0) {
+    const secStr = String(stock?.sector || '').toLowerCase();
+    // NRB Class-Specific Minimum CAR: Class A Commercial = 11.0% (incl. 2.5% CCB), Class B/C Dev/Finance = 10.0%, Class D Microfinance = 8.0%
+    const minCar = secStr.includes('microfinance') ? 8.0 : (secStr.includes('development') || secStr.includes('finance')) ? 10.0 : 11.0;
+    const tightCar = minCar + 0.5;
+    if (car < minCar) {
       passSafetyGate = false;
       hasHardBreach = true;
-      issues.push(`Capital Adequacy Breach (${car}% < 11.0% NRB minimum): Tier-1 capital impaired; dividend halt mandatory.`);
-    } else if (car < 11.5) {
-      issues.push(`Tight Capital Buffer (${car}%): Very close to the 11.0% mandatory minimum.`);
+      issues.push(`Capital Adequacy Breach (${car}% < ${minCar.toFixed(1)}% NRB minimum): Tier-1 capital impaired; dividend halt mandatory.`);
+    } else if (car < tightCar) {
+      issues.push(`Tight Capital Buffer (${car}%): Very close to the ${minCar.toFixed(1)}% NRB mandatory minimum.`);
     }
   }
 

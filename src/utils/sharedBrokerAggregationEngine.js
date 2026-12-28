@@ -1000,6 +1000,7 @@ export function aggregateBrokerMicrostructure(params = {}) {
 
     orderFlowVeto = evaluateOrderFlowVeto({
       totalVolume,
+      bcr3BuyPct,
       scr3SellPct: scr3GrossSellPct,
       topSellers: sortedSellers,
       smartMoneyNetFlowPct: bcr3NetPct - scr3NetPct

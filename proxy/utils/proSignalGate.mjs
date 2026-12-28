@@ -149,3 +149,48 @@ export function gateDualTierRadarResponse(payload, { isPro = false } = {}) {
     upgradeMessage: 'Upgrade to Drabyashree Pro to unlock live Dual-Tier Sniper setups and entry/SL/TP levels.',
   };
 }
+
+/**
+ * Redacts GET /api/pro/broker-dominance/:symbol for Free tier.
+ * Ensures Free clients NEVER receive Top-5/Top-10 buyer/seller rankings,
+ * control percentages, or net-kitta dominance breakdowns over the wire.
+ */
+export function gateBrokerDominanceResponse(payload, { isPro = false } = {}) {
+  if (!payload || typeof payload !== 'object') return payload;
+  if (isPro) {
+    return { ...payload, tier: 'pro', gated: false, isLocked: false };
+  }
+  return {
+    success: payload.success !== false,
+    symbol: payload.symbol || payload.data?.symbol || null,
+    timeframe: payload.timeframe || payload.data?.timeframe || null,
+    tier: 'free',
+    gated: true,
+    isLocked: true,
+    proRequired: true,
+    data: null,
+    upgradeMessage: 'Upgrade to Drabyashree Pro to unlock Broker Dominance (Top 5 & Top 10 Net Kitta buyer vs. seller control across 1D, 3D, 1W, and 1M).',
+  };
+}
+
+/**
+ * Redacts GET /api/pro/technical-edge/:symbol for Free tier.
+ * Ensures Free clients NEVER receive breakout/trendline signals, S/R/Pivot/Fib
+ * levels, price-volume confirmation reads, or 3M annotated chart overlays over the wire.
+ */
+export function gateTechnicalEdgeResponse(payload, { isPro = false } = {}) {
+  if (!payload || typeof payload !== 'object') return payload;
+  if (isPro) {
+    return { ...payload, tier: 'pro', gated: false, isLocked: false };
+  }
+  return {
+    success: payload.success !== false,
+    symbol: payload.symbol || payload.data?.symbol || null,
+    tier: 'free',
+    gated: true,
+    isLocked: true,
+    proRequired: true,
+    data: null,
+    upgradeMessage: 'Upgrade to Drabyashree Pro to unlock Technical Edge (breakout, swing & trendline signals, S/R, pivots, Fibonacci, price-volume confirmation & 3M levels chart).',
+  };
+}

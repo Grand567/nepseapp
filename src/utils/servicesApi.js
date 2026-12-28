@@ -21,7 +21,7 @@ const _setCache = (key, data, ttlMs = 60000) => { _cache.set(key, { data, expire
 const _proxyFetch = async (path, options = {}, ttlMs = 60000, forceRefresh = false) => {
   const expectedSession = getExpectedSessionDate();
   const isVolatileMarketRoute = /broker|floorsheet|today-prices|market-summary|indices|intraday-graph|price-history|stock-detail|smart-money/i.test(path);
-  const isProSignalRoute = /\/api\/signals\/|\/api\/radar\/dual-tier|\/api\/swing\/dual-tier/i.test(path);
+  const isProSignalRoute = /\/api\/signals\/|\/api\/radar\/dual-tier|\/api\/swing\/dual-tier|\/api\/pro\//i.test(path);
   const deviceIdHeader = isProSignalRoute ? { 'x-device-id': getDeviceLicenseId() } : {};
   const rawKeyPath = options.cacheKey || path.replace(/([?&])refresh=true(&|$)/, (_, p1, p2) => (p2 ? p1 : '')).replace(/[?&]$/, '');
   const sessionSuffix = isVolatileMarketRoute && !rawKeyPath.includes('date=') ? `@${expectedSession}` : '';
@@ -672,6 +672,19 @@ export const fetchEmpiricalDotsTracker = async (forceRefresh = false) => {
     return apiRes;
   }
   return null;
+};
+
+export const fetchProBrokerDominance = async (symbol, timeframe = '1D', { metric = 'netKitta', forceRefresh = false } = {}) => {
+  const cleanSym = String(symbol || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!cleanSym) return null;
+  const qs = `timeframe=${encodeURIComponent(timeframe)}&metric=${encodeURIComponent(metric)}`;
+  return await _proxyFetch(`/api/pro/broker-dominance/${encodeURIComponent(cleanSym)}?${qs}`, {}, 60000, forceRefresh);
+};
+
+export const fetchProTechnicalEdge = async (symbol, { forceRefresh = false } = {}) => {
+  const cleanSym = String(symbol || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!cleanSym) return null;
+  return await _proxyFetch(`/api/pro/technical-edge/${encodeURIComponent(cleanSym)}`, {}, 120000, forceRefresh);
 };
 
 export const invalidateCache = (path) => { 
