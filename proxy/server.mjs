@@ -9975,6 +9975,47 @@ app.get('/api/signals/empirical-dots/:symbol', resolveSubscriptionTier, async (r
 });
 
 // ══════════════════════════════════════════════════════════════════════════════
+// COMPRESSED RUNTIME BROKER ARCHIVE SEEDS (Offloads ~21MB static JSON from Web/APK)
+// ══════════════════════════════════════════════════════════════════════════════
+const STATIC_SEED_ALLOWLIST = Object.freeze({
+  broker_matrix_latest: [
+    path.join(__dirname, 'data', 'broker_matrix_latest.json'),
+    path.resolve(__dirname, '..', 'src', 'data', 'broker_matrix_latest.json'),
+  ],
+  broker_matrices_historical: [
+    path.join(__dirname, 'data', 'broker_matrices_historical.json'),
+    path.resolve(__dirname, '..', 'src', 'data', 'broker_matrices_historical.json'),
+  ],
+  nepse_cumulative_broker_ledger: [
+    path.join(__dirname, 'data', 'nepse_cumulative_broker_ledger.json'),
+    path.resolve(__dirname, '..', 'src', 'data', 'nepse_cumulative_broker_ledger.json'),
+  ],
+  broker_holdings_alltime: [
+    path.join(__dirname, 'data', 'broker_holdings_alltime.json'),
+    path.resolve(__dirname, '..', 'src', 'data', 'broker_holdings_alltime.json'),
+  ],
+});
+
+app.get('/api/static-seed/:name', (req, res) => {
+  const key = String(req.params.name || '').trim();
+  const candidates = STATIC_SEED_ALLOWLIST[key];
+  if (!candidates) {
+    return res.status(404).json({ error: 'Unknown static seed archive' });
+  }
+  const targetPath = candidates.find((p) => fs.existsSync(p));
+  if (!targetPath) {
+    return res.status(404).json({ error: 'Seed archive not available on server' });
+  }
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  const stream = fs.createReadStream(targetPath);
+  stream.on('error', () => {
+    if (!res.headersSent) res.status(500).json({ error: 'Failed to stream seed archive' });
+  });
+  stream.pipe(res);
+});
+
+// ══════════════════════════════════════════════════════════════════════════════
 // PRO-GATED STOCK INTELLIGENCE: BROKER DOMINANCE & TECHNICAL EDGE (req.isPro)
 // ══════════════════════════════════════════════════════════════════════════════
 app.use(

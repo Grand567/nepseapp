@@ -8,36 +8,25 @@
 // across screeners, radar tabs, and dashboard scans.
 
 import { idbGet, idbSet } from './indexedDb.js';
-import latestBrokerMatrix from '../data/broker_matrix_latest.json' with { type: 'json' };
+import {
+  getLoadedBrokerMatrixLatest,
+  loadBrokerMatrixLatest,
+  loadCumulativeBrokerLedger,
+} from './brokerArchiveLoader.js';
 import latestFundamentals from '../data/nepse_fundamentals_latest.json' with { type: 'json' };
 let cumulativeBrokerLedger = null;
 let _cumLedgerPromise = null;
 
 /**
- * Lazily hydrates the cumulative multi-session broker ledger without bloating the initial app bundle.
+ * Lazily hydrates the cumulative multi-session broker ledger via runtime cache/API
+ * without bloating the Vite/APK bundle.
  */
 export async function ensureCumulativeBrokerLoaded() {
   if (cumulativeBrokerLedger) return cumulativeBrokerLedger;
   if (!_cumLedgerPromise) {
-    const isNodeRuntime = typeof window === 'undefined' && typeof process !== 'undefined' && Boolean(process.versions?.node);
-    const getBuiltin = isNodeRuntime ? globalThis.process?.getBuiltinModule : null;
-    _cumLedgerPromise = (typeof getBuiltin === 'function'
-      ? (async () => {
-          const fsPromises = getBuiltin('fs/promises');
-          const pathMod = getBuiltin('path');
-          const urlMod = getBuiltin('url');
-          const filePath = pathMod.resolve(
-            pathMod.dirname(urlMod.fileURLToPath(import.meta.url)),
-            '..',
-            'data',
-            'nepse_cumulative_broker_ledger.json'
-          );
-          const raw = await fsPromises.readFile(filePath, 'utf8');
-          return { default: JSON.parse(raw) };
-        })()
-      : import('../data/nepse_cumulative_broker_ledger.json'))
-      .then((mod) => {
-        cumulativeBrokerLedger = mod?.default || mod || {};
+    _cumLedgerPromise = loadCumulativeBrokerLedger()
+      .then((loaded) => {
+        cumulativeBrokerLedger = loaded || {};
         populateCumulativeBrokerCache(cumulativeBrokerLedger);
         return cumulativeBrokerLedger;
       })
@@ -247,9 +236,26 @@ export function buildPrecomputedBrokerMap(matrixData) {
   return result;
 }
 
-// Seed in-memory cache synchronously from the bundled verified matrix
-export const BUNDLED_BROKER_DATE = latestBrokerMatrix?.businessDate || '2026-11-02';
-export const bundledBrokerMap = buildPrecomputedBrokerMap(latestBrokerMatrix);
+// Seed in-memory cache synchronously in Node (tests) and lazily via IndexedDB/API in Browser/APK
+const _syncMatrix = getLoadedBrokerMatrixLatest();
+export let BUNDLED_BROKER_DATE = _syncMatrix?.businessDate || '2026-11-02';
+export const bundledBrokerMap = buildPrecomputedBrokerMap(_syncMatrix);
+
+function hydrateBrokerMapIntoCaches(matrixData) {
+  if (!matrixData) return;
+  if (matrixData.businessDate) BUNDLED_BROKER_DATE = matrixData.businessDate;
+  const built = buildPrecomputedBrokerMap(matrixData);
+  for (const [sym, analysis] of Object.entries(built)) {
+    bundledBrokerMap[sym] = analysis;
+    const symU = sym.toUpperCase();
+    if (!memBrokerCache.has(symU)) memBrokerCache.set(symU, analysis);
+    if (!memBrokerCache.has(`nepse_real_broker_${symU}_d1_latest__`)) {
+      memBrokerCache.set(`nepse_real_broker_${symU}_d1_latest__`, analysis);
+    }
+    memBrokerCache.set(`nepse_real_broker_${symU}_d1_${BUNDLED_BROKER_DATE}__`, analysis);
+    if (!brokerDataCache.has(symU)) brokerDataCache.set(symU, analysis);
+  }
+}
 
 for (const [sym, analysis] of Object.entries(bundledBrokerMap)) {
   const symU = sym.toUpperCase();
@@ -257,6 +263,10 @@ for (const [sym, analysis] of Object.entries(bundledBrokerMap)) {
   memBrokerCache.set(`nepse_real_broker_${symU}_d1_latest__`, analysis);
   memBrokerCache.set(`nepse_real_broker_${symU}_d1_${BUNDLED_BROKER_DATE}__`, analysis);
   brokerDataCache.set(symU, analysis);
+}
+
+if (!_syncMatrix && typeof window !== 'undefined') {
+  loadBrokerMatrixLatest().then(hydrateBrokerMapIntoCaches).catch(() => {});
 }
 
 // Storage key prefixes (v3 invalidates pre-fix Nov-Dec gapped WebView caches automatically)

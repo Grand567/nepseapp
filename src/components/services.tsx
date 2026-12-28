@@ -32,20 +32,8 @@ import { getHydroSeasonality, calculateMultiHorizonTargets, resolveDynamicStockR
 import { calculateStealthAccumulationScore, detectSyndicateCluster, getBrokerName, type SyndicateClusterAnalysis } from '../utils/accumulationDistributionEngine';
 import { sortNewsByNepseImpact, deduplicateNews, sortNews } from '../utils/newsImpactScorer';
 import sebonPipelineData from '../data/sebonPipelineData.json';
-let _latestBrokerMatrixCache: any = null;
-let _latestBrokerMatrixPromise: Promise<any> | null = null;
-async function loadLatestBrokerMatrixSeed(): Promise<any> {
-  if (_latestBrokerMatrixCache) return _latestBrokerMatrixCache;
-  if (!_latestBrokerMatrixPromise) {
-    _latestBrokerMatrixPromise = import('../data/broker_matrix_latest.json')
-      .then((m) => {
-        _latestBrokerMatrixCache = m?.default || m || null;
-        return _latestBrokerMatrixCache;
-      })
-      .catch(() => null);
-  }
-  return _latestBrokerMatrixPromise;
-}
+import { loadBrokerMatrixLatest } from '../utils/brokerArchiveLoader';
+const loadLatestBrokerMatrixSeed = () => loadBrokerMatrixLatest();
 import { isSessionPayloadFresh } from '../utils/sessionFreshness';
 import { DataTable, InfoBanner, Insight, NoData, SourceBar, Spinner, TableSkeleton, StatCard, TimeframeFilterBar, StockSearchSelect, type ColDef } from './ui';
 import BrokerSmartFlowTracker from './BrokerSmartFlowTracker';
