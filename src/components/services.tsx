@@ -6728,9 +6728,34 @@ export function TradeNotesTool() {
 
 export function AlertsTool() {
   const [alerts, setAlerts] = useLocal<any[]>('nepse_alerts_v1', []);
-  const [f, setF] = useState({ symbol: '', level: '', dir: 'above' });
+  const [f, setF] = useState({ symbol: '', level: '', dir: 'above', notifyTelegram: true, notifyPush: true });
   const [stocks, setStocks] = useState<EnrichedStock[]>([]);
-  useEffect(() => { loadNepseData().then(({ stocks }) => setStocks(stocks)); }, []);
+  const [tgMeta, setTgMeta] = useState<{ botUsername: string; configured: boolean; hasChatId: boolean }>({
+    botUsername: 'Drabyashreebot',
+    configured: false,
+    hasChatId: false,
+  });
+  const [syncMsg, setSyncMsg] = useState<string>('');
+  const [busyAction, setBusyAction] = useState<boolean>(false);
+
+  useEffect(() => {
+    loadNepseData().then(({ stocks }) => setStocks(stocks));
+    const base = getProxyBase();
+    fetch(`${base}/api/user-alerts`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((payload) => {
+        if (!payload?.success) return;
+        if (payload.telegram) setTgMeta(payload.telegram);
+        if (Array.isArray(payload.data) && payload.data.length > 0) {
+          setAlerts((prev) => {
+            const seen = new Set(payload.data.map((a: any) => String(a.id)));
+            const localOnly = (Array.isArray(prev) ? prev : []).filter((a: any) => !seen.has(String(a.id)));
+            return [...payload.data, ...localOnly];
+          });
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const needsThreshold = f.dir !== 'broker_buyer_control';
   const defaultPlaceholder =
@@ -6740,7 +6765,7 @@ export function AlertsTool() {
     f.dir === 'broker_buyer_control' ? 'Edge % (default 8)' :
     'Price level (Rs.)';
 
-  const handleAddAlert = () => {
+  const handleAddAlert = async () => {
     if (!f.symbol) return;
     const rawLvl = parseFloat(f.level);
     const lvl = Number.isFinite(rawLvl) && rawLvl > 0
@@ -6749,19 +6774,113 @@ export function AlertsTool() {
       : f.dir === 'near_support' ? 3.5
       : NaN;
     if (!Number.isFinite(lvl) || lvl <= 0) return;
-    setAlerts([{ id: Date.now(), ...f, level: lvl }, ...alerts]);
+
+    const newRule = { id: String(Date.now()), ...f, level: lvl };
+    setAlerts([newRule, ...alerts]);
     setF({ ...f, level: '' });
+
+    try {
+      const base = getProxyBase();
+      const resp = await fetch(`${base}/api/user-alerts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newRule),
+      });
+      if (resp.ok) {
+        setSyncMsg(`Synced ${newRule.symbol} rule to @${tgMeta.botUsername} & Android Push.`);
+      }
+    } catch (_) {}
+  };
+
+  const handleRemoveAlert = async (id: string) => {
+    setAlerts(alerts.filter((x) => String(x.id) !== String(id)));
+    try {
+      const base = getProxyBase();
+      await fetch(`${base}/api/user-alerts/${encodeURIComponent(String(id))}`, { method: 'DELETE' });
+    } catch (_) {}
+  };
+
+  const handleTestTelegram = async () => {
+    setBusyAction(true);
+    setSyncMsg('');
+    try {
+      const base = getProxyBase();
+      const resp = await fetch(`${base}/api/user-alerts/test-telegram`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const json = await resp.json();
+      setSyncMsg(json?.message || (resp.ok ? `Sent test message via @${tgMeta.botUsername}.` : 'Telegram test failed.'));
+    } catch (e: any) {
+      setSyncMsg(`Telegram test error: ${e?.message || 'Proxy offline'}`);
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleEvaluateNow = async () => {
+    setBusyAction(true);
+    setSyncMsg('');
+    try {
+      const base = getProxyBase();
+      const resp = await fetch(`${base}/api/user-alerts/evaluate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ force: true }),
+      });
+      const json = await resp.json();
+      if (json?.success) {
+        setSyncMsg(`Scanned ${json.evaluated} rule(s): ${json.triggered?.length || 0} triggered · Telegram sent: ${json.dispatchedTelegram} · Push sent: ${json.dispatchedPush}`);
+      } else {
+        setSyncMsg(json?.error || 'Could not evaluate rules.');
+      }
+    } catch (e: any) {
+      setSyncMsg(`Scan error: ${e?.message || 'Proxy offline'}`);
+    } finally {
+      setBusyAction(false);
+    }
   };
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-3 bg-slate-900/60 p-3.5 rounded-2xl border border-slate-800">
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900/60 p-3.5 rounded-2xl border border-slate-800">
         <div>
           <h3 className="text-base font-bold text-white tracking-wide">Smart Price, RSI, Support &amp; Broker Alerts</h3>
-          <p className="text-xs text-slate-400">Trigger rules evaluated live against NEPSE LTP, Wilder RSI(14), Support Floors, and Broker Dominance.</p>
+          <p className="text-xs text-slate-400">
+            Synced to background NEPSE scanner — dispatches via <strong>@{tgMeta.botUsername}</strong> Telegram &amp; Android Push even when the app is closed.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={busyAction}
+            onClick={handleTestTelegram}
+            className="cursor-pointer rounded-lg border border-sky-500/35 bg-sky-500/15 px-3 py-1.5 text-[11px] font-bold text-sky-300 hover:bg-sky-500/25 disabled:opacity-50"
+          >
+            Test @{tgMeta.botUsername}
+          </button>
+          <button
+            type="button"
+            disabled={busyAction || alerts.length === 0}
+            onClick={handleEvaluateNow}
+            className="cursor-pointer rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-3 py-1.5 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
+          >
+            Scan &amp; Push Now
+          </button>
         </div>
       </div>
-      <InfoBanner type="success"><Bell size={13} className="mr-1 inline" /> Alerts support Price levels, RSI Oversold/Overbought, Support Proximity, and Broker Dominance buyer flips.</InfoBanner>
+
+      <InfoBanner type="success">
+        <Bell size={13} className="mr-1 inline" /> Background sync active ({tgMeta.configured ? `@${tgMeta.botUsername} online` : 'local mode'}) · Mon–Fri 11:00 AM–3:00 PM NPT · 90m anti-spam cooldown per rule.
+      </InfoBanner>
+
+      {syncMsg && (
+        <div className="rounded-xl border border-sky-500/30 bg-sky-950/30 px-3.5 py-2 text-xs text-sky-200 font-medium">
+          {syncMsg}
+        </div>
+      )}
+
       <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-4 items-end">
         <div>
           <label className="mb-1 block text-[11px] font-semibold text-slate-400">Stock Symbol</label>
@@ -6784,7 +6903,7 @@ export function AlertsTool() {
           </label>
           <input type="number" placeholder={defaultPlaceholder} value={f.level} onChange={(e) => setF({ ...f, level: e.target.value })} className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-xs text-white placeholder:text-slate-500" />
         </div>
-        <button onClick={handleAddAlert} disabled={!f.symbol || (needsThreshold && !f.level)} className="cursor-pointer rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-blue-700 h-[38px] disabled:opacity-50">+ Add Alert</button>
+        <button onClick={handleAddAlert} disabled={!f.symbol || (needsThreshold && !f.level)} className="cursor-pointer rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-blue-700 h-[38px] disabled:opacity-50">+ Add &amp; Sync Alert</button>
       </div>
       {alerts.length === 0 ? <NoData message="No alerts set." /> : (
         <div className="grid gap-2">
@@ -6799,7 +6918,7 @@ export function AlertsTool() {
                   <span className="ml-2 text-xs font-mono text-slate-400">({res.currentText})</span>
                   {res.triggered && <span className="ml-2 rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white">TRIGGERED</span>}
                 </div>
-                <button onClick={() => setAlerts(alerts.filter((x) => x.id !== al.id))} className="cursor-pointer text-xs font-bold text-red-400 shrink-0">Remove</button>
+                <button onClick={() => handleRemoveAlert(al.id)} className="cursor-pointer text-xs font-bold text-red-400 shrink-0">Remove</button>
               </div>
             );
           })}

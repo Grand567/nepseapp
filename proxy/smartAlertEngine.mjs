@@ -59,6 +59,7 @@ import {
 import { auditAntiDematDumpGuard, db as sqliteDb } from './db/ledgerStore.js';
 import { pool, query, ensurePushTokensTable } from './db.mjs';
 import { uploadSystemJsonToR2, downloadSystemJsonFromR2 } from './utils/cloudFloorsheetVault.mjs';
+import { evaluateAndDispatchUserSmartAlerts } from './utils/userSmartAlertsStore.mjs';
 
 export {
   evaluateInstitutionalAlert,
@@ -1729,6 +1730,18 @@ export async function runMarketAlertScanCycle({
     if (!Array.isArray(stocks) || stocks.length === 0) {
       isScannerRunning = false;
       return;
+    }
+
+    // ── 0A. EVALUATE USER-DEFINED SMART SIGNAL ALERTS (Price, RSI, Support, Broker Dominance -> @Drabyashreebot + Push) ──
+    try {
+      const isTestEnvUser = process.env.NODE_ENV === 'test' || process.env.SUPPRESS_TEST_ALERTS === 'true';
+      const allowUserTg = !isTestEnvUser || process.env.TEST_LIVE_TELEGRAM === 'true';
+      await evaluateAndDispatchUserSmartAlerts(stocks, {
+        sendTelegramFn: allowUserTg ? sendTelegramMessage : null,
+        dispatchPushFn: allowUserTg ? dispatchFcmNotification : null,
+      });
+    } catch (userAlertErr) {
+      console.warn('[SmartAlertEngine] User smart alerts dispatch notice:', userAlertErr?.message || userAlertErr);
     }
 
     // ── 0. EVALUATE ACTIVE POSITIONS FOR STOP-LOSS BREACH & TARGET PROFIT ──
