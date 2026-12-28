@@ -8,6 +8,7 @@ import { loadNepseData, fetchPriceHistory } from '../utils/liveData';
 import { runBacktest, runOHLCVBacktest } from '../utils/backtest';
 import { calculateRSI, calculateEMA } from '../utils/indicators';
 import { resolveDynamicStockRSI, resolveDynamicStockEMAs, resolveDynamicStockCandles } from '../utils/quantEngine';
+import { evaluateCustomStrategyRule } from '../utils/scannerEvaluators';
 import { StatCard, InfoBanner, Insight, Spinner, StockSearchSelect } from './ui';
 
 interface StrategyDef {
@@ -154,10 +155,21 @@ const HORIZON_OPTIONS = [
   { label: 'ALL (500D)', days: 500 },
 ];
 
-export function StrategyLabService() {
+export function StrategyLabService({ onSelectStock }: { onSelectStock?: (s: any) => void } = {}) {
   const [stocks, setStocks] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedStrategyId, setSelectedStrategyId] = useState('rsi_reversal');
+  const [showCustomBuilder, setShowCustomBuilder] = useState(false);
+  const [customRules, setCustomRules] = useState({
+    sector: 'ALL',
+    rsiMin: '',
+    rsiMax: '65',
+    peMax: '25',
+    epsMin: '12',
+    rvolMin: '1.1',
+    bcr3Min: '',
+    aboveEma20: true,
+  });
   const [targetSymbol, setTargetSymbol] = useState('NABIL');
   const [horizonDays, setHorizonDays] = useState(365);
   const [stopLossPct, setStopLossPct] = useState(5.0);
@@ -251,35 +263,41 @@ export function StrategyLabService() {
     executeRealBacktest(targetSymbol, horizonDays, selectedStrategyId);
   }, [targetSymbol, horizonDays, selectedStrategyId, stopLossPct, targetProfitPct, executeRealBacktest]);
 
-  // Compute effective telemetry metrics: real empirical backtest if trades exist, else calibrated benchmark
+  // Compute honest empirical telemetry metrics: NEVER fake preset benchmark win rates when 0 trades fired
+  const hasEmpiricalTrades = Boolean(displayResult && displayResult.totalTrades > 0);
   const effectiveWinRate = useMemo(() => {
-    if (displayResult && displayResult.totalTrades > 0) {
-      return displayResult.winRate;
-    }
-    return activeStrategy.benchmarkWinRate;
-  }, [displayResult, activeStrategy]);
+    if (hasEmpiricalTrades) return displayResult.winRate;
+    return 0;
+  }, [displayResult, hasEmpiricalTrades]);
 
   const effectiveDrawdown = useMemo(() => {
     if (displayResult && displayResult.maxDrawdownPct != null) {
       return displayResult.maxDrawdownPct;
     }
-    return activeStrategy.benchmarkMaxDrawdown;
-  }, [displayResult, activeStrategy]);
+    return 0;
+  }, [displayResult]);
 
   const effectiveReturn = useMemo(() => {
     if (displayResult && displayResult.returnPct != null) {
       return displayResult.returnPct;
     }
-    return activeStrategy.benchmarkProfitFactor * 10;
-  }, [displayResult, activeStrategy]);
+    return 0;
+  }, [displayResult]);
 
-  // Adjusted expectancy formula: (WinRate * Target) - (LossRate * StopLoss)
+  // Realized expectancy formula using actual avgWinPct / avgLossPct when available (fallback to SL/TP only if unavailable)
   const expectancy = useMemo(() => {
+    if (!hasEmpiricalTrades) return '0.00';
     const w = effectiveWinRate / 100;
     const l = 1 - w;
-    const exp = (w * targetProfitPct) - (l * stopLossPct);
+    const realizedWin = displayResult?.avgWinPct != null && Number.isFinite(Number(displayResult.avgWinPct))
+      ? Math.abs(Number(displayResult.avgWinPct))
+      : targetProfitPct;
+    const realizedLoss = displayResult?.avgLossPct != null && Number.isFinite(Number(displayResult.avgLossPct))
+      ? Math.abs(Number(displayResult.avgLossPct))
+      : stopLossPct;
+    const exp = (w * realizedWin) - (l * realizedLoss);
     return exp.toFixed(2);
-  }, [effectiveWinRate, targetProfitPct, stopLossPct]);
+  }, [hasEmpiricalTrades, effectiveWinRate, displayResult, targetProfitPct, stopLossPct]);
 
   if (loading) return <Spinner text="Loading Strategy Lab Backtesting Engine…" />;
 
@@ -303,12 +321,22 @@ export function StrategyLabService() {
 
         {/* Strategy Buttons */}
         <div className="flex items-center gap-1.5 bg-slate-950/60 p-1 rounded-xl border border-slate-800 overflow-x-auto">
+          <button
+            type="button"
+            onClick={() => setShowCustomBuilder((v) => !v)}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap cursor-pointer inline-flex items-center gap-1 ${
+              showCustomBuilder ? 'bg-emerald-600 text-white shadow' : 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/20'
+            }`}
+          >
+            <Sliders className="w-3.5 h-3.5" />
+            <span>Custom Rule Builder</span>
+          </button>
           {STRATEGIES.map((st) => (
             <button
               key={st.id}
-              onClick={() => setSelectedStrategyId(st.id)}
+              onClick={() => { setShowCustomBuilder(false); setSelectedStrategyId(st.id); }}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap cursor-pointer ${
-                selectedStrategyId === st.id ? 'bg-blue-600 text-white shadow' : 'text-slate-400 hover:text-white'
+                !showCustomBuilder && selectedStrategyId === st.id ? 'bg-blue-600 text-white shadow' : 'text-slate-400 hover:text-white'
               }`}
             >
               {st.name}
@@ -316,6 +344,165 @@ export function StrategyLabService() {
           ))}
         </div>
       </div>
+
+      {/* Custom Rule Strategy Builder Panel */}
+      {showCustomBuilder && (() => {
+        const matchedCustom = (stocks || [])
+          .filter((s) => evaluateCustomStrategyRule(s, customRules))
+          .sort((a, b) => (Number(b.volumeSurgeRatio || 1) * Math.max(1, Number(b.pChange || 0) + 5)) - (Number(a.volumeSurgeRatio || 1) * Math.max(1, Number(a.pChange || 0) + 5)))
+          .slice(0, 30);
+
+        return (
+          <div className="rounded-2xl border border-emerald-500/30 bg-[#0d1520] p-4 space-y-3">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <div>
+                <h4 className="text-sm font-black text-emerald-300 flex items-center gap-1.5">
+                  <Sliders className="w-4 h-4" /> Drabyashree Custom Rule Strategy Builder
+                </h4>
+                <p className="text-xs text-slate-400">
+                  Combine technical, fundamental, and smart-money conditions to screen all {stocks.length} NEPSE stocks instantly.
+                </p>
+              </div>
+              <span className="text-xs font-extrabold px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300">
+                {matchedCustom.length} Matches
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+              <label className="space-y-1">
+                <span className="text-slate-400 font-bold">Sector</span>
+                <select
+                  value={customRules.sector}
+                  onChange={(e) => setCustomRules((r) => ({ ...r, sector: e.target.value }))}
+                  className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-white"
+                >
+                  <option value="ALL">All Sectors</option>
+                  <option value="Commercial">Commercial Banks</option>
+                  <option value="Development">Development Banks</option>
+                  <option value="Hydro">Hydropower</option>
+                  <option value="Microfinance">Microfinance</option>
+                  <option value="Insurance">Insurance</option>
+                  <option value="Finance">Finance</option>
+                  <option value="Manufacturing">Manufacturing</option>
+                  <option value="Hotels">Hotels &amp; Tourism</option>
+                </select>
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-slate-400 font-bold">RSI Min / Max</span>
+                <div className="flex gap-1.5">
+                  <input
+                    type="number"
+                    placeholder="Min"
+                    value={customRules.rsiMin}
+                    onChange={(e) => setCustomRules((r) => ({ ...r, rsiMin: e.target.value }))}
+                    className="w-1/2 rounded-lg bg-slate-950 border border-slate-700 px-2 py-1.5 text-white"
+                  />
+                  <input
+                    type="number"
+                    placeholder="Max"
+                    value={customRules.rsiMax}
+                    onChange={(e) => setCustomRules((r) => ({ ...r, rsiMax: e.target.value }))}
+                    className="w-1/2 rounded-lg bg-slate-950 border border-slate-700 px-2 py-1.5 text-white"
+                  />
+                </div>
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-slate-400 font-bold">Max P/E &amp; Min EPS</span>
+                <div className="flex gap-1.5">
+                  <input
+                    type="number"
+                    placeholder="P/E ≤"
+                    value={customRules.peMax}
+                    onChange={(e) => setCustomRules((r) => ({ ...r, peMax: e.target.value }))}
+                    className="w-1/2 rounded-lg bg-slate-950 border border-slate-700 px-2 py-1.5 text-white"
+                  />
+                  <input
+                    type="number"
+                    placeholder="EPS ≥"
+                    value={customRules.epsMin}
+                    onChange={(e) => setCustomRules((r) => ({ ...r, epsMin: e.target.value }))}
+                    className="w-1/2 rounded-lg bg-slate-950 border border-slate-700 px-2 py-1.5 text-white"
+                  />
+                </div>
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-slate-400 font-bold">Min RVOL &amp; BCR3 %</span>
+                <div className="flex gap-1.5">
+                  <input
+                    type="number"
+                    step="0.1"
+                    placeholder="RVOL"
+                    value={customRules.rvolMin}
+                    onChange={(e) => setCustomRules((r) => ({ ...r, rvolMin: e.target.value }))}
+                    className="w-1/2 rounded-lg bg-slate-950 border border-slate-700 px-2 py-1.5 text-white"
+                  />
+                  <input
+                    type="number"
+                    placeholder="BCR3%"
+                    value={customRules.bcr3Min}
+                    onChange={(e) => setCustomRules((r) => ({ ...r, bcr3Min: e.target.value }))}
+                    className="w-1/2 rounded-lg bg-slate-950 border border-slate-700 px-2 py-1.5 text-white"
+                  />
+                </div>
+              </label>
+            </div>
+
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={customRules.aboveEma20}
+                  onChange={(e) => setCustomRules((r) => ({ ...r, aboveEma20: e.target.checked }))}
+                  className="rounded border-slate-700"
+                />
+                <span>Require Price Above EMA-20</span>
+              </label>
+              <button
+                type="button"
+                onClick={() => setCustomRules({ sector: 'ALL', rsiMin: '', rsiMax: '', peMax: '', epsMin: '', rvolMin: '', bcr3Min: '', aboveEma20: false })}
+                className="text-xs font-bold text-slate-400 hover:text-white"
+              >
+                Reset Filters
+              </button>
+            </div>
+
+            {matchedCustom.length === 0 ? (
+              <div className="rounded-xl bg-slate-950/60 border border-slate-800 p-5 text-center text-xs text-slate-400">
+                No NEPSE equities currently satisfy all combined rules. Try relaxing one constraint.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-72 overflow-y-auto pr-1">
+                {matchedCustom.map((st) => (
+                  <div
+                    key={st.symbol}
+                    onClick={() => {
+                      setTargetSymbol(st.symbol);
+                      onSelectStock?.(st);
+                    }}
+                    className="rounded-xl border border-slate-800 bg-slate-900/80 hover:border-emerald-500/40 p-2.5 cursor-pointer flex items-center justify-between gap-2"
+                  >
+                    <div>
+                      <div className="text-xs font-black text-white">{st.symbol}</div>
+                      <div className="text-[10px] text-slate-400">
+                        RSI {st.rsi != null ? Number(st.rsi).toFixed(0) : '—'} · P/E {st.pe ? Number(st.pe).toFixed(1) : '—'} · RVOL {Number(st.volumeSurgeRatio || 1).toFixed(1)}×
+                      </div>
+                    </div>
+                    <div className="text-right font-mono">
+                      <div className="text-xs font-bold text-white">Rs. {Number(st.ltp || 0).toFixed(1)}</div>
+                      <div className={`text-[11px] font-bold ${(st.pChange || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {(st.pChange || 0) >= 0 ? '+' : ''}{Number(st.pChange || 0).toFixed(2)}%
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Target Security & Historical Horizon Controller */}
       <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-3.5 space-y-3">

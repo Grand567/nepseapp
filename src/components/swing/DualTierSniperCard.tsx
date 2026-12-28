@@ -191,10 +191,10 @@ export default function DualTierSniperCard({ onSelectStock, onOpenScreener }: Du
               <Crosshair size={11} /> EOD Dual-Tier Sniper Desk
             </span>
             <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300 border border-emerald-500/30">
-              Tier-1: 87.5% WR (6.68x PF)
+              Tier-1: 87.5% WR (n=8, 6.68x PF)
             </span>
             <span className="rounded-md bg-cyan-500/15 px-2 py-0.5 text-[10px] font-bold text-cyan-300 border border-cyan-500/30">
-              Combined Dual-Tier: 75.0% WR (4.71x PF)
+              Combined Dual-Tier: 75.0% WR (n=12, 4.71x PF)
             </span>
             <span
               className={`rounded-md px-2 py-0.5 text-[10px] font-bold border ${

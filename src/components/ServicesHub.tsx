@@ -23,6 +23,8 @@ import {
   ExternalLink, AlertTriangle,
 } from 'lucide-react';
 const NepseAgentDashboard = retryableLazy(() => import('./NepseAgentDashboard')) as unknown as ComponentType<any>;
+const MultiStockCompareService = retryableLazy(() => import('./MultiStockCompareService')) as unknown as ComponentType<any>;
+const PortfolioTaxXRayService = retryableLazy(() => import('./PortfolioTaxXRayService')) as unknown as ComponentType<any>;
 const AlgorithmicSignalTrackRecord = retryableLazy(() => import('./AlgorithmicSignalTrackRecord').then(m => ({ default: m.AlgorithmicSignalTrackRecord }))) as unknown as ComponentType<any>;
 import { FloorsheetServiceTab } from './FloorsheetServiceTab';
 import type { LucideIcon } from 'lucide-react';
@@ -80,8 +82,31 @@ import {
   GdpVsNepseMacroService
 } from './ShareHubScannersSuite';
 import ProGate from './ProGate';
-import { fetchMarketWideBrokerSummaryMap, fetchAvailableTradingDates, fetchLiveMarketData } from '../utils/liveData';
+import SectorWiseADService from './SectorWiseADService';
+import { fetchMarketWideBrokerSummaryMap, fetchAvailableTradingDates, fetchLiveMarketData, getCachedRealPriceHistory } from '../utils/liveData';
+import {
+  evaluateBollingerScan,
+  evaluateEmaSmaCross,
+  evaluateDowSignal,
+  evaluateSupportSetup,
+  evaluateConsolidation,
+  evaluateNextBreakout,
+  evaluateTrendlineBreakout,
+  evaluateStrongTrend,
+  evaluatePriceVolumeConfirm,
+  evaluateSupportResistanceLevels,
+  evaluateSipQuality,
+  evaluateReversalSetup,
+  evaluateParallelChannel,
+  evaluateVolumeSpread,
+} from '../utils/scannerEvaluators';
 import CapitalRiskSimulatorView from './CapitalRiskSimulatorView';
+
+const getCachedCandlesFor = (s: any) => {
+  const sym = String(s?.symbol || '').toUpperCase().trim();
+  if (Array.isArray(s?.history) && s.history.length >= 10) return s.history;
+  return sym ? getCachedRealPriceHistory(sym) : null;
+};
 
 export const PRO_SERVICE_IDS = new Set<string>([
   'broker-smart-flow',
@@ -248,8 +273,8 @@ interface ServiceDef { id: string; name: string; icon: LucideIcon; color: string
 const ALL_SERVICES: ServiceDef[] = [
   // ── 1. Flagship Analytical Suites (15 Tools) ──
   { id: 'swing-trade-selector',       name: '🎯 Short-Term Swing Selector & Edge Validator', icon: Target,             color: 'rose',    cat: 'flagship', star: true },
-  { id: 'master-100-profit',          name: '👑 Master Guide: 100% Profit Engine',          icon: Crown,              color: 'emerald', cat: 'flagship', star: true },
-  { id: 'multibagger-hunter',         name: '🎯 100% Hunter — 8-Gate Multibagger Screener', icon: Target,             color: 'rose',    cat: 'flagship', star: true },
+  { id: 'master-100-profit',          name: '👑 Master Quantitative Alpha Engine',          icon: Crown,              color: 'emerald', cat: 'flagship', star: true },
+  { id: 'multibagger-hunter',         name: '🎯 8-Gate Multibagger Hunter Screener',        icon: Target,             color: 'rose',    cat: 'flagship', star: true },
   { id: 'minervini-leaderboard',      name: '🏆 Minervini Stage 2 Leader Board + OAMI',     icon: Award,              color: 'purple',  cat: 'flagship', star: true },
   { id: 'daily-prime-pick',           name: 'Daily Prime Breakout & Buy-Zone Pick',          icon: Flame,              color: 'emerald', cat: 'flagship', star: true },
   { id: 'short-term-profit-plan',     name: '1–2W Short-Term Profit Plan',                  icon: Zap,                color: 'yellow',  cat: 'flagship', star: true },
@@ -282,6 +307,7 @@ const ALL_SERVICES: ServiceDef[] = [
   { id: 'broker-heatmap',             name: 'Broker Network Heatmap',                       icon: LayoutGrid,         color: 'purple',  cat: 'smart-money', star: true },
   { id: 'broker-favourites',          name: 'Broker Historical Favourites',                 icon: Heart,              color: 'pink',    cat: 'smart-money', star: true },
   { id: 'broker-flow',                name: 'Institutional Broker Flow Telemetry',          icon: Activity,           color: 'blue',    cat: 'smart-money', star: true },
+  { id: 'sector-wise-ad',             name: 'Sector-Wise Accumulation / Distribution',      icon: Layers,             color: 'emerald', cat: 'smart-money', star: true },
 
   // ── 3. Trading & Technical Setups (35 Tools) ──
   { id: 'candlestick-patterns',       name: '28 Candlestick Patterns Scanner',              icon: Compass,            color: 'pink',    cat: 'trading', star: true },
@@ -319,6 +345,7 @@ const ALL_SERVICES: ServiceDef[] = [
   { id: 'parallel-channel',           name: 'Regression & Parallel Channel Scanner',        icon: Layers,             color: 'teal',    cat: 'trading', star: true },
   { id: 'trend-continuation',         name: 'Trend Continuation (Flags & Pennants)',        icon: TrendingUp,         color: 'emerald', cat: 'trading', star: true },
   { id: 'strong-trend',               name: 'Strong Directional Trend Leaders',             icon: Flame,              color: 'orange',  cat: 'trading', star: true },
+  { id: 'reversal-scanner',           name: 'Bullish Reversal & Oversold Bounce Scanner',   icon: TrendingUp,         color: 'emerald', cat: 'trading', star: true },
   { id: 'advanced-charts',            name: 'Interactive TradingView Charting Engine',      icon: BarChart3,          color: 'cyan',    cat: 'trading', star: true },
 
   // ── 4. Valuation & Fundamental Picks (16 Tools) ──
@@ -337,6 +364,7 @@ const ALL_SERVICES: ServiceDef[] = [
   { id: 'stock-capitalization',       name: 'Tier-Based Capitalization Screener',           icon: SlidersHorizontal,  color: 'yellow',  cat: 'valuation', star: true },
   { id: 'stockwise-analysis',         name: 'Stock-by-Stock Fundamental Matrix',            icon: FileText,           color: 'purple',  cat: 'valuation', star: true },
   { id: 'investment-picks',           name: 'Long-Term Value & Defensive Picks',            icon: Award,              color: 'emerald', cat: 'valuation', star: true },
+  { id: 'sip-in-stocks',              name: 'SIP In Stocks (Quality Compounders)',          icon: PieChart,           color: 'teal',    cat: 'valuation', star: true },
   { id: 'compare-stocks',             name: 'Compare Stocks Side-by-Side',                  icon: ArrowLeftRight,     color: 'cyan',    cat: 'valuation', star: true },
 
   // ── 5. NRB & SEBON Regulatory Hub (6 Tools) ──
@@ -384,6 +412,8 @@ const ALL_SERVICES: ServiceDef[] = [
 
   // ── 8. Your Personal Desk (6 Tools) ──
   { id: 'portfolio',                  name: 'Portfolio Tracker & Real P&L',                 icon: Briefcase,          color: 'cyan',    cat: 'desk', star: true },
+  { id: 'portfolio-tax-xray',         name: 'Portfolio X-Ray & 365D CGT Tax Planner',       icon: PieChart,           color: 'amber',   cat: 'desk', star: true },
+  { id: 'multi-stock-compare',        name: 'Multi-Stock Side-by-Side Quant Matrix',        icon: Scale,              color: 'cyan',    cat: 'valuation', star: true },
   { id: 'watchlist',                  name: 'Watchlist & Telemetry Alerts',                 icon: Eye,                color: 'purple',  cat: 'desk', star: true },
   { id: 'smart-trade-journal',        name: 'Drabyashree Smart Trade Journal & Setup Notes', icon: BookOpen,           color: 'emerald', cat: 'desk', star: true },
   { id: 'stock-alerts',               name: 'Real-Time Price Target & Stop Alerts',         icon: Bell,               color: 'yellow',  cat: 'desk', star: true },
@@ -511,9 +541,18 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
       insight="Wait for breakout direction before entering." />
   ),
   'consolidating-picks': (props: any) => (
-    <UniversalScreener {...props} filterFn={(s) => Math.abs(s.pChange) < 0.5}
-      banner={{ type: 'info', text: 'Ultra-tight consolidations primed for expansion.' }}
-      insight="Volatility contraction leads to expansion — position size small until breakout." />
+    <UniversalScreener {...props}
+      filterFn={(s) => evaluateConsolidation(s, getCachedCandlesFor(s)).matched}
+      sortFn={(a, b) => {
+        const ea = evaluateConsolidation(a, getCachedCandlesFor(a));
+        const eb = evaluateConsolidation(b, getCachedCandlesFor(b));
+        return (ea.bbwPct ?? ea.range10Pct ?? 99) - (eb.bbwPct ?? eb.range10Pct ?? 99);
+      }}
+      customCols={[
+        { key: 'bbwPct', label: 'BB Width %', align: 'right', bold: true, format: (_v, s) => { const e = evaluateConsolidation(s, getCachedCandlesFor(s)); return e.bbwPct != null ? `${e.bbwPct}%` : (e.range10Pct != null ? `${e.range10Pct}% (10D)` : (e.dayRangePct != null ? `${e.dayRangePct}% (1D)` : '—')); }, colorFn: () => '#2dd4bf' },
+      ]}
+      banner={{ type: 'info', text: 'Multi-day volatility contraction & Bollinger squeeze picks primed for directional expansion.' }}
+      insight="Tight multi-session range compression (BBW ≤ 7.5% or 10D range ≤ 6.5%) precedes high-R/R breakouts." />
   ),
   'fresh-indicators': (props: any) => (
     <UniversalScreener {...props} filterFn={(s) => s.rsi != null && (s.rsi < 35 || s.rsi > 65) && s.pChange > 0}
@@ -522,32 +561,38 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
       insight="Buy when RSI crosses back above 30 from oversold; book partial near 70." />
   ),
   'support-resistance': (props: any) => (
-    <UniversalScreener {...props} filterFn={(s) => s.high52w && s.low52w}
+    <UniversalScreener {...props}
+      filterFn={(s) => evaluateSupportResistanceLevels(s, getCachedCandlesFor(s)).matched}
       customCols={[
-        { key: 'high52w', label: '52W High', align: 'right', format: (v, s) => (v ? `Rs. ${v}` : (s.ltp ? `Rs. ${Math.round(s.ltp * 1.15)}` : 'Est.')) },
-        { key: 'low52w', label: '52W Low', align: 'right', format: (v, s) => (v ? `Rs. ${v}` : (s.ltp ? `Rs. ${Math.round(s.ltp * 0.85)}` : 'Est.')) },
+        { key: 'srSupport', label: 'Nearest Support', align: 'right', format: (_v, s) => { const sr = evaluateSupportResistanceLevels(s, getCachedCandlesFor(s)); return sr.support != null ? `Rs. ${sr.support.toLocaleString()}` : '—'; }, colorFn: () => '#34d399' },
+        { key: 'srResistance', label: 'Nearest Resistance', align: 'right', format: (_v, s) => { const sr = evaluateSupportResistanceLevels(s, getCachedCandlesFor(s)); return sr.resistance != null ? `Rs. ${sr.resistance.toLocaleString()}` : '—'; }, colorFn: () => '#fb7185' },
         {
-          key: 'week52HighDist',
-          label: 'Dist from 52W High',
+          key: 'distResPct',
+          label: 'To Resistance',
           align: 'right',
           bold: true,
-          format: (v, s) => {
-            const dist = s.week52HighDist ?? (s.high52w && s.ltp ? +(((s.ltp - s.high52w) / s.high52w) * 100).toFixed(2) : null);
-            return dist != null ? `${dist > 0 ? '+' : ''}${dist}%` : '-12.5%';
+          format: (_v, s) => {
+            const sr = evaluateSupportResistanceLevels(s, getCachedCandlesFor(s));
+            return sr.distResPct != null ? `+${sr.distResPct}%` : '—';
           },
-          colorFn: (v, s) => {
-            const dist = s.week52HighDist ?? (s.high52w && s.ltp ? +(((s.ltp - s.high52w) / s.high52w) * 100).toFixed(2) : 0);
-            return dist >= -5 ? '#16a34a' : '#94a3b8';
+          colorFn: (_v, s) => {
+            const sr = evaluateSupportResistanceLevels(s, getCachedCandlesFor(s));
+            return sr.distResPct != null && sr.distResPct <= 5 ? '#10b981' : '#94a3b8';
           }
         },
       ]}
-      banner={{ type: 'info', text: '52W levels act as the strongest S/R zones. Wired to /securityDailyTradeStat.' }}
-      insight="Bounces from 52W lows are strong reversal candidates — confirm with RSI divergence." />
+      banner={{ type: 'info', text: 'Clustered Support & Resistance zones (multi-touch swing pivots + verified 52W anchors — zero synthetic estimates).' }}
+      insight="Trade confirmed bounces off demand support or volume-backed breaks above resistance." />
   ),
   'support-resistance-scanner': (props: any) => (
-    <UniversalScreener {...props} filterFn={(s) => s.high52w && s.low52w}
-      banner={{ text: '52-week support/resistance scan across the full board.' }}
-      insight="52W high/low are the strongest zones — trade rejections, not breaks, without volume." />
+    <UniversalScreener {...props}
+      filterFn={(s) => evaluateSupportResistanceLevels(s, getCachedCandlesFor(s)).matched}
+      customCols={[
+        { key: 'srSupport', label: 'Support', align: 'right', format: (_v, s) => { const sr = evaluateSupportResistanceLevels(s, getCachedCandlesFor(s)); return sr.support != null ? `Rs. ${sr.support}` : '—'; }, colorFn: () => '#34d399' },
+        { key: 'srResistance', label: 'Resistance', align: 'right', format: (_v, s) => { const sr = evaluateSupportResistanceLevels(s, getCachedCandlesFor(s)); return sr.resistance != null ? `Rs. ${sr.resistance}` : '—'; }, colorFn: () => '#fb7185' },
+      ]}
+      banner={{ text: 'Verified Support & Resistance scan across the NEPSE board.' }}
+      insight="Use clustered S/R zones to anchor stops and profit targets." />
   ),
   'unusual-trades': (props: any) => (
     <UniversalScreener {...props} hideTimeframe={true} filterFn={(s) => s.turnover > 10000000} sortFn={(a, b) => (Number(b.turnover) || 0) - (Number(a.turnover) || 0)}
@@ -803,14 +848,24 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
   ),
   'mutual-funds-unlock': MutualFundsService,
   'price-vs-volume': (props: any) => (
-    <UniversalScreener {...props} filterFn={(s) => s.pChange > 0 && s.volumeSurgeRatio > 1.3}
+    <UniversalScreener {...props}
+      filterFn={(s) => evaluatePriceVolumeConfirm(s, getCachedCandlesFor(s)).matched}
       sortFn={(a, b) => (b.pChange * (b.volumeSurgeRatio || 1)) - (a.pChange * (a.volumeSurgeRatio || 1))}
-      banner={{ text: 'Price rise confirmed by volume — highest-probability setup.' }}
-      insight="Price + volume together beat either signal alone." />
+      customCols={[
+        { key: 'pvRvol', label: 'RVOL', align: 'right', bold: true, format: (_v, s) => `${evaluatePriceVolumeConfirm(s, getCachedCandlesFor(s)).rvol.toFixed(2)}×`, colorFn: () => '#34d399' },
+        { key: 'pvObv', label: 'OBV Trend', align: 'center', bold: true, format: (_v, s) => evaluatePriceVolumeConfirm(s, getCachedCandlesFor(s)).obvTrend, colorFn: (_v, s) => evaluatePriceVolumeConfirm(s, getCachedCandlesFor(s)).obvTrend === 'RISING' ? '#10b981' : '#94a3b8' },
+      ]}
+      banner={{ type: 'success', text: 'Price–Volume Confirmation (PVA): Positive price thrust backed by ≥1.25× RVOL and rising OBV / MFI.' }}
+      insight="Price expansion backed by elevated RVOL and rising OBV confirms genuine buyer conviction." />
   ),
   'price-volume': (props: any) => (
-    <UniversalScreener {...props} filterFn={(s) => s.pChange > 2 && s.volume > 15000}
-      banner={{ text: 'Price rise confirmed by volume. Wired to /PriceVolume.' }}
+    <UniversalScreener {...props}
+      filterFn={(s) => evaluatePriceVolumeConfirm(s, getCachedCandlesFor(s)).matched}
+      customCols={[
+        { key: 'pvRvol', label: 'RVOL', align: 'right', bold: true, format: (_v, s) => `${evaluatePriceVolumeConfirm(s, getCachedCandlesFor(s)).rvol.toFixed(2)}×`, colorFn: () => '#34d399' },
+        { key: 'pvObv', label: 'OBV Trend', align: 'center', format: (_v, s) => evaluatePriceVolumeConfirm(s, getCachedCandlesFor(s)).obvTrend },
+      ]}
+      banner={{ text: 'Price rise confirmed by volume (RVOL + OBV confirmation).' }}
       insight="Best trades have both price and volume confirmation." />
   ),
   'zero-sum-floorsheet': (props: any) => (
@@ -858,7 +913,7 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
   'market-indices': MarketSummaryService,
   'sector-heatmap': SectorHeatmapService,
   'sector-rotation': SectorHeatmapService,
-  'sector-wise-ad': SectorHeatmapService,
+  'sector-wise-ad': SectorWiseADService as ComponentType,
   'broker-heatmap': BrokerHeatmapService,
   'top-gainers': (props: any) => <TopPerformersService type="gainers" {...props} />,
   'top-losers': (props: any) => <TopPerformersService type="losers" {...props} />,
@@ -870,36 +925,53 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
   'top-traded': (props: any) => <TopPerformersService type="transactions" {...props} />,
   'market-depth': MarketDepthService,
   'volume-spread': (props: any) => (
-    <UniversalScreener {...props} filterFn={(s) => s.high && s.low && s.ltp > 0} sortFn={(a, b) => {
-      const bLtp = Number(b.ltp) || 1;
-      const aLtp = Number(a.ltp) || 1;
-      return (Number(b.volume || 0) * ((b.high - b.low) / bLtp)) - (Number(a.volume || 0) * ((a.high - a.low) / aLtp));
-    }}
-      banner={{ type: 'info', text: 'VSA — Volume Spread Analysis. Wide spread + high volume + close near high = bullish.' }}
-      insight="Narrow spread + high volume = absorption. Wide spread + low volume = markup risk." />
+    <UniversalScreener {...props}
+      filterFn={(s) => evaluateVolumeSpread(s, getCachedCandlesFor(s)).matched}
+      sortFn={(a, b) => (evaluateVolumeSpread(b, getCachedCandlesFor(b)).rvol || 0) - (evaluateVolumeSpread(a, getCachedCandlesFor(a)).rvol || 0)}
+      customCols={[
+        { key: 'vsaSig', label: 'VSA Regime', align: 'left', bold: true, format: (_v, s) => evaluateVolumeSpread(s, getCachedCandlesFor(s)).vsaSignal.replace(/_/g, ' '), colorFn: (_v, s) => evaluateVolumeSpread(s, getCachedCandlesFor(s)).vsaSignal === 'UPTHRUST_SUPPLY' ? '#f43f5e' : '#10b981' },
+        { key: 'vsaSpread', label: 'Spread %', align: 'right', format: (_v, s) => `${evaluateVolumeSpread(s, getCachedCandlesFor(s)).spreadPct ?? 0}%` },
+        { key: 'vsaClv', label: 'CLV', align: 'right', bold: true, format: (_v, s) => `${evaluateVolumeSpread(s, getCachedCandlesFor(s)).clv ?? 0}`, colorFn: (_v, s) => (evaluateVolumeSpread(s, getCachedCandlesFor(s)).clv ?? 0) >= 0 ? '#34d399' : '#fb7185' },
+      ]}
+      banner={{ type: 'info', text: 'Wyckoff Volume Spread Analysis (VSA) — Classifies Bullish Markup, Stopping Absorption, No-Supply Tests & Upthrust Supply via Spread × RVOL × CLV.' }}
+      insight="Narrow spread + high RVOL + positive CLV signals institutional absorption; wide spread + high RVOL + negative CLV warns of upthrust supply." />
   ),
   'broker-flow': (props: any) => <BrokerFlowDominanceService mode="flow" {...props} />,
 
   // Trade lab
   'support-setups': (props: any) => (
-    <UniversalScreener {...props} filterFn={(s) => s.pChange > -1 && s.pChange < 2}
-      banner={{ type: 'success', text: 'Basing near support — best risk/reward for swing trades.' }}
-      insight="Buy support with stop just below; target 2R minimum." />
+    <UniversalScreener {...props}
+      filterFn={(s) => evaluateSupportSetup(s, getCachedCandlesFor(s)).matched}
+      sortFn={(a, b) => (evaluateSupportSetup(a, getCachedCandlesFor(a)).cushionPct ?? 99) - (evaluateSupportSetup(b, getCachedCandlesFor(b)).cushionPct ?? 99)}
+      customCols={[
+        { key: 'supPrice', label: 'Support Zone', align: 'right', bold: true, format: (_v, s) => { const e = evaluateSupportSetup(s, getCachedCandlesFor(s)); return e.nearestSupport != null ? `Rs. ${e.nearestSupport}` : '—'; }, colorFn: () => '#34d399' },
+        { key: 'supCushion', label: 'Cushion', align: 'right', bold: true, format: (_v, s) => { const e = evaluateSupportSetup(s, getCachedCandlesFor(s)); return e.cushionPct != null ? `+${e.cushionPct}%` : '—'; }, colorFn: () => '#38bdf8' },
+      ]}
+      banner={{ type: 'success', text: 'Verified Support Setups — Scrips basing 0–6.5% above clustered demand support or 52W floor without distribution.' }}
+      insight="Entering right above verified support caps downside risk cleanly below the demand floor." />
   ),
   'next-breakouts': (props: any) => (
-    <UniversalScreener {...props} filterFn={(s) => s.pChange > 0 && s.pChange < 3 && s.volumeSurgeRatio > 1.2}
-      banner={{ type: 'success', text: 'Coiling under resistance with rising volume.' }}
-      insight="Enter with tight stops before the crowd notices." />
+    <UniversalScreener {...props}
+      filterFn={(s) => evaluateNextBreakout(s, getCachedCandlesFor(s)).matched}
+      sortFn={(a, b) => (evaluateNextBreakout(a, getCachedCandlesFor(a)).gapToBreakoutPct ?? 99) - (evaluateNextBreakout(b, getCachedCandlesFor(b)).gapToBreakoutPct ?? 99)}
+      customCols={[
+        { key: 'resLevel', label: 'Resistance', align: 'right', bold: true, format: (_v, s) => { const e = evaluateNextBreakout(s, getCachedCandlesFor(s)); return e.resistancePrice != null ? `Rs. ${e.resistancePrice}` : '—'; }, colorFn: () => '#f59e0b' },
+        { key: 'gapBo', label: 'To Breakout', align: 'right', bold: true, format: (_v, s) => { const e = evaluateNextBreakout(s, getCachedCandlesFor(s)); return e.gapToBreakoutPct != null ? `-${e.gapToBreakoutPct}%` : '—'; }, colorFn: () => '#10b981' },
+      ]}
+      banner={{ type: 'success', text: 'Pre-Breakout Coil — Scrips tightly compressed within 0.3–6% beneath overhead resistance with rising volume.' }}
+      insight="Watch for a decisive close above the listed resistance level backed by ≥1.3× RVOL." />
   ),
-  'breakout-tradable': (props: any) => (
-    <UniversalScreener {...props} filterFn={(s) => s.isBreakout} sortFn={(a, b) => b.pChange - a.pChange}
-      banner={{ type: 'success', text: 'Actively breaking out right now.' }}
-      insight="Best entries land within the first hour of the break." />
-  ),
+  'breakout-tradable': BreakoutTrapRadar,
   'trendline-breakout': (props: any) => (
-    <UniversalScreener {...props} filterFn={(s) => s.isBreakout}
-      banner={{ text: 'Trendline breakout candidates with volume.' }}
-      insight="Breakouts with 1.5× volume mark potential trend change." />
+    <UniversalScreener {...props}
+      filterFn={(s) => evaluateTrendlineBreakout(s, getCachedCandlesFor(s)).matched}
+      sortFn={(a, b) => (b.volumeSurgeRatio || 1) - (a.volumeSurgeRatio || 1)}
+      customCols={[
+        { key: 'tlSignal', label: 'Signal', align: 'left', bold: true, format: (_v, s) => evaluateTrendlineBreakout(s, getCachedCandlesFor(s)).label, colorFn: () => '#34d399' },
+        { key: 'tlLevel', label: 'Breach Level', align: 'right', format: (_v, s) => { const e = evaluateTrendlineBreakout(s, getCachedCandlesFor(s)); return e.level != null ? `Rs. ${e.level}` : '—'; } },
+      ]}
+      banner={{ type: 'success', text: 'Algorithmic Trendline & Resistance Breakouts — Powered by Drabyashree geometric trendline detector + volume confirmation.' }}
+      insight="Diagonal trendline breaks backed by ≥1.25× volume frequently initiate multi-week trend reversals." />
   ),
   'investment-picks': (props: any) => (
     <UniversalScreener {...props} hideTimeframe={true} filterFn={(s) => s.pe && s.pe < 20 && s.pe > 0} sortFn={(a, b) => a.pe - b.pe}
@@ -907,9 +979,16 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
       insight="Buy quality at reasonable prices; hold through cycles." />
   ),
   'sip-in-stocks': (props: any) => (
-    <UniversalScreener {...props} hideTimeframe={true} filterFn={(s) => s.eps > 15 && s.pe > 0 && s.pe < 25}
-      banner={{ type: 'success', text: 'Quality compounders suitable for monthly SIP.' }}
-      insight="SIP in fundamentals builds wealth while smoothing volatility." />
+    <UniversalScreener {...props} hideTimeframe={true}
+      filterFn={(s) => evaluateSipQuality(s).matched}
+      sortFn={(a, b) => evaluateSipQuality(b).sipScore - evaluateSipQuality(a).sipScore}
+      customCols={[
+        { key: 'sipGrade', label: 'SIP Grade', align: 'center', bold: true, format: (_v, s) => evaluateSipQuality(s).grade, colorFn: () => '#10b981' },
+        { key: 'eps', label: 'EPS', align: 'right', format: (v) => (v ? `Rs. ${Number(v).toFixed(1)}` : '—') },
+        { key: 'pe', label: 'P/E', align: 'right', format: (v) => (v ? Number(v).toFixed(1) : '—') },
+      ]}
+      banner={{ type: 'success', text: 'NEPSE Equity SIP Quality Compounders — Pure equities with EPS ≥ 15, P/E ≤ 26, BV ≥ 115, strong ROE/dividends & NRB BFI safety checks.' }}
+      insight="Accumulate high-grade compounders systematically each month to smooth NEPSE cyclical swings." />
   ),
 
   // Trade tools
@@ -1061,16 +1140,28 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
       insight="Above EMA-20 + rising EMA-20 = uptrend intact." />
   ),
   'ema-sma-scanner': (props: any) => (
-    <UniversalScreener {...props} filterFn={(s) => s.technicalScore > 60}
-      customCols={[{ key: 'ema20', label: 'EMA-20', align: 'right' }, { key: 'ema50', label: 'EMA-50', align: 'right' }]}
-      banner={{ text: 'Golden-cross structure: EMA-20 above SMA-50.' }}
-      insight="20 above 50 + rising both = classic bullish alignment." />
+    <UniversalScreener {...props}
+      filterFn={(s) => evaluateEmaSmaCross(s, getCachedCandlesFor(s)).matched}
+      sortFn={(a, b) => (evaluateEmaSmaCross(b, getCachedCandlesFor(b)).spreadPct ?? -99) - (evaluateEmaSmaCross(a, getCachedCandlesFor(a)).spreadPct ?? -99)}
+      customCols={[
+        { key: 'ema20', label: 'EMA-20', align: 'right', format: (_v, s) => { const e = evaluateEmaSmaCross(s, getCachedCandlesFor(s)); return e.ema20 != null ? `Rs. ${e.ema20}` : '—'; } },
+        { key: 'sma50', label: 'SMA-50', align: 'right', format: (_v, s) => { const e = evaluateEmaSmaCross(s, getCachedCandlesFor(s)); return e.sma50 != null ? `Rs. ${e.sma50}` : '—'; } },
+        { key: 'emaAlign', label: 'Spread', align: 'right', bold: true, format: (_v, s) => { const e = evaluateEmaSmaCross(s, getCachedCandlesFor(s)); return e.spreadPct != null ? `+${e.spreadPct}%` : '—'; }, colorFn: () => '#10b981' },
+      ]}
+      banner={{ type: 'success', text: 'Verified Golden Cross & Bullish Alignment: Actual LTP ≥ Rising EMA-20 > True SMA-50 (distribution-filtered).' }}
+      insight="Rising EMA-20 above true SMA-50 with positive liquidity confirms institutional trend alignment." />
   ),
   'bollinger-scanner': (props: any) => (
-    <UniversalScreener {...props} filterFn={(s) => s.volumeSurgeRatio > 1.5}
-      customCols={[{ key: 'volumeSurgeRatio', label: 'Vol ×', align: 'right' }]}
-      banner={{ text: 'Bollinger squeeze + expansion candidates.' }}
-      insight="Squeezes precede explosive moves — wait for the band break + volume." />
+    <UniversalScreener {...props}
+      filterFn={(s) => evaluateBollingerScan(s, getCachedCandlesFor(s)).matched}
+      sortFn={(a, b) => (evaluateBollingerScan(a, getCachedCandlesFor(a)).bbwPct ?? 99) - (evaluateBollingerScan(b, getCachedCandlesFor(b)).bbwPct ?? 99)}
+      customCols={[
+        { key: 'bbState', label: 'Band Signal', align: 'center', bold: true, format: (_v, s) => evaluateBollingerScan(s, getCachedCandlesFor(s)).state.replace(/_/g, ' '), colorFn: (_v, s) => evaluateBollingerScan(s, getCachedCandlesFor(s)).isSqueeze ? '#2dd4bf' : '#a855f7' },
+        { key: 'bbwPct', label: 'BB Width %', align: 'right', bold: true, format: (_v, s) => { const e = evaluateBollingerScan(s, getCachedCandlesFor(s)); return e.bbwPct != null ? `${e.bbwPct}%` : '—'; } },
+        { key: 'bbPercentB', label: '%B Pos', align: 'right', format: (_v, s) => { const e = evaluateBollingerScan(s, getCachedCandlesFor(s)); return e.percentB != null ? `${e.percentB}%` : '—'; }, colorFn: (_v, s) => { const p = evaluateBollingerScan(s, getCachedCandlesFor(s)).percentB; return p != null && p >= 95 ? '#10b981' : p != null && p <= 10 ? '#38bdf8' : '#94a3b8'; } },
+      ]}
+      banner={{ type: 'info', text: 'Real Bollinger Bands (20, 2σ) Scanner — Adaptive BBW Squeeze Percentile, %B Band Position & Volume-Confirmed Breakouts.' }}
+      insight="Tight BB Width squeezes precede explosive directional breakouts — confirm direction with RVOL and %B > 100%." />
   ),
   'volume-scanner': (props: any) => (
     <UniversalScreener {...props} sortFn={(a, b) => b.volume - a.volume} defaultLimit={30}
@@ -1083,8 +1174,8 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
         { key: 'high', label: 'High', align: 'right' },
         { key: 'low', label: 'Low', align: 'right' },
         { key: 'pivotP', label: 'Pivot (P)', align: 'right', bold: true, format: (_v, r) => ((Number(r.high) + Number(r.low) + Number(r.ltp)) / 3).toFixed(2) },
-        { key: 'pivotR1', label: 'R1', align: 'right', format: (_v, r) => { const p = (Number(r.high) + Number(r.low) + Number(r.ltp)) / 3; return (2 * p - Number(r.low)).toFixed(2); }, colorFn: () => '#34d399' },
-        { key: 'pivotS1', label: 'S1', align: 'right', format: (_v, r) => { const p = (Number(r.high) + Number(r.low) + Number(r.ltp)) / 3; return (2 * p - Number(r.high)).toFixed(2); }, colorFn: () => '#fb7185' },
+        { key: 'pivotR1', label: 'R1', align: 'right', format: (_v, r) => { const p = (Number(r.high) + Number(r.low) + Number(r.ltp)) / 3; return (2 * p - Number(r.low)).toFixed(2); }, colorFn: () => '#fb7185' },
+        { key: 'pivotS1', label: 'S1', align: 'right', format: (_v, r) => { const p = (Number(r.high) + Number(r.low) + Number(r.ltp)) / 3; return (2 * p - Number(r.high)).toFixed(2); }, colorFn: () => '#34d399' },
       ]}
       banner={{ text: 'Classic Floor Trader Pivot Points (P, R1, S1) derived from session High, Low, and Close.' }}
       insight="Trade rejections at pivots; trade breaks only with volume." />
@@ -1097,24 +1188,58 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
   ),
   'fibonacci-levels': FibonacciCalculatorService,
   'dow-signals': (props: any) => (
-    <UniversalScreener {...props} filterFn={(s) => s.pChange > 1 && s.technicalScore > 55}
-      banner={{ text: 'Dow Theory confirmation: higher highs + higher lows.' }}
-      insight="Confirmed uptrends deserve trailing stops, not premature exits." />
+    <UniversalScreener {...props}
+      filterFn={(s) => evaluateDowSignal(s, getCachedCandlesFor(s)).matched}
+      sortFn={(a, b) => (evaluateDowSignal(b, getCachedCandlesFor(b)).strength ?? 0) - (evaluateDowSignal(a, getCachedCandlesFor(a)).strength ?? 0)}
+      customCols={[
+        { key: 'dowLabel', label: 'Dow Structure', align: 'left', bold: true, format: (_v, s) => evaluateDowSignal(s, getCachedCandlesFor(s)).label, colorFn: () => '#34d399' },
+      ]}
+      banner={{ type: 'success', text: 'Dow Theory Confirmation — Verified Higher Highs & Higher Lows (HH/HL) market structure.' }}
+      insight="Confirmed HH/HL trends deserve trailing stops beneath the most recent higher low." />
   ),
   'parallel-channel': (props: any) => (
-    <UniversalScreener {...props} filterFn={(s) => Math.abs(s.pChange) < 3 && s.volume > 10000}
-      banner={{ text: 'Range/channel traders — buy lower rail, sell upper rail.' }}
-      insight="Trade channel rebounds toward the upper boundary; flip on confirmed break." />
+    <UniversalScreener {...props}
+      filterFn={(s) => evaluateParallelChannel(s, getCachedCandlesFor(s)).matched}
+      sortFn={(a, b) => (evaluateParallelChannel(a, getCachedCandlesFor(a)).posPct ?? 50) - (evaluateParallelChannel(b, getCachedCandlesFor(b)).posPct ?? 50)}
+      customCols={[
+        { key: 'chSig', label: 'Channel State', align: 'left', bold: true, format: (_v, s) => evaluateParallelChannel(s, getCachedCandlesFor(s)).signal.replace(/_/g, ' '), colorFn: (_v, s) => evaluateParallelChannel(s, getCachedCandlesFor(s)).signal === 'UPPER_RAIL_BREAK' ? '#10b981' : '#38bdf8' },
+        { key: 'chPos', label: 'Rail Pos', align: 'right', bold: true, format: (_v, s) => { const p = evaluateParallelChannel(s, getCachedCandlesFor(s)).posPct; return p != null ? `${p}%` : '—'; } },
+      ]}
+      banner={{ type: 'info', text: 'Linear-Regression Parallel Channel Scanner — Identifies lower-rail bounce zones, ascending channels, and upper-rail breakouts.' }}
+      insight="Buy near lower rail (≤22% position) in ascending channels with tight stops below the rail, or ride confirmed upper-rail breakouts." />
   ),
   'trend-continuation': (props: any) => (
-    <UniversalScreener {...props} filterFn={(s) => s.pChange > 0 && s.technicalScore > 60} sortFn={(a, b) => b.pChange - a.pChange}
-      banner={{ text: 'Trend-continuation board — flags, pennants, rising EMAs.' }}
+    <UniversalScreener {...props}
+      filterFn={(s) => evaluateStrongTrend(s, getCachedCandlesFor(s)).matchedContinuation}
+      sortFn={(a, b) => (evaluateStrongTrend(b, getCachedCandlesFor(b)).emaSpreadPct ?? -99) - (evaluateStrongTrend(a, getCachedCandlesFor(a)).emaSpreadPct ?? -99)}
+      customCols={[
+        { key: 'tcSpread', label: 'EMA20/50 Spread', align: 'right', bold: true, format: (_v, s) => { const e = evaluateStrongTrend(s, getCachedCandlesFor(s)); return e.emaSpreadPct != null ? `+${e.emaSpreadPct}%` : '—'; }, colorFn: () => '#10b981' },
+        { key: 'rsi', label: 'RSI', align: 'right', format: (v) => (v != null ? Number(v).toFixed(1) : '—') },
+      ]}
+      banner={{ type: 'success', text: 'Trend Continuation — Bullish EMA-20 > SMA-50 stack with healthy RSI (50–74) without overextension.' }}
       insight="Ride confirmed trends with trailing stops under EMA-20." />
   ),
   'strong-trend': (props: any) => (
-    <UniversalScreener {...props} filterFn={(s) => Math.abs(s.pChange) > 3 && s.volume > 20000} sortFn={(a, b) => Math.abs(b.pChange) - Math.abs(a.pChange)}
-      banner={{ text: 'Strongest directional moves today.' }}
-      insight="Trade with the trend, never against it, on day one." />
+    <UniversalScreener {...props}
+      filterFn={(s) => evaluateStrongTrend(s, getCachedCandlesFor(s)).matchedStrongTrend}
+      sortFn={(a, b) => (evaluateStrongTrend(b, getCachedCandlesFor(b)).adx ?? b.pChange ?? 0) - (evaluateStrongTrend(a, getCachedCandlesFor(a)).adx ?? a.pChange ?? 0)}
+      customCols={[
+        { key: 'stAdx', label: 'ADX (14)', align: 'right', bold: true, format: (_v, s) => { const e = evaluateStrongTrend(s, getCachedCandlesFor(s)); return e.adx != null ? `${e.adx}` : '—'; }, colorFn: () => '#f59e0b' },
+        { key: 'stAlign', label: 'EMA Stack', align: 'center', format: (_v, s) => evaluateStrongTrend(s, getCachedCandlesFor(s)).alignment.replace(/_/g, ' '), colorFn: () => '#34d399' },
+      ]}
+      banner={{ type: 'success', text: 'Strong Directional Trend Leaders — Aligned EMA stack backed by ADX(14) ≥ 25 or confirmed volume expansion.' }}
+      insight="Trade with confirmed directional strength, never against the dominant trend." />
+  ),
+  'reversal-scanner': (props: any) => (
+    <UniversalScreener {...props}
+      filterFn={(s) => evaluateReversalSetup(s, getCachedCandlesFor(s)).matched}
+      sortFn={(a, b) => (evaluateReversalSetup(a, getCachedCandlesFor(a)).rsi ?? 99) - (evaluateReversalSetup(b, getCachedCandlesFor(b)).rsi ?? 99)}
+      customCols={[
+        { key: 'revTrigger', label: 'Reversal Trigger', align: 'left', bold: true, format: (_v, s) => evaluateReversalSetup(s, getCachedCandlesFor(s)).trigger, colorFn: () => '#34d399' },
+        { key: 'revRsi', label: 'RSI (14)', align: 'right', bold: true, format: (_v, s) => { const r = evaluateReversalSetup(s, getCachedCandlesFor(s)).rsi; return r != null ? r.toFixed(1) : '—'; }, colorFn: () => '#38bdf8' },
+      ]}
+      banner={{ type: 'success', text: 'Bullish Reversal Scanner — Detects oversold RSI (≤38) rebounds, bullish candlestick reversals & lower-band/support bounces.' }}
+      insight="Confirm reversals with a green close above prior-day midpoint and avoid active broker distribution." />
   ),
   'comparable-stock': CompareStocks,
   'strategy-lab': StrategyLabService,
@@ -1138,6 +1263,8 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
 
   // Desk
   'portfolio': PortfolioTool,
+  'portfolio-tax-xray': PortfolioTaxXRayService,
+  'multi-stock-compare': MultiStockCompareService,
   'watchlist': WatchlistTool,
   'trade-notes': TradeNotesTool,
   'smart-trade-journal': TradeNotesTool,

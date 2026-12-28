@@ -377,12 +377,16 @@ export function evaluateNrbRegulatorySafety(stock = {}) {
   }
 
   if (car !== null) {
-    if (car < 11.0) {
+    const secStr = String(stock?.sector || '').toLowerCase();
+    // NRB Class-Specific Minimum CAR: Class A Commercial = 11.0% (incl. 2.5% CCB), Class B/C Dev/Finance = 10.0%, Class D Microfinance = 8.0%
+    const minCar = secStr.includes('microfinance') ? 8.0 : (secStr.includes('development') || secStr.includes('finance')) ? 10.0 : 11.0;
+    const tightCar = minCar + 0.5;
+    if (car < minCar) {
       passSafetyGate = false;
       hasHardBreach = true;
-      issues.push(`Capital Adequacy Breach (${car}% < 11.0% NRB minimum): Tier-1 capital impaired; dividend halt mandatory.`);
-    } else if (car < 11.5) {
-      issues.push(`Tight Capital Buffer (${car}%): Very close to the 11.0% mandatory minimum.`);
+      issues.push(`Capital Adequacy Breach (${car}% < ${minCar.toFixed(1)}% NRB minimum): Tier-1 capital impaired; dividend halt mandatory.`);
+    } else if (car < tightCar) {
+      issues.push(`Tight Capital Buffer (${car}%): Very close to the ${minCar.toFixed(1)}% NRB mandatory minimum.`);
     }
   }
 
@@ -3332,24 +3336,31 @@ export function calculateT2CircuitTrapGuard(stock = {}, recentCandles = []) {
 }
 
 /**
- * 26. 20-Trade Compound Wealth Simulator
- * Simulates portfolio trajectory across 20 swing trades using real expectancy.
+ * 26. 20-Trade Geometric Compound Wealth Simulator
+ * Simulates geometric portfolio compounding across N swing trades using real win/loss returns.
  */
 export function simulateCompoundExpectancy(startingCapital = 100000, numTrades = 20, winRatePct = 55, netWinAmount = 3500, netLossAmount = 2000) {
-  const cap = Number(startingCapital) || 100000;
+  const cap = Math.max(1000, Number(startingCapital) || 100000);
   const n = Math.max(5, Math.min(50, Number(numTrades) || 20));
-  const wr = (Number(winRatePct) || 55) / 100;
-  const winAmt = Number(netWinAmount) || 3500;
-  const lossAmt = Number(netLossAmount) || 2000;
+  const wr = Math.max(0, Math.min(1, (Number(winRatePct) || 55) / 100));
+  const winAmt = Math.max(0, Number(netWinAmount) || 3500);
+  const lossAmt = Math.max(0, Number(netLossAmount) || 2000);
 
   const expectedWins = Math.round(n * wr);
   const expectedLosses = n - expectedWins;
 
+  // True geometric compounding using per-trade fractional gain/loss rates
+  const winRateFraction = winAmt / cap;
+  const lossRateFraction = Math.min(0.95, lossAmt / cap);
+  const compoundFinal = cap * Math.pow(1 + winRateFraction, expectedWins) * Math.pow(1 - lossRateFraction, expectedLosses);
+  const projectedFinalCapital = Number(compoundFinal.toFixed(2));
+  const projectedNetProfit = Number((projectedFinalCapital - cap).toFixed(2));
+  const projectedRoiPct = Number(((projectedNetProfit / cap) * 100).toFixed(2));
+
+  // Keep linear reference for transparency
   const totalGrossGains = expectedWins * winAmt;
   const totalGrossLosses = expectedLosses * lossAmt;
-  const projectedNetProfit = totalGrossGains - totalGrossLosses;
-  const projectedFinalCapital = cap + projectedNetProfit;
-  const projectedRoiPct = Number(((projectedNetProfit / cap) * 100).toFixed(2));
+  const linearFinalCapital = Number((cap + totalGrossGains - totalGrossLosses).toFixed(2));
 
   return {
     startingCapital: cap,
@@ -3358,24 +3369,26 @@ export function simulateCompoundExpectancy(startingCapital = 100000, numTrades =
     expectedLosses,
     totalGrossGains,
     totalGrossLosses,
+    linearFinalCapital,
     projectedNetProfit,
     projectedFinalCapital,
-    projectedRoiPct
+    projectedRoiPct,
+    compoundingModel: 'geometric',
   };
 }
 
 /**
- * 27. Mark Minervini's SEPA 8-Point Trend Template
+ * 27. Mark Minervini's SEPA 8-Point Trend Template (Canonical SMA-50/150/200 & +30%/-25% 52W)
  * Evaluates whether a stock is in a confirmed Stage 2 Institutional Uptrend.
  */
 export function evaluateMinerviniTemplate(candles = [], currentLtp = 0, high52wCandidate = 0, low52wCandidate = 0) {
-  if (!Array.isArray(candles) || candles.length < 20) {
+  if (!Array.isArray(candles) || candles.length < 50) {
     return {
       passedCount: 0,
       totalCount: 8,
       scorePct: 0,
       isStage2Uptrend: false,
-      stageLabel: 'Insufficient History (< 20 Bars)',
+      stageLabel: 'Insufficient History (< 50 Bars)',
       criteria: []
     };
   }
@@ -3384,73 +3397,76 @@ export function evaluateMinerviniTemplate(candles = [], currentLtp = 0, high52wC
   const n = closes.length;
   const ltp = Number(currentLtp) || closes[n - 1];
 
-  // Helper EMA calculation
-  const getEma = (period) => {
-    const p = Math.min(period, n);
-    const k = 2 / (p + 1);
-    let ema = closes[0];
-    const emaSeries = [ema];
-    for (let i = 1; i < n; i++) {
-      ema = (closes[i] - ema) * k + ema;
-      emaSeries.push(ema);
+  // Canonical Simple Moving Average helper (never closes[0]-seeded EMA)
+  const getSmaSeries = (period) => {
+    if (n < period) return { current: null, series: [] };
+    const series = [];
+    let sum = 0;
+    for (let i = 0; i < n; i++) {
+      sum += closes[i];
+      if (i >= period) sum -= closes[i - period];
+      if (i >= period - 1) series.push(sum / period);
     }
-    return { current: ema, series: emaSeries };
+    return { current: series[series.length - 1], series };
   };
 
-  const ema50 = getEma(50);
-  const ema150 = getEma(Math.min(150, n >= 100 ? 150 : n));
-  const ema200 = getEma(Math.min(200, n >= 120 ? 200 : n));
+  const sma50 = getSmaSeries(50);
+  const sma150 = getSmaSeries(150);
+  const sma200 = getSmaSeries(200);
 
-  // 52-week (or available depth) high and low
+  // 52-week high and low
   const lookbackPeriod = Math.min(252, n);
   const windowCloses = closes.slice(-lookbackPeriod);
   const high52w = Math.max(Number(high52wCandidate) || 0, ...windowCloses);
   const low52w = Math.min(Number(low52wCandidate) > 0 ? Number(low52wCandidate) : Infinity, ...windowCloses);
 
-  // 200 EMA slope over past 20 trading sessions (1 month)
-  const ema200Val = ema200.current;
-  const ema200PastIndex = Math.max(0, ema200.series.length - 21);
-  const ema200PastVal = ema200.series[ema200PastIndex] || ema200Val;
-  const isEma200TrendingUp = ema200Val >= ema200PastVal * 0.998; // slope >= 0
+  // 200 SMA slope over past 20 trading sessions (~1 month)
+  const sma200Val = sma200.current;
+  const sma200PastVal = sma200.series.length >= 21 ? sma200.series[sma200.series.length - 21] : (sma200.series[0] ?? null);
+  const isSma200TrendingUp = sma200Val != null && sma200PastVal != null && sma200Val > sma200PastVal;
 
-  // 50 EMA slope over past 10 sessions
-  const ema50Val = ema50.current;
-  const ema50PastIndex = Math.max(0, ema50.series.length - 11);
-  const ema50PastVal = ema50.series[ema50PastIndex] || ema50Val;
-  const isEma50TrendingUp = ema50Val >= ema50PastVal;
+  // 50 SMA slope over past 10 sessions
+  const sma50Val = sma50.current;
+  const sma50PastVal = sma50.series.length >= 11 ? sma50.series[sma50.series.length - 11] : (sma50.series[0] ?? null);
+  const isSma50TrendingUp = sma50Val != null && sma50PastVal != null && sma50Val >= sma50PastVal;
 
-  // Minervini 8 Criteria
-  const c1 = ltp > ema150.current && ltp > ema200.current;
-  const c2 = ema150.current > ema200.current || n < 150;
-  const c3 = isEma200TrendingUp;
-  const c4 = ema50.current > ema150.current && ema50.current > ema200.current;
-  const c5 = ltp > ema50.current;
+  // Canonical Minervini 8 Criteria (no auto-pass when < 150/200 bars)
+  const c1 = sma150.current != null && sma200.current != null && ltp > sma150.current && ltp > sma200.current;
+  const c2 = sma150.current != null && sma200.current != null && sma150.current > sma200.current;
+  const c3 = isSma200TrendingUp;
+  const c4 = sma50.current != null && sma150.current != null && sma200.current != null && sma50.current > sma150.current && sma50.current > sma200.current;
+  const c5 = sma50.current != null && ltp > sma50.current;
   const distFrom52wLowPct = low52w > 0 ? ((ltp - low52w) / low52w) * 100 : 0;
-  const c6 = distFrom52wLowPct >= 20.0; // At least 20-25% above 52w low (avoiding bottom fishing)
+  const c6 = distFrom52wLowPct >= 30.0; // Standard Minervini: >= 30% above 52W low
   const distFrom52wHighPct = high52w > 0 ? ((high52w - ltp) / high52w) * 100 : 0;
-  const c7 = distFrom52wHighPct <= 28.0; // Within 25-28% of 52w high (leaders trade near highs)
-  const c8 = isEma50TrendingUp;
+  const c7 = distFrom52wHighPct <= 25.0; // Standard Minervini: within 25% of 52W high
+  const c8 = isSma50TrendingUp;
 
+  const fmt = (v) => (v != null ? `Rs. ${v.toFixed(1)}` : 'N/A (<bars)');
   const criteria = [
-    { id: 1, name: 'Price > 150 & 200 EMA', passed: c1, detail: `LTP Rs. ${ltp} vs 150 EMA Rs. ${ema150.current.toFixed(1)} / 200 EMA Rs. ${ema200.current.toFixed(1)}` },
-    { id: 2, name: '150 EMA > 200 EMA', passed: c2, detail: `150 EMA (${ema150.current.toFixed(1)}) vs 200 EMA (${ema200.current.toFixed(1)})` },
-    { id: 3, name: '200 EMA Slope >= 0 (1M)', passed: c3, detail: `200 EMA 20-day slope: ${((ema200Val - ema200PastVal) / ema200PastVal * 100).toFixed(2)}%` },
-    { id: 4, name: '50 EMA > 150 & 200 EMA', passed: c4, detail: `50 EMA (${ema50.current.toFixed(1)}) leading long-term averages` },
-    { id: 5, name: 'Price > 50 EMA', passed: c5, detail: `LTP Rs. ${ltp} vs 50 EMA Rs. ${ema50.current.toFixed(1)}` },
-    { id: 6, name: 'Price >= 20% Above 52W Low', passed: c6, detail: `+${distFrom52wLowPct.toFixed(1)}% above 52W Low (Rs. ${low52w})` },
-    { id: 7, name: 'Price within 28% of 52W High', passed: c7, detail: `-${distFrom52wHighPct.toFixed(1)}% below 52W High (Rs. ${high52w})` },
-    { id: 8, name: '50 EMA Slope Rising', passed: c8, detail: `50 EMA momentum accelerating upward` },
+    { id: 1, name: 'Price > 150 & 200 SMA', passed: c1, detail: `LTP Rs. ${ltp} vs 150 SMA ${fmt(sma150.current)} / 200 SMA ${fmt(sma200.current)}` },
+    { id: 2, name: '150 SMA > 200 SMA', passed: c2, detail: `150 SMA (${fmt(sma150.current)}) vs 200 SMA (${fmt(sma200.current)})` },
+    { id: 3, name: '200 SMA Trending Up (1M)', passed: c3, detail: sma200Val != null && sma200PastVal != null ? `200 SMA 20-day slope: ${(((sma200Val - sma200PastVal) / sma200PastVal) * 100).toFixed(2)}%` : 'Insufficient history for 200 SMA' },
+    { id: 4, name: '50 SMA > 150 & 200 SMA', passed: c4, detail: `50 SMA (${fmt(sma50.current)}) leading long-term averages` },
+    { id: 5, name: 'Price > 50 SMA', passed: c5, detail: `LTP Rs. ${ltp} vs 50 SMA ${fmt(sma50.current)}` },
+    { id: 6, name: 'Price >= 30% Above 52W Low', passed: c6, detail: `+${distFrom52wLowPct.toFixed(1)}% above 52W Low (Rs. ${low52w})` },
+    { id: 7, name: 'Price within 25% of 52W High', passed: c7, detail: `-${distFrom52wHighPct.toFixed(1)}% below 52W High (Rs. ${high52w})` },
+    { id: 8, name: '50 SMA Slope Rising', passed: c8, detail: `50 SMA momentum trend` },
   ];
 
   const passedCount = criteria.filter(c => c.passed).length;
-  const isStage2Uptrend = passedCount >= 6;
+  const isStage2Uptrend = passedCount === 8;
   const scorePct = Math.round((passedCount / 8) * 100);
 
   let stageLabel = 'Stage 1 Base / Neutral Consolidation';
   if (passedCount === 8) stageLabel = 'Stage 2 Power Leader (8/8 Minervini SEPA)';
-  else if (passedCount >= 6) stageLabel = 'Stage 2 Confirmed Uptrend';
+  else if (passedCount >= 6) stageLabel = 'Stage 2 Emerging Uptrend (6-7/8)';
   else if (passedCount <= 2) stageLabel = 'Stage 4 Severe Downtrend (Avoid)';
   else if (!c1 && !c5) stageLabel = 'Stage 3 Overhead Distribution Trap';
+
+  const s50 = sma50.current != null ? Number(sma50.current.toFixed(1)) : null;
+  const s150 = sma150.current != null ? Number(sma150.current.toFixed(1)) : null;
+  const s200 = sma200.current != null ? Number(sma200.current.toFixed(1)) : null;
 
   return {
     passedCount,
@@ -3459,9 +3475,13 @@ export function evaluateMinerviniTemplate(candles = [], currentLtp = 0, high52wC
     isStage2Uptrend,
     stageLabel,
     criteria,
-    ema50: Number(ema50.current.toFixed(1)),
-    ema150: Number(ema150.current.toFixed(1)),
-    ema200: Number(ema200.current.toFixed(1)),
+    sma50: s50,
+    sma150: s150,
+    sma200: s200,
+    // Backward-compatible property aliases
+    ema50: s50,
+    ema150: s150,
+    ema200: s200,
     distFrom52wLowPct: Number(distFrom52wLowPct.toFixed(1)),
     distFrom52wHighPct: Number(distFrom52wHighPct.toFixed(1))
   };

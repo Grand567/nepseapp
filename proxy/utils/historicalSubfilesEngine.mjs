@@ -24,6 +24,7 @@ import { getNepaliDate } from '../../src/utils/bikramSambat.js';
 import { getIsoDateInNPT, isNepseTradingDay, NEPSE_PUBLIC_HOLIDAYS } from '../../src/utils/nepseCalendar.js';
 import { auditMultiSessionTrapRisk } from '../telegramNotifier.mjs';
 import { auditAntiDematDumpGuard } from '../db/ledgerStore.js';
+import { calculateATR as calculateWilderATR, calculateRSI as calculateWilderRSI } from '../../src/utils/indicators.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -84,40 +85,36 @@ function calculateATR14(candles, targetIndex) {
   if (!candles || candles.length < 2) return 5.0;
   const slice = candles.slice(0, targetIndex + 1);
   if (slice.length < 2) return 5.0;
-  const period = Math.min(14, slice.length - 1);
-  let trSum = 0;
-  for (let i = slice.length - period; i < slice.length; i++) {
-    const cur = slice[i];
-    const prev = slice[i - 1];
-    const h = Number(cur.high_price || cur.close_price);
-    const l = Number(cur.low_price || cur.close_price);
-    const cp = Number(prev.close_price);
-    const tr = Math.max(h - l, Math.abs(h - cp), Math.abs(l - cp));
-    trSum += tr;
+  const ohlc = slice.slice(-60).map(c => ({
+    high: Number(c.high_price || c.close_price || 0),
+    low: Number(c.low_price || c.close_price || 0),
+    close: Number(c.close_price || 0),
+  }));
+  const wilderAtr = calculateWilderATR(ohlc, 14);
+  if (wilderAtr != null && Number.isFinite(wilderAtr) && wilderAtr > 0) {
+    return Number(wilderAtr.toFixed(2));
   }
-  return Number((trSum / period).toFixed(2));
+  // Short-history fallback (<15 bars)
+  const period = Math.min(14, ohlc.length - 1);
+  let trSum = 0;
+  for (let i = ohlc.length - period; i < ohlc.length; i++) {
+    const cur = ohlc[i];
+    const prev = ohlc[i - 1];
+    trSum += Math.max(cur.high - cur.low, Math.abs(cur.high - prev.close), Math.abs(cur.low - prev.close));
+  }
+  return Number((trSum / Math.max(1, period)).toFixed(2));
 }
 
 /**
- * Calculates 14-period RSI
+ * Calculates Wilder's Smoothed 14-period RSI
  */
 function calculateRSI14(candles, targetIndex) {
   if (!candles || candles.length < 15) return 50.0;
   const slice = candles.slice(0, targetIndex + 1);
   if (slice.length < 15) return 50.0;
-  let gains = 0;
-  let losses = 0;
-  for (let i = slice.length - 14; i < slice.length; i++) {
-    const change = Number(slice[i].close_price) - Number(slice[i - 1].close_price);
-    if (change > 0) gains += change;
-    else losses += Math.abs(change);
-  }
-  const avgGain = gains / 14;
-  const avgLoss = losses / 14;
-  if (avgGain === 0 && avgLoss === 0) return 50.0;
-  if (avgLoss === 0) return 100.0;
-  const rs = avgGain / avgLoss;
-  return Number((100 - (100 / (1 + rs))).toFixed(2));
+  const closes = slice.slice(-100).map(c => Number(c.close_price)).filter(v => Number.isFinite(v) && v > 0);
+  const rsi = calculateWilderRSI(closes, 14);
+  return rsi != null && Number.isFinite(rsi) ? Number(rsi.toFixed(2)) : 50.0;
 }
 
 /**

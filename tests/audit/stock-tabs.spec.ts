@@ -21,10 +21,11 @@ const ACTIVE_SYMBOLS = [
 
 const MODAL_13_TABS = [
   { id: 'overview', label: 'Overview' },
-  { id: 'broker_analysis', label: 'Broker Flow' },
-  { id: 'ai_calc', label: 'AI Guru & Targets' },
-  { id: 'technicals', label: 'Technicals' },
+  { id: 'technicals', label: 'Technical Edge' },
   { id: 'market_depth', label: 'Market Depth' },
+  { id: 'broker_analysis', label: 'Broker Flow' },
+  { id: 'broker_dominance', label: 'Broker Dominance' },
+  { id: 'ai_calc', label: 'AI Guru & Targets' },
   { id: 'floorsheet', label: 'Floorsheet' },
   { id: 'volume_profile', label: 'Volume Profile (POC)' },
   { id: 'fundamentals', label: 'Fundamentals' },

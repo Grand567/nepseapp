@@ -272,10 +272,11 @@ export function calculateChaikinADL(candles: Candle[]): ADLResult {
     }
 
     const range = high - low;
-    // Money Flow Multiplier (CLV) is normalized to [-1, 1]
+    const prevClose = i > 0 ? Number(sorted[i - 1]?.close || close) : Number((c as any).prevClose || (c as any).open || close);
+    // Money Flow Multiplier (CLV) normalized to [-1, 1] with NEPSE circuit-lock (H === L) directional guard
     const mfm = range > 0.0001
       ? Math.max(-1, Math.min(1, ((close - low) - (high - close)) / range))
-      : 0;
+      : (close > prevClose ? 1 : close < prevClose ? -1 : 0);
 
     const mfv = mfm * volume;
     cumulativeADL += mfv;
@@ -348,20 +349,25 @@ export function calculateCMF(candles: Candle[], period = 20): CMFResult {
     return { cmf: 0, signal: 'Neutral', score: 50 };
   }
 
-  const windowCandles = candles.slice(-Math.min(period, candles.length));
+  const startIdx = Math.max(0, candles.length - Math.min(period, candles.length));
+  const windowCandles = candles.slice(startIdx);
   let sumMFV = 0;
   let sumVolume = 0;
 
-  for (const c of windowCandles) {
+  for (let idx = 0; idx < windowCandles.length; idx++) {
+    const c = windowCandles[idx];
     const high = Number(c.high) || Number(c.close) || 100;
     const low = Number(c.low) || Number(c.close) || 100;
     const close = Number(c.close) || 100;
     const volume = Math.max(0, Number(c.volume) || 0);
+    const prevIdx = startIdx + idx - 1;
+    const prevClose = prevIdx >= 0 ? Number(candles[prevIdx]?.close || close) : Number((c as any).prevClose || (c as any).open || close);
 
     const range = high - low;
+    // NEPSE circuit-lock guard: when H === L (upper/lower circuit lock), preserve directional CLV
     const mfm = range > 0.0001
       ? Math.max(-1, Math.min(1, ((close - low) - (high - close)) / range))
-      : 0;
+      : (close > prevClose ? 1 : close < prevClose ? -1 : 0);
 
     sumMFV += mfm * volume;
     sumVolume += volume;

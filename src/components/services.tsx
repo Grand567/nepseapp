@@ -16,6 +16,8 @@ import {
   fetchRealBrokerAnalysis, fetchAvailableTradingDates, getProxyBase, mapWithConcurrency,
 } from '../utils/liveData';
 import { getWatchlist, addToWatchlist, removeFromWatchlist } from '../utils/watchlist';
+import { evaluateWatchlistTelemetryRow, evaluateSmartAlertRule } from '../utils/portfolioAnalyticsEngine';
+import { getTodayStaticAnalyticsDirect } from '../utils/localLedgerManager';
 
 export type EnrichedStock = Record<string, any>;
 import {
@@ -30,7 +32,8 @@ import { getHydroSeasonality, calculateMultiHorizonTargets, resolveDynamicStockR
 import { calculateStealthAccumulationScore, detectSyndicateCluster, getBrokerName, type SyndicateClusterAnalysis } from '../utils/accumulationDistributionEngine';
 import { sortNewsByNepseImpact, deduplicateNews, sortNews } from '../utils/newsImpactScorer';
 import sebonPipelineData from '../data/sebonPipelineData.json';
-import latestBrokerMatrix from '../data/broker_matrix_latest.json';
+import { loadBrokerMatrixLatest } from '../utils/brokerArchiveLoader';
+const loadLatestBrokerMatrixSeed = () => loadBrokerMatrixLatest();
 import { isSessionPayloadFresh } from '../utils/sessionFreshness';
 import { DataTable, InfoBanner, Insight, NoData, SourceBar, Spinner, TableSkeleton, StatCard, TimeframeFilterBar, StockSearchSelect, type ColDef } from './ui';
 import BrokerSmartFlowTracker from './BrokerSmartFlowTracker';
@@ -374,8 +377,19 @@ export function UniversalScreener({
         ).catch(() => {});
       }
 
+      // Pre-warm authentic static SQLite analytics (EMA20, true SMA50, Bollinger, ATR14, BCR3/SCR3, Operator Floor, Pivots)
+      const staticAll = !activeDate ? await getTodayStaticAnalyticsDirect().catch(() => null) : null;
+      const staticScrips = staticAll?.scrips || {};
+
       // Compute multi-timeframe horizon return and metrics for each stock
       const enrichedForTf = stocks.map((stock) => {
+        const symKey = String(stock.symbol || '').toUpperCase().trim();
+        const stStatic = symKey ? staticScrips[symKey] : null;
+        const stOsc = stStatic?.short_term_static?.daily_oscillators || null;
+        const stRisk = stStatic?.short_term_static?.volatility_and_risk || null;
+        const stFlow = stStatic?.short_term_static?.smart_money_5d_flow || null;
+        const stPiv = stStatic?.short_term_static?.pivot_points?.classic || null;
+
         const metricsMap = computeStockTimeframeMetrics(stock, activeDate);
         const tfMetrics = metricsMap[activeTf as keyof typeof metricsMap] || metricsMap['1D'];
 
@@ -429,9 +443,9 @@ export function UniversalScreener({
         const week52HighDist = hi52 > 0 ? Number((((c - hi52) / hi52) * 100).toFixed(2)) : null;
         const week52LowDist = lo52 > 0 ? Number((((c - lo52) / lo52) * 100).toFixed(2)) : null;
 
-        const bcr3BuyPct = Number(stock.bcr3BuyPct ?? stock.brokerAnalysis?.bcr3BuyPct ?? stock.realBrokerAnalysis?.bcr3BuyPct ?? 0);
+        const bcr3BuyPct = Number(stock.bcr3BuyPct ?? stock.brokerAnalysis?.bcr3BuyPct ?? stock.realBrokerAnalysis?.bcr3BuyPct ?? stFlow?.bcr3_buy_pct ?? 0);
         const bcr5BuyPct = Number(stock.bcr5BuyPct ?? stock.brokerAnalysis?.bcr5BuyPct ?? stock.realBrokerAnalysis?.bcr5BuyPct ?? 0);
-        const bcr3SellPct = Number(stock.bcr3SellPct ?? stock.brokerAnalysis?.bcr3SellPct ?? stock.realBrokerAnalysis?.bcr3SellPct ?? 0);
+        const bcr3SellPct = Number(stock.bcr3SellPct ?? stock.scr3SellPct ?? stock.brokerAnalysis?.bcr3SellPct ?? stock.realBrokerAnalysis?.bcr3SellPct ?? stFlow?.scr3_sell_pct ?? 0);
         const nbar = Number(stock.nbar ?? stock.brokerAnalysis?.nbar ?? stock.realBrokerAnalysis?.nbar ?? 1.0);
         const lbas = Number(stock.lbas ?? stock.brokerAnalysis?.lbas ?? stock.realBrokerAnalysis?.lbas ?? 0);
         const adSignal = stock.adSignal || stock.brokerAnalysis?.adSignal || stock.realBrokerAnalysis?.adSignal || 'Neutral';
@@ -439,19 +453,22 @@ export function UniversalScreener({
         const topAccumulator = stock.topAccumulator || stock.brokerAnalysis?.topAccumulator || stock.brokerAnalysis?.topNetBuyers?.[0] || stock.realBrokerAnalysis?.topAccumulator || stock.realBrokerAnalysis?.topNetBuyers?.[0] || stock.realBrokerAnalysis?.leadAccumulator || null;
         const topDistributor = stock.topDistributor || stock.brokerAnalysis?.topDistributor || stock.brokerAnalysis?.topNetSellers?.[0] || stock.realBrokerAnalysis?.topDistributor || stock.realBrokerAnalysis?.topNetSellers?.[0] || stock.realBrokerAnalysis?.leadDistributor || null;
 
-        // Distribution / churn flag: high price + high volume = operator offloading into retail
+        // Distribution / churn flag: dimensionally consistent Rupee body-to-range ratio & upper-wick rejection
+        // (never divides % pChange by Rs. range, and never flags clean +6% breakouts under NEPSE ±15% circuits)
         const _stealthScore = Number(tfMetrics.stealthAccumulation) || 50;
         const _vSurge = Number(tfMetrics.volumeSurgeRatio) || 1;
-        const _range = Number(tfMetrics.high || stock.high || c) - Number(tfMetrics.low || stock.low || c);
-        const _body = Math.abs(currentPChange);
-        const _upperShadow = _range > 0 ? (Number(tfMetrics.high || c) - c) / _range : 0;
+        const _highVal = Number(tfMetrics.high || stock.high || c);
+        const _lowVal = Number(tfMetrics.low || stock.low || c);
+        const _range = Math.max(0, _highVal - _lowVal);
+        const _candleBodyRs = Math.abs(c - o);
+        const _bodyToRange = _range > 0 ? (_candleBodyRs / _range) : 1;
+        const _upperShadow = _range > 0 ? (_highVal - Math.max(c, o)) / _range : 0;
         const isChurnDistribution = Boolean(
-          (_vSurge >= 1.6 && (_body / Math.max(_range, 0.01) <= 0.35 || _upperShadow >= 0.42)) ||
-          (tfMetrics.isVolumeShocker && currentPChange <= 1.0) ||
-          (currentPChange > 6 && _vSurge > 2.2) ||
-          (_stealthScore < 35 && _vSurge >= 1.5) ||
-          (bcr3SellPct >= 42 && bcr3SellPct > bcr3BuyPct * 1.2) ||
-          (adRatio <= -0.10)
+          (_vSurge >= 1.8 && _range > 0 && (_bodyToRange <= 0.30 || _upperShadow >= 0.45)) ||
+          (tfMetrics.isVolumeShocker && currentPChange <= 0.5 && _upperShadow >= 0.35) ||
+          (_stealthScore < 32 && _vSurge >= 1.6 && currentPChange <= 0) ||
+          (bcr3SellPct >= 45 && bcr3SellPct > bcr3BuyPct + 10) ||
+          (adRatio <= -0.12)
         );
 
         return {
@@ -474,6 +491,26 @@ export function UniversalScreener({
           bcr3BuyPct,
           bcr5BuyPct,
           bcr3SellPct,
+          scr3SellPct: bcr3SellPct,
+          wyckoffPhase: stock.wyckoffPhase || stFlow?.wyckoff_phase || null,
+          operatorCostFloor: Number(stFlow?.operator_cost_floor || 0) || null,
+          vahPrice: Number(stFlow?.volume_profile_5d?.vah_price || 0) || null,
+          pivotS1: Number(stPiv?.s1 || 0) || null,
+          pivotR1: Number(stPiv?.r1 || 0) || null,
+          ema20: stock.ema20 ?? stOsc?.ema_20 ?? null,
+          sma50: stOsc?.sma_50 ?? stock.sma50 ?? stock.ema50 ?? null,
+          sma200: stOsc?.sma_200 ?? stock.sma200 ?? null,
+          bollinger: stock.bollinger ?? (stOsc?.bollinger?.upper ? {
+            upper: stOsc.bollinger.upper,
+            middle: stOsc.bollinger.middle_sma20,
+            lower: stOsc.bollinger.lower,
+            bandwidth: stOsc.bollinger.bandwidth_pct,
+            isSqueeze: Boolean(stOsc.bollinger.is_squeeze),
+          } : null),
+          bbwPct: stock.bbwPct ?? stOsc?.bollinger?.bandwidth_pct ?? null,
+          isSqueeze: Boolean(stock.isSqueeze || stOsc?.bollinger?.is_squeeze),
+          atr14: stock.atr14 ?? stRisk?.atr_14 ?? null,
+          atrPct: stock.atrPct ?? stRisk?.atr_pct_of_price ?? null,
           nbar,
           lbas,
           adSignal,
@@ -3128,10 +3165,12 @@ export function BrokerHeatmapService({
       );
 
       const isAllSector = !activeSector || activeSector === 'ALL';
-      const isFreshMatrixSeed = Boolean(latestBrokerMatrix && Array.isArray((latestBrokerMatrix as any)?.matrix) && (latestBrokerMatrix as any).matrix.length > 0 && isSessionPayloadFresh(latestBrokerMatrix));
+      const needsSeedFallback = isAlphabeticalBug || (!Array.isArray(d?.matrix) || d.matrix.length === 0);
+      const latestMatrixSeed = (!activeDate && isAllSector && needsSeedFallback) ? await loadLatestBrokerMatrixSeed() : null;
+      const isFreshMatrixSeed = Boolean(latestMatrixSeed && Array.isArray(latestMatrixSeed?.matrix) && latestMatrixSeed.matrix.length > 0 && isSessionPayloadFresh(latestMatrixSeed));
       if (isAlphabeticalBug) {
         if (!activeDate && isAllSector && isFreshMatrixSeed) {
-          setData(latestBrokerMatrix as any);
+          setData(latestMatrixSeed);
           setIsBundledFallback(activeTf !== '1D');
         } else if (Array.isArray(d?.matrix) && d.matrix.length > 0) {
           setData(d);
@@ -3144,7 +3183,7 @@ export function BrokerHeatmapService({
         setData(d);
         setIsBundledFallback(false);
       } else if (!activeDate && isAllSector && isFreshMatrixSeed) {
-        setData(latestBrokerMatrix as any);
+        setData(latestMatrixSeed);
         setIsBundledFallback(activeTf !== '1D');
       } else if (d && (d.matrix || d.topBrokers)) {
         setData(d);
@@ -3155,9 +3194,10 @@ export function BrokerHeatmapService({
       }
     } catch (_) {
       if (seq !== heatmapLoadSeqRef.current) return;
-      const isFreshMatrixFallback = Boolean(latestBrokerMatrix && Array.isArray((latestBrokerMatrix as any)?.matrix) && isSessionPayloadFresh(latestBrokerMatrix));
+      const latestMatrixSeed = (!activeDate && (!activeSector || activeSector === 'ALL')) ? await loadLatestBrokerMatrixSeed() : null;
+      const isFreshMatrixFallback = Boolean(latestMatrixSeed && Array.isArray(latestMatrixSeed?.matrix) && latestMatrixSeed.matrix.length > 0 && isSessionPayloadFresh(latestMatrixSeed));
       if (!activeDate && (!activeSector || activeSector === 'ALL') && isFreshMatrixFallback) {
-        setData(latestBrokerMatrix as any);
+        setData(latestMatrixSeed);
         setIsBundledFallback(activeTf !== '1D');
       } else if (activeDate || (activeSector && activeSector !== 'ALL')) {
         setData({ businessDate: activeDate, matrix: [], availableDates: availableTradingDates });
@@ -3989,8 +4029,11 @@ export function BrokerFavouritesService({
       const heatmapRes = await fetchBrokerHeatmap({ days: tfDays, date: activeDate }).catch(() => null);
       let heatmapData = heatmapRes?.data || heatmapRes;
       if (!Array.isArray(heatmapData?.matrix) || heatmapData.matrix.length === 0) {
-        if (!activeDate && latestBrokerMatrix && Array.isArray((latestBrokerMatrix as any)?.matrix) && isSessionPayloadFresh(latestBrokerMatrix)) {
-          heatmapData = latestBrokerMatrix as any;
+        if (!activeDate) {
+          const latestMatrixSeed = await loadLatestBrokerMatrixSeed();
+          if (latestMatrixSeed && Array.isArray(latestMatrixSeed?.matrix) && isSessionPayloadFresh(latestMatrixSeed)) {
+            heatmapData = latestMatrixSeed;
+          }
         }
       }
       const matrix = heatmapData?.matrix || [];
@@ -5695,9 +5738,61 @@ export function WatchlistTool() {
       ) : (
         <>
           <DataTable
-            data={watchedStocks.map((s) => ({ ...s, remove: s.symbol }))}
+            data={watchedStocks.map((s) => {
+              const tel = evaluateWatchlistTelemetryRow(s);
+              return { ...s, _tel: tel, remove: s.symbol };
+            })}
             cols={[
               ...DEFAULT_COLS,
+              {
+                key: '_tel',
+                label: 'Technical Edge',
+                align: 'center',
+                format: (t) => {
+                  if (!t) return '—';
+                  const cls =
+                    t.edgeTone === 'bullish'
+                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                      : t.edgeTone === 'bearish'
+                      ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                      : t.edgeTone === 'info'
+                      ? 'bg-sky-500/15 text-sky-300 border-sky-500/35'
+                      : 'bg-slate-800 text-slate-300 border-slate-700';
+                  return <span className={`inline-block rounded-full border px-2 py-0.5 text-[10.5px] font-bold ${cls}`}>{t.edgeLabel}</span>;
+                },
+              },
+              {
+                key: '_tel',
+                label: 'Broker Dominance',
+                align: 'center',
+                format: (t) => {
+                  if (!t) return '—';
+                  const cls =
+                    t.domTone === 'bullish'
+                      ? 'text-emerald-400'
+                      : t.domTone === 'bearish'
+                      ? 'text-rose-400'
+                      : 'text-slate-400';
+                  return (
+                    <span className={`text-[11px] font-bold ${cls}`}>
+                      {t.domLabel}{t.domSpread != null ? ` (${t.domSpread >= 0 ? '+' : ''}${t.domSpread}%)` : ''}
+                    </span>
+                  );
+                },
+              },
+              {
+                key: '_tel',
+                label: 'Support Dist',
+                align: 'right',
+                format: (t) =>
+                  t?.supportDistPct != null ? (
+                    <span className={`font-mono text-[11px] font-bold ${t.supportDistPct <= 3.5 ? 'text-emerald-400' : 'text-slate-300'}`}>
+                      +{t.supportDistPct}%
+                    </span>
+                  ) : (
+                    '—'
+                  ),
+              },
               {
                 key: 'remove',
                 label: '',
@@ -6636,43 +6731,75 @@ export function AlertsTool() {
   const [f, setF] = useState({ symbol: '', level: '', dir: 'above' });
   const [stocks, setStocks] = useState<EnrichedStock[]>([]);
   useEffect(() => { loadNepseData().then(({ stocks }) => setStocks(stocks)); }, []);
-  const hit = (al: any) => {
-    const s = stocks.find((x) => x.symbol === al.symbol);
-    if (!s || !s.ltp || s.ltp <= 0) return false;
-    return al.dir === 'above' ? s.ltp >= al.level : s.ltp <= al.level;
+
+  const needsThreshold = f.dir !== 'broker_buyer_control';
+  const defaultPlaceholder =
+    f.dir === 'rsi_below' ? 'e.g. 32' :
+    f.dir === 'rsi_above' ? 'e.g. 72' :
+    f.dir === 'near_support' ? 'Max % (e.g. 3.5)' :
+    f.dir === 'broker_buyer_control' ? 'Edge % (default 8)' :
+    'Price level (Rs.)';
+
+  const handleAddAlert = () => {
+    if (!f.symbol) return;
+    const rawLvl = parseFloat(f.level);
+    const lvl = Number.isFinite(rawLvl) && rawLvl > 0
+      ? rawLvl
+      : f.dir === 'broker_buyer_control' ? 8
+      : f.dir === 'near_support' ? 3.5
+      : NaN;
+    if (!Number.isFinite(lvl) || lvl <= 0) return;
+    setAlerts([{ id: Date.now(), ...f, level: lvl }, ...alerts]);
+    setF({ ...f, level: '' });
   };
+
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3 bg-slate-900/60 p-3.5 rounded-2xl border border-slate-800">
-        <h3 className="text-base font-bold text-white tracking-wide">Stock Target Alerts & Triggers</h3>
+        <div>
+          <h3 className="text-base font-bold text-white tracking-wide">Smart Price, RSI, Support &amp; Broker Alerts</h3>
+          <p className="text-xs text-slate-400">Trigger rules evaluated live against NEPSE LTP, Wilder RSI(14), Support Floors, and Broker Dominance.</p>
+        </div>
       </div>
-      <InfoBanner type="success"><Bell size={13} className="mr-1 inline" /> Price alerts are evaluated against live LTP every time you open this tab.</InfoBanner>
+      <InfoBanner type="success"><Bell size={13} className="mr-1 inline" /> Alerts support Price levels, RSI Oversold/Overbought, Support Proximity, and Broker Dominance buyer flips.</InfoBanner>
       <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-4 items-end">
         <div>
           <label className="mb-1 block text-[11px] font-semibold text-slate-400">Stock Symbol</label>
           <StockSearchSelect value={f.symbol} onChange={(sym) => setF({ ...f, symbol: sym })} placeholder="Stock symbol…" stocks={stocks} />
         </div>
         <div>
-          <label className="mb-1 block text-[11px] font-semibold text-slate-400">Condition</label>
+          <label className="mb-1 block text-[11px] font-semibold text-slate-400">Trigger Type</label>
           <select value={f.dir} onChange={(e) => setF({ ...f, dir: e.target.value })} className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2.5 text-xs text-white">
-            <option value="above">Crosses above</option>
-            <option value="below">Falls below</option>
+            <option value="above">Price crosses above (Rs.)</option>
+            <option value="below">Price falls below (Rs.)</option>
+            <option value="rsi_below">RSI(14) Oversold ≤</option>
+            <option value="rsi_above">RSI(14) Overbought ≥</option>
+            <option value="broker_buyer_control">Broker Dominance: Strong Buyers</option>
+            <option value="near_support">Near Support Zone (≤ %)</option>
           </select>
         </div>
         <div>
-          <label className="mb-1 block text-[11px] font-semibold text-slate-400">Price Level (Rs.)</label>
-          <input type="number" placeholder="Price level" value={f.level} onChange={(e) => setF({ ...f, level: e.target.value })} className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-xs text-white placeholder:text-slate-500" />
+          <label className="mb-1 block text-[11px] font-semibold text-slate-400">
+            {f.dir === 'rsi_below' || f.dir === 'rsi_above' ? 'RSI Threshold' : f.dir === 'near_support' ? 'Max Support Distance (%)' : f.dir === 'broker_buyer_control' ? 'Min Buyer Edge (%)' : 'Price Level (Rs.)'}
+          </label>
+          <input type="number" placeholder={defaultPlaceholder} value={f.level} onChange={(e) => setF({ ...f, level: e.target.value })} className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-xs text-white placeholder:text-slate-500" />
         </div>
-        <button onClick={() => { const lvl = parseFloat(f.level); if (f.symbol && Number.isFinite(lvl) && lvl > 0) { setAlerts([{ id: Date.now(), ...f, level: lvl }, ...alerts]); setF({ ...f, level: '' }); } }} className="cursor-pointer rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-blue-700 h-[38px]">+ Alert</button>
+        <button onClick={handleAddAlert} disabled={!f.symbol || (needsThreshold && !f.level)} className="cursor-pointer rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-blue-700 h-[38px] disabled:opacity-50">+ Add Alert</button>
       </div>
       {alerts.length === 0 ? <NoData message="No alerts set." /> : (
         <div className="grid gap-2">
           {alerts.map((al) => {
-            const h = hit(al);
+            const st = stocks.find((x) => x.symbol === al.symbol) || null;
+            const res = evaluateSmartAlertRule(al, st);
             return (
-              <div key={al.id} className={`flex items-center justify-between rounded-lg border p-3 text-sm ${h ? 'border-emerald-800/60 bg-emerald-950/40 text-emerald-200' : 'border-slate-800 bg-slate-900/80 text-white'}`}>
-                <div><strong>{al.symbol}</strong> {al.dir === 'above' ? '≥' : '≤'} Rs. {al.level} {h && <span className="ml-2 rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white">TRIGGERED</span>}</div>
-                <button onClick={() => setAlerts(alerts.filter((x) => x.id !== al.id))} className="cursor-pointer text-xs font-bold text-red-400">Remove</button>
+              <div key={al.id} className={`flex items-center justify-between gap-3 rounded-lg border p-3 text-sm ${res.triggered ? 'border-emerald-800/60 bg-emerald-950/40 text-emerald-200' : 'border-slate-800 bg-slate-900/80 text-white'}`}>
+                <div>
+                  <strong>{al.symbol}</strong>{' '}
+                  <span className="text-slate-300">{res.summary}</span>
+                  <span className="ml-2 text-xs font-mono text-slate-400">({res.currentText})</span>
+                  {res.triggered && <span className="ml-2 rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white">TRIGGERED</span>}
+                </div>
+                <button onClick={() => setAlerts(alerts.filter((x) => x.id !== al.id))} className="cursor-pointer text-xs font-bold text-red-400 shrink-0">Remove</button>
               </div>
             );
           })}

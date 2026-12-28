@@ -96,13 +96,16 @@ export function calculateMACD(prices, shortPeriod = 12, longPeriod = 26, signalP
 
   // Extract only the valid (non-null) MACD values for the signal EMA
   const validMacd = macdLine.filter(v => v !== null);
-  const rawSignalArr = calculateEMA(validMacd, signalPeriod);
+  const hasEnoughForSignal = validMacd.length >= signalPeriod;
+  const rawSignalArr = hasEnoughForSignal ? calculateEMA(validMacd, signalPeriod) : [];
 
   // Pad signalArray with nulls to match macdLine length
   const signalArr = new Array(prices.length).fill(null);
-  const offset = prices.length - rawSignalArr.length;
-  for (let i = 0; i < rawSignalArr.length; i++) {
-    signalArr[offset + i] = rawSignalArr[i];
+  if (hasEnoughForSignal) {
+    const offset = prices.length - rawSignalArr.length;
+    for (let i = 0; i < rawSignalArr.length; i++) {
+      signalArr[offset + i] = rawSignalArr[i];
+    }
   }
 
   const latestMacd   = macdLine[macdLine.length - 1];
@@ -377,8 +380,12 @@ export function calculateADX(candles, period = 14) {
   let smoothMinusDM = minusDMs.slice(0, period).reduce((a, b) => a + b, 0);
 
   const dxList = [];
-  let plusDI = 0;
-  let minusDI = 0;
+  let plusDI = smoothTR > 0 ? (smoothPlusDM / smoothTR) * 100 : 0;
+  let minusDI = smoothTR > 0 ? (smoothMinusDM / smoothTR) * 100 : 0;
+  {
+    const seedSum = plusDI + minusDI;
+    dxList.push(seedSum > 0 ? (Math.abs(plusDI - minusDI) / seedSum) * 100 : 0);
+  }
 
   for (let i = period; i < trs.length; i++) {
     smoothTR = smoothTR - (smoothTR / period) + trs[i];

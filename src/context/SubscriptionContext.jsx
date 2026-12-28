@@ -74,6 +74,7 @@ export function SubscriptionProvider({ children }) {
     invalidateCache('/api/signals/');
     invalidateCache('/api/radar/dual-tier');
     invalidateCache('/api/swing/dual-tier');
+    invalidateCache('/api/pro/');
     const free = getFreeSubscription();
     saveStoredSubscription(free);
     setSubState(free);
@@ -87,6 +88,7 @@ export function SubscriptionProvider({ children }) {
       invalidateCache('/api/signals/');
       invalidateCache('/api/radar/dual-tier');
       invalidateCache('/api/swing/dual-tier');
+      invalidateCache('/api/pro/');
       const verified = normalizeSubscription(result.subscription);
       saveStoredSubscription(verified);
       setSubState(verified);

@@ -568,6 +568,51 @@ export default function SubscriptionModal() {
             </div>
           </div>
 
+          {/* What's Included in Drabyashree Pro Checklist */}
+          <div style={{
+            background: 'rgba(16, 185, 129, 0.06)',
+            border: '1px solid rgba(16, 185, 129, 0.24)',
+            borderRadius: 14,
+            padding: '13px 15px',
+            marginBottom: 18
+          }}>
+            <div style={{
+              fontSize: 12,
+              fontWeight: 900,
+              color: '#34d399',
+              textTransform: 'uppercase',
+              letterSpacing: '0.05em',
+              marginBottom: 10,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6
+            }}>
+              <Sparkles style={{ width: 13, height: 13 }} />
+              <span>Included with Drabyashree Pro</span>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '7px 12px' }}>
+              {[
+                'Broker Dominance ⭐ (Top 5/10 Net Kitta)',
+                'Technical Edge ⭐ & 3M Levels Chart',
+                'Diagonal Trendline & Breakout Signals',
+                'Price–Volume Confirmation (RVOL/OBV/MFI)',
+                'Empirical Dots & Dual-Tier Sniper Setups',
+                'High-Conviction Quant & Multibagger Workstations',
+                'Sector-Wise A/D & Smart Money Radars',
+                '28 Candlestick Patterns & Reversal Scanner',
+                'Custom Rule Strategy Builder & Backtester',
+                'AI Guru Scrip Dossier & Trade Plans',
+                'Promoter Lock-In & NRB Safety Shield',
+                'Real-Time Whale & Watchlist Alerts',
+              ].map((feat) => (
+                <div key={feat} style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, color: '#e2e8f0' }}>
+                  <CheckCircle2 style={{ width: 13, height: 13, color: '#10b981', flexShrink: 0 }} />
+                  <span>{feat}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
           {/* Request Key CTA Button */}
           <div style={{ marginBottom: 18 }}>
             <button

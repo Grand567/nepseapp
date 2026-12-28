@@ -16,6 +16,7 @@ export function WaccTaxCalculator({ onBack, lang = 'ne' }) {
   const [rightPct, setRightPct] = useState(20);
   const [sellingPrice, setSellingPrice] = useState(585);
   const [taxRegime, setTaxRegime] = useState('long'); // 'long', 'short', 'corp'
+  const [bonusCostMode, setBonusCostMode] = useState('cdsc'); // 'cdsc' (Rs. 100 IRD/CDSC statutory par) | 'economic' (Rs. 0 cash outlay)
 
   const lot1Kitta = waccLots.lot1 ? 200 : 0;
   const lot1Cost = lot1Kitta * 100.00;
@@ -25,8 +26,8 @@ export function WaccTaxCalculator({ onBack, lang = 'ne' }) {
 
   const baseKitta = lot1Kitta + lot2Kitta;
   const bonusKitta = waccLots.bonusLot ? Math.floor((baseKitta * Math.max(0, Number(bonusPct) || 0)) / 100) : 0;
-  // Mandatory Nepal CDSC/IRD rule: Bonus shares carry Rs. 100 face-value cost basis in statutory WACC
-  const bonusCost = bonusKitta * 100.00;
+  // Nepal CDSC/IRD statutory WACC uses Rs. 100 par value per bonus share; Economic mode uses Rs. 0 added cash outlay
+  const bonusCost = bonusCostMode === 'cdsc' ? bonusKitta * 100.00 : 0;
 
   const rightKitta = waccLots.rightLot ? Math.floor((baseKitta * Math.max(0, Number(rightPct) || 0)) / 100) : 0;
   const rightCost = rightKitta * 100.00; // Right shares subscribed at Rs. 100 par value
@@ -66,8 +67,29 @@ export function WaccTaxCalculator({ onBack, lang = 'ne' }) {
             <span>{isNe ? 'WACC र लाभकर हिसाब (Tax & Profit Estimator)' : 'WACC & Tax Estimator'}</span>
           </div>
           <span className="text-[10px] font-mono text-emerald-400 bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 rounded-full font-bold">
-            IRD 2081/82 COMPLIANT
+            FINANCE ACT 2083 · CDSC WACC
           </span>
+        </div>
+        <div className="flex items-center justify-between gap-2 pt-1">
+          <span className="text-[11px] text-slate-400">
+            {isNe ? 'बोनस सेयर लागत आधार:' : 'Bonus Share Cost Basis:'}
+          </span>
+          <div className="inline-flex rounded-lg bg-[#0B0F17] p-0.5 border border-white/10">
+            <button
+              type="button"
+              onClick={() => setBonusCostMode('cdsc')}
+              className={`px-2 py-0.5 rounded-md text-[10.5px] font-bold transition ${bonusCostMode === 'cdsc' ? 'bg-emerald-500/20 text-emerald-300' : 'text-slate-400'}`}
+            >
+              CDSC Statutory (Rs. 100)
+            </button>
+            <button
+              type="button"
+              onClick={() => setBonusCostMode('economic')}
+              className={`px-2 py-0.5 rounded-md text-[10.5px] font-bold transition ${bonusCostMode === 'economic' ? 'bg-sky-500/20 text-sky-300' : 'text-slate-400'}`}
+            >
+              Economic (Rs. 0)
+            </button>
+          </div>
         </div>
         <p className="text-xs text-slate-300 leading-relaxed">
           {isNe

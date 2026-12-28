@@ -153,11 +153,7 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           // Firebase — its own chunk (448 kB)
-                    // Split broker datasets into granular chunks to avoid 14MB monolith on mobile
-          if (id.includes('broker_matrices_historical')) return 'broker-matrices-historical';
-          if (id.includes('broker_holdings_alltime')) return 'broker-holdings-alltime';
-          if (id.includes('broker_matrix_latest')) return 'broker-matrix-latest';
-          if (id.includes('nepse_cumulative_broker_ledger')) return 'broker-cumulative-ledger';
+          // Note: Large broker JSON archives are fetched at runtime via /api/static-seed/:name + IndexedDB cache
           if (id.includes('firebase')) return 'firebase';
           // React + UI libs — vendor chunk (364 kB)
           // Split heavy vendor libraries

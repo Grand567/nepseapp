@@ -98,6 +98,7 @@ export function runOHLCVBacktest(candles, strategyFn, options = {}) {
   let trades = [];
   let peakCapital = initialCapital;
   let maxDrawdown = 0;
+  const equityCurve = [initialCapital];
 
   const WARMUP = 35;
 
@@ -107,8 +108,9 @@ export function runOHLCVBacktest(candles, strategyFn, options = {}) {
     const candlesSlice = candles.slice(0, i + 1);
     const prevClose = Number(candles[i - 1]?.close || candle.open);
 
-    // ── If in a position: check exit conditions using today's OHLC ──
-    if (position) {
+    // ── If in a position: check exit conditions using today's OHLC (respecting NEPSE T+2 Demat delivery) ──
+    const minHoldBars = options.enforceT2Settlement === false ? 1 : 2;
+    if (position && i >= (position.entryIdx ?? 0) + minHoldBars) {
       const { entryPrice, stopPrice, targetPrice, shares, entryDate, entryIdx, entryBrokerage, entrySebon, entryDp } = position;
       let exitPrice = null;
       let exitReason = null;
@@ -205,12 +207,16 @@ export function runOHLCVBacktest(candles, strategyFn, options = {}) {
       }
     }
 
-    // Track drawdown
-    const positionValue = position ? position.entryPrice * position.shares : 0;
+    // Track mark-to-market equity & intra-bar drawdown (never static entryPrice)
+    const markClose = Number(candle.close || position?.entryPrice || 0);
+    const markLow = Number(candle.low || markClose);
+    const positionValue = position ? markClose * position.shares : 0;
     const totalValue = cash + positionValue;
+    const worstIntradayValue = cash + (position ? Math.min(markLow, markClose) * position.shares : 0);
     if (totalValue > peakCapital) peakCapital = totalValue;
-    const drawdown = peakCapital > 0 ? (peakCapital - totalValue) / peakCapital : 0;
+    const drawdown = peakCapital > 0 ? (peakCapital - worstIntradayValue) / peakCapital : 0;
     if (drawdown > maxDrawdown) maxDrawdown = drawdown;
+    equityCurve.push(totalValue);
   }
 
   // Force close open position at last candle (with full cost model)
@@ -255,17 +261,29 @@ export function runOHLCVBacktest(candles, strategyFn, options = {}) {
   const expectancy     = trades.length > 0 ? trades.reduce((s, t) => s + t.pnl, 0) / trades.length : 0;
   const strategyReturn = (cash - initialCapital) / initialCapital;
 
-  // ── F2: Sharpe Ratio (annualised with holding-period awareness) ──────────────
+  // ── F2: Annualized Sharpe & Sortino Ratios from daily MTM equity curve ──
   let sharpeRatio = null;
-  if (trades.length >= 3) {
-    const avgHoldDays = Math.max(1, trades.reduce((s, t) => s + (t.holdingDays || 1), 0) / trades.length);
-    const rfPerTrade = (riskFreeRate / 240) * avgHoldDays;
-    const excessReturns = trades.map(t => (t.pnlPct / 100) - rfPerTrade);
-    const meanExcess = excessReturns.reduce((s, r) => s + r, 0) / excessReturns.length;
-    const variance = excessReturns.reduce((s, r) => s + Math.pow(r - meanExcess, 2), 0) / Math.max(1, excessReturns.length - 1);
-    const stdDev = Math.sqrt(variance);
-    const tradesPerYear = Math.min(240, 240 / avgHoldDays);
-    sharpeRatio = stdDev > 0 ? +((meanExcess / stdDev) * Math.sqrt(tradesPerYear)).toFixed(2) : null;
+  let sortinoRatio = null;
+  if (trades.length >= 2 && equityCurve.length >= 20) {
+    const dailyRf = riskFreeRate / 240;
+    const dailyExcess = [];
+    for (let k = 1; k < equityCurve.length; k++) {
+      const prevEq = equityCurve[k - 1];
+      if (prevEq > 0) {
+        dailyExcess.push(((equityCurve[k] - prevEq) / prevEq) - dailyRf);
+      }
+    }
+    if (dailyExcess.length >= 10) {
+      const meanDaily = dailyExcess.reduce((s, r) => s + r, 0) / dailyExcess.length;
+      const varianceDaily = dailyExcess.reduce((s, r) => s + Math.pow(r - meanDaily, 2), 0) / Math.max(1, dailyExcess.length - 1);
+      const stdDaily = Math.sqrt(varianceDaily);
+      sharpeRatio = stdDaily > 1e-8 ? +((meanDaily / stdDaily) * Math.sqrt(240)).toFixed(2) : null;
+
+      // Sortino Ratio: downside deviation below daily risk-free hurdle
+      const downsideSqSum = dailyExcess.reduce((s, r) => s + (r < 0 ? r * r : 0), 0);
+      const downsideDev = Math.sqrt(downsideSqSum / dailyExcess.length);
+      sortinoRatio = downsideDev > 1e-8 ? +((meanDaily / downsideDev) * Math.sqrt(240)).toFixed(2) : null;
+    }
   }
 
   // ── F3: Buy-and-Hold Benchmark ───────────────────────────────────────────────
@@ -312,8 +330,9 @@ export function runOHLCVBacktest(candles, strategyFn, options = {}) {
     totalDpFee:     +totalDp.toFixed(2),
     totalCgt:       +totalCgt.toFixed(2),
     totalFees:      +totalFees.toFixed(2),
-    // F2: Sharpe ratio
+    // F2: Sharpe & Sortino ratios
     sharpeRatio,
+    sortinoRatio,
     sharpeNote: sharpeRatio !== null
       ? `Annualised Sharpe vs ${(riskFreeRate * 100).toFixed(1)}% risk-free rate.`
       : 'Insufficient trades for Sharpe calculation.',

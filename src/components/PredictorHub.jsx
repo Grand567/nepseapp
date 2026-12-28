@@ -1459,7 +1459,7 @@ export default function PredictorHub({
             VIEW 0: UNIFIED MASTER 100% PROFIT WORKSTATION
            ══════════════════════════════════════════════════════════ */}
         {activeTab === 'master_100_profit' && (
-          <ErrorBoundary moduleName="Master 100% Profit Workstation" activeTab={activeTab}>
+          <ErrorBoundary moduleName="Master Quantitative Alpha Workstation" activeTab={activeTab}>
             <Master100ProfitWorkstation
               stocks={stocks}
               indices={indices}

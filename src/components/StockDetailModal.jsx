@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   ChevronLeft, X, Layers, CheckCircle2, TrendingUp, TrendingDown,
   Activity, Zap, BookOpen, Users, LineChart, PieChart, BarChart2,
-  Shield, Calculator as CalcIcon, BrainCircuit, Star, Download,
+  Shield, Calculator as CalcIcon, BrainCircuit, Star, Download, Crown,
   Calendar, Filter, ArrowUpRight, ArrowDownRight, RefreshCw, AlertCircle, AlertTriangle,
   Target, Flame, Award, Crosshair, ArrowRight, Bell, Sparkles
 } from 'lucide-react';
@@ -101,6 +101,8 @@ import { getCumulativeBrokerData } from '../utils/historyCache';
 import StockSignalsCard from './StockSignalsCard';
 import StockFundamentalsTab from './StockFundamentalsTab';
 import StockBrokerAnalysisTab from './StockBrokerAnalysisTab';
+import BrokerDominanceTab from './BrokerDominanceTab';
+import TechnicalEdgeTab from './TechnicalEdgeTab';
 import { SessionDateDropdown } from './SessionDateDropdown';
 import StockRightShareCard from './StockRightShareCard';
 import StockSeasonalityCard from './StockSeasonalityCard';
@@ -3194,9 +3196,9 @@ export default function StockDetailModal({
     if ((activeTab !== 'market_depth' && activeTab !== 'depth_broker') || !d?.symbol) return;
     const seq = ++brokerAccumSeqRef.current;
     const daysMap = {
-      '1D': 1, '5D': 5, '15D': 15, '30D': 30, '60D': 60,
+      '1D': 1, '3D': 3, '5D': 5, '15D': 15, '22D': 22, '30D': 30, '60D': 60,
       '90D': 90, '180D': 180, '260D': 260, '500D': 500,
-      '1W': 7, '1M': 30, '2M': 60, '3M': 90, '6M': 180, '1Y': 260, '2Y/All': 500
+      '1W': 5, '1M': 22, '2M': 44, '3M': 66, '6M': 132, '1Y': 250, '2Y/All': 500
     };
     const days = daysMap[brokerAccumPeriod] || brokerDays || 5;
     const targetDate = brokerDate || '';
@@ -3882,7 +3884,7 @@ export default function StockDetailModal({
       sebonFee: Number(sebonFee.toFixed(2)),
       dpFee,
       taxableGain: Number(taxableGain.toFixed(2)),
-      cgtRatePct: Number((cgtRate * 100).toFixed(1)),
+      cgtRatePct: Number((cgtRate * 100).toFixed(2)),
       cgtAmount,
       netReceivable,
       netProfit,
@@ -4107,9 +4109,9 @@ export default function StockDetailModal({
 
   // ── Category Definitions for Organized Navigation (Share Hub, Zerodha Kite & Groww Reference) ──
   const tabCategories = useMemo(() => [
-    { id: 'all', label: 'All Tabs', count: 13 },
+    { id: 'all', label: 'All Tabs', count: 14 },
     { id: 'sniper', label: '⚡ 7–10D Sniper', count: SNIPER_STOCK_TAB_IDS.length },
-    { id: 'trading', label: '⚡ Trading & Flow', count: 7 },
+    { id: 'trading', label: '⚡ Trading & Flow', count: 8 },
     { id: 'financials', label: '📑 Financials', count: 4 },
     { id: 'tools', label: '🧠 Analytics & AI', count: 2 }
   ], []);
@@ -4125,25 +4127,12 @@ export default function StockDetailModal({
       badge: null
     },
     {
-      id: 'broker_analysis',
-      label: 'Broker Flow',
-      icon: BarChart2,
-      category: 'trading',
-      badge: '🔥 Smart Money'
-    },
-    {
-      id: 'ai_calc',
-      label: 'AI Guru & Targets',
-      icon: BrainCircuit,
-      category: 'tools',
-      badge: '🧠 AI Alpha'
-    },
-    {
       id: 'technicals',
-      label: 'Technicals',
+      label: 'Technical Edge',
       icon: Zap,
       category: 'trading',
-      badge: '⚡ Hot'
+      badge: '⭐ Pro',
+      isProTab: true
     },
     {
       id: 'market_depth',
@@ -4151,6 +4140,28 @@ export default function StockDetailModal({
       icon: Layers,
       category: 'trading',
       badge: '📊 Live'
+    },
+    {
+      id: 'broker_analysis',
+      label: 'Broker Flow',
+      icon: BarChart2,
+      category: 'trading',
+      badge: '🔥 Smart Money'
+    },
+    {
+      id: 'broker_dominance',
+      label: 'Broker Dominance',
+      icon: Crown,
+      category: 'trading',
+      badge: '⭐ Pro',
+      isProTab: true
+    },
+    {
+      id: 'ai_calc',
+      label: 'AI Guru & Targets',
+      icon: BrainCircuit,
+      category: 'tools',
+      badge: '🧠 AI Alpha'
     },
     {
       id: 'floorsheet',
@@ -4572,9 +4583,13 @@ export default function StockDetailModal({
                 padding: '7px 13px',
                 whiteSpace: 'nowrap',
                 borderRadius: 20,
-                border: isActive ? '1px solid rgba(56, 117, 246, 0.5)' : '1px solid rgba(255,255,255,0.06)',
-                color: isActive ? '#60a5fa' : '#94a3b8',
-                background: isActive ? 'rgba(56, 117, 246, 0.16)' : 'rgba(255,255,255,0.02)',
+                border: isActive
+                  ? (t.isProTab ? '1px solid rgba(16, 185, 129, 0.55)' : '1px solid rgba(56, 117, 246, 0.5)')
+                  : (t.isProTab ? '1px solid rgba(16, 185, 129, 0.22)' : '1px solid rgba(255,255,255,0.06)'),
+                color: isActive ? (t.isProTab ? '#34d399' : '#60a5fa') : '#94a3b8',
+                background: isActive
+                  ? (t.isProTab ? 'rgba(16, 185, 129, 0.14)' : 'rgba(56, 117, 246, 0.16)')
+                  : 'rgba(255,255,255,0.02)',
                 cursor: 'pointer',
                 fontWeight: isActive ? '800' : '600',
                 display: 'flex',
@@ -6372,336 +6387,28 @@ export default function StockDetailModal({
           );
         })()}
 
-        {/* ════ TAB 2: TECHNICAL EDGE ⭐ ════ */}
+        {/* ════ TAB 2: TECHNICAL EDGE ⭐ (DRABYASHREE PRO) ════ */}
         {activeTab === 'technicals' && (
-          <div>
-            {/* ── Technical Rating Speedometer & Candlestick Pattern Engine (Share Hub Reference) ── */}
-            <div style={{ marginBottom: 14 }}>
-              <StockTechnicalGaugeCard
-                stock={d}
-                history={realPriceHistory && realPriceHistory.length > 0 ? realPriceHistory : (history || [])}
-                brokerData={realBrokerAnalysis || d?.realBrokerAnalysis || d?.brokerAnalysis || d?.brokerData || null}
-              />
-            </div>
+          <CardLocalErrorBoundary>
+            <TechnicalEdgeTab
+              symbol={d.symbol}
+              stock={d}
+              history={adjustedPriceHistory && adjustedPriceHistory.length > 0 ? adjustedPriceHistory : (realPriceHistory && realPriceHistory.length > 0 ? realPriceHistory : (history || []))}
+              brokerData={realBrokerAnalysis || d?.realBrokerAnalysis || d?.brokerAnalysis || d?.brokerData || null}
+              onOpenFullscreenChart={() => setShowAdvancedModal(true)}
+            />
+          </CardLocalErrorBoundary>
+        )}
 
-            {/* ── CORE OSCILLATORS & VOLATILITY (RSI, MACD, BOLLINGER, ATR) ── */}
-            {(() => {
-              const t = entryExitPlan?.technical;
-              const closes = (realPriceHistory && realPriceHistory.length >= 15)
-                ? realPriceHistory.map(c => Number(c.close || c.ltp || 0)).filter(Boolean)
-                : (history && history.length >= 15 ? history.map(c => Number(c.close || c.ltp || 0)).filter(Boolean) : []);
-
-              // RSI 14
-              let rsiVal = t?.momentum?.rsi14 ?? d?.rsi;
-              if (rsiVal == null && closes.length >= 15) {
-                rsiVal = calculateRSI(closes, 14);
-              }
-              const rsi = rsiVal != null ? Number(Number(rsiVal).toFixed(1)) : 50;
-              const rsiStatus = rsi < 30 ? { label: 'Oversold Dip (Rebound Zone)', color: '#34d399', bg: 'rgba(16, 185, 129, 0.15)' }
-                : rsi < 45 ? { label: 'Bearish Pullback', color: '#f87171', bg: 'rgba(244, 63, 94, 0.15)' }
-                : rsi <= 55 ? { label: 'Neutral Midline (Chop)', color: '#38bdf8', bg: 'rgba(56, 189, 248, 0.15)' }
-                : rsi <= 68 ? { label: 'Healthy Bullish Momentum', color: '#10B981', bg: 'rgba(16, 185, 129, 0.15)' }
-                : rsi <= 78 ? { label: 'Strong Expansion', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.15)' }
-                : { label: 'Overbought (Caution: Do Not Chase)', color: '#f87171', bg: 'rgba(244, 63, 94, 0.15)' };
-
-              // MACD (12, 26, 9)
-              let macdObj = t?.momentum?.macd ?? d?.macd;
-              if ((!macdObj || macdObj.histogram == null) && closes.length >= 26) {
-                macdObj = calculateMACD(closes, 12, 26, 9);
-              }
-              const macdHist = macdObj?.histogram != null ? Number(Number(macdObj.histogram).toFixed(2)) : null;
-              const macdLine = (macdObj?.macdLine ?? macdObj?.line ?? macdObj?.macd) != null ? Number(Number(macdObj.macdLine ?? macdObj.line ?? macdObj.macd).toFixed(2)) : null;
-              const signalLine = (macdObj?.signalLine ?? macdObj?.signal) != null ? Number(Number(macdObj.signalLine ?? macdObj.signal).toFixed(2)) : null;
-              const isMacdBull = macdHist != null ? macdHist >= 0 : null;
-              const ema20Val = t?.trend?.ema20 ?? d?.ema20;
-              let ema20 = Number(ema20Val || 0);
-              if (!ema20 && closes.length >= 20) {
-                const emaArr = calculateEMA(closes, 20);
-                const valids = Array.isArray(emaArr) ? emaArr.filter(v => v !== null && isFinite(v)) : [];
-                if (valids.length > 0) ema20 = valids[valids.length - 1];
-              }
-              const ltpNow = Number(d?.ltp || 0);
-              const isBelowEma = ema20 > 0 && ltpNow > 0 && ltpNow < ema20;
-
-              let momentumLabel = '▼ Bearish Momentum';
-              let momentumColor = '#f87171';
-              let momentumBg = 'rgba(244, 63, 94, 0.15)';
-              let momentumBorder = 'rgba(244, 63, 94, 0.4)';
-
-              if (isMacdBull && !isBelowEma) {
-                momentumLabel = '▲ Bullish Expansion';
-                momentumColor = '#34d399';
-                momentumBg = 'rgba(16, 185, 129, 0.15)';
-                momentumBorder = 'rgba(16, 185, 129, 0.4)';
-              } else if (isMacdBull && isBelowEma) {
-                momentumLabel = '◈ Rebound in Downtrend';
-                momentumColor = '#38bdf8';
-                momentumBg = 'rgba(56, 189, 248, 0.15)';
-                momentumBorder = 'rgba(56, 189, 248, 0.4)';
-              }
-
-              // Bollinger Bands (20, 2)
-              let bbObj = t?.volatility?.bollinger ?? d?.bollinger;
-              if ((!bbObj || bbObj.upper == null) && closes.length >= 20) {
-                bbObj = calculateBollingerBands(closes, 20, 2);
-              }
-              const bbUpper = bbObj?.upper != null ? Number(Number(bbObj.upper).toFixed(1)) : null;
-              const bbLower = bbObj?.lower != null ? Number(Number(bbObj.lower).toFixed(1)) : null;
-              const bbMiddle = bbObj?.middle != null ? Number(Number(bbObj.middle).toFixed(1)) : null;
-              const bbBandwidth = bbObj?.bandwidth != null
-                ? Number(Number(bbObj.bandwidth).toFixed(1))
-                : (bbUpper != null && bbLower != null && bbMiddle ? Number((((bbUpper - bbLower) / bbMiddle) * 100).toFixed(1)) : null);
-              const isSqueeze = bbObj?.isSqueeze ?? (bbBandwidth != null ? bbBandwidth < 6.5 : false);
-
-              // ATR 14
-              let atrVal = t?.volatility?.atr ?? d?.atr;
-              if (atrVal == null && realPriceHistory && realPriceHistory.length >= 15) {
-                atrVal = calculateATR(realPriceHistory.slice(-30), 14);
-              }
-              const atr = atrVal != null ? Number(Number(atrVal).toFixed(1)) : null;
-              const atrPct = (atr != null && d?.ltp > 0) ? +((atr / d.ltp) * 100).toFixed(2) : null;
-
-              return (
-                <div style={{ background: '#151922', border: '1px solid rgba(59, 130, 246, 0.3)', borderRadius: 14, padding: 14, marginBottom: 14 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 6 }}>
-                    <div>
-                      <div style={{ fontSize: 14, fontWeight: 900, color: '#ffffff', display: 'flex', alignItems: 'center', gap: 6 }}>
-                        ⚡ Core Technical Oscillators (RSI, MACD, Bollinger, ATR)
-                      </div>
-                      <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
-                        Daily momentum, trend velocity &amp; volatility indicators
-                      </div>
-                    </div>
-                    <span style={{
-                      background: momentumBg,
-                      border: `1px solid ${momentumBorder}`,
-                      color: momentumColor,
-                      padding: '3px 9px',
-                      borderRadius: 6,
-                      fontSize: 12,
-                      fontWeight: 800
-                    }}>
-                      {momentumLabel}
-                    </span>
-                  </div>
-
-                  {/* 4 Indicators Grid */}
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
-                    {/* 1. RSI (14) */}
-                    <div style={{ background: 'rgba(255, 255, 255, 0.025)', border: '1px solid rgba(255, 255, 255, 0.06)', borderRadius: 10, padding: 10 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                        <span style={{ fontSize: 12, color: '#94a3b8', fontWeight: 700 }}>RSI (14-Period)</span>
-                        <span style={{ fontSize: 12, fontWeight: 800, color: rsiStatus.color, background: rsiStatus.bg, padding: '1px 6px', borderRadius: 4 }}>
-                          {rsiStatus.label}
-                        </span>
-                      </div>
-                      <div style={{ fontSize: 18, fontWeight: 900, color: '#ffffff', fontFamily: 'var(--font-mono)' }}>
-                        {rsi} <span style={{ fontSize: 12, color: '#64748b', fontWeight: 500 }}>/ 100</span>
-                      </div>
-                      {/* RSI Visual Bar */}
-                      <div style={{ height: 5, background: 'rgba(255,255,255,0.08)', borderRadius: 4, margin: '6px 0', overflow: 'hidden', position: 'relative' }}>
-                        <div style={{ width: `${Math.min(100, Math.max(0, rsi))}%`, height: '100%', background: rsiStatus.color, borderRadius: 4 }} />
-                      </div>
-                      <div style={{ fontSize: 12, color: '#64748b', display: 'flex', justifyContent: 'space-between' }}>
-                        <span>30 (Oversold)</span>
-                        <span>70 (Overbought)</span>
-                      </div>
-                    </div>
-
-                    {/* 2. MACD (12, 26, 9) */}
-                    <div style={{ background: 'rgba(255, 255, 255, 0.025)', border: '1px solid rgba(255, 255, 255, 0.06)', borderRadius: 10, padding: 10 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                        <span style={{ fontSize: 12, color: '#94a3b8', fontWeight: 700 }}>MACD Histogram</span>
-                        {macdHist != null ? (
-                          <span style={{ fontSize: 12, fontWeight: 800, color: isMacdBull ? '#34d399' : '#f87171', background: isMacdBull ? 'rgba(16, 185, 129, 0.12)' : 'rgba(244, 63, 94, 0.12)', padding: '1px 6px', borderRadius: 4 }}>
-                            {isMacdBull ? 'Bullish Crossover' : 'Bearish Divergence'}
-                          </span>
-                        ) : (
-                          <span style={{ fontSize: 12, color: '#64748b' }}>Insufficient data</span>
-                        )}
-                      </div>
-                      <div style={{ fontSize: 18, fontWeight: 900, color: macdHist != null ? (isMacdBull ? '#34d399' : '#f87171') : '#475569', fontFamily: 'var(--font-mono)' }}>
-                        {macdHist != null ? (macdHist > 0 ? `+${macdHist}` : macdHist) : '—'}
-                      </div>
-                      <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4 }}>
-                        MACD: <span style={{ color: '#ffffff', fontWeight: 700 }}>{macdLine != null ? macdLine : '—'}</span> · Signal: <span style={{ color: '#ffffff', fontWeight: 700 }}>{signalLine != null ? signalLine : '—'}</span>
-                      </div>
-                      <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
-                        {macdHist != null ? (isMacdBull ? 'Buyers leading short-term trend' : 'Sellers in short-term control') : 'MACD requires ≥ 26 trading sessions'}
-                      </div>
-                    </div>
-
-                    {/* 3. Bollinger Bands */}
-                    <div style={{ background: 'rgba(255, 255, 255, 0.025)', border: '1px solid rgba(255, 255, 255, 0.06)', borderRadius: 10, padding: 10 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                        <span style={{ fontSize: 12, color: '#94a3b8', fontWeight: 700 }}>Bollinger Bands (20, 2σ)</span>
-                        <span style={{ fontSize: 12, fontWeight: 800, color: isSqueeze ? '#2dd4bf' : '#94a3b8', background: isSqueeze ? 'rgba(45, 212, 191, 0.15)' : 'rgba(255,255,255,0.06)', padding: '1px 6px', borderRadius: 4 }}>
-                          {isSqueeze ? '⚡ Volatility Squeeze' : (bbBandwidth != null && Number.isFinite(Number(bbBandwidth)) ? `Width ${bbBandwidth}%` : 'Insufficient Data')}
-                        </span>
-                      </div>
-                      <div style={{ fontSize: 12.5, fontWeight: 800, color: '#ffffff', fontFamily: 'var(--font-mono)' }}>
-                        Rs. {fmt(bbLower)} – {fmt(bbUpper)}
-                      </div>
-                      <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4 }}>
-                        Middle (20-SMA): <span style={{ color: '#ffffff', fontWeight: 700 }}>Rs. {fmt(bbMiddle)}</span>
-                      </div>
-                      <div style={{ fontSize: 12, color: isSqueeze ? '#2dd4bf' : '#64748b', marginTop: 2 }}>
-                        {isSqueeze ? 'Bands tightly coiled — breakout imminent' : 'Normal price volatility envelope'}
-                      </div>
-                    </div>
-
-                    {/* 4. ATR (14) */}
-                    <div style={{ background: 'rgba(255, 255, 255, 0.025)', border: '1px solid rgba(255, 255, 255, 0.06)', borderRadius: 10, padding: 10 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                        <span style={{ fontSize: 12, color: '#94a3b8', fontWeight: 700 }}>ATR (14-Day Volatility)</span>
-                        <span style={{ fontSize: 12, fontWeight: 800, color: '#38bdf8', background: 'rgba(56, 189, 248, 0.12)', padding: '1px 6px', borderRadius: 4 }}>
-                          {atrPct != null ? `${atrPct}% of LTP` : 'Unavailable'}
-                        </span>
-                      </div>
-                      <div style={{ fontSize: 18, fontWeight: 900, color: '#ffffff', fontFamily: 'var(--font-mono)' }}>
-                        {atr != null ? <>{`Rs. ${atr}`} <span style={{ fontSize: 12, color: '#64748b', fontWeight: 500 }}>/ session</span></> : '—'}
-                      </div>
-                      <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4 }}>
-                        Min Stop-Loss Distance: <span style={{ color: '#34d399', fontWeight: 700 }}>{atr != null ? `Rs. ${+(atr * 1.25).toFixed(1)}` : '—'}</span>
-                      </div>
-                      <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
-                        Expected daily price swing; filters market noise
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              );
-            })()}
-
-            {/* 12-Month Accumulation & Distribution / Wyckoff Cycle Card */}
-            <div style={{ background: '#151922', border: '1px solid rgba(139, 92, 246, 0.3)', borderRadius: 14, padding: 14, marginBottom: 14 }}>
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                <div style={{ fontSize: 14, fontWeight: 900, color: '#ffffff' }}>
-                  🏛️ 12-Month Accumulation & Distribution (Wyckoff)
-                </div>
-                <span style={{
-                  background: 'rgba(16, 185, 129, 0.15)',
-                  border: '1px solid rgba(16, 185, 129, 0.4)',
-                  color: '#10B981',
-                  padding: '2px 8px',
-                  borderRadius: 6,
-                  fontSize: 12,
-                  fontWeight: 800
-                }}>
-                  {ad12M?.status || 'Insufficient Multi-Session History'}
-                </span>
-              </div>
-
-              <div style={{ background: 'rgba(255,255,255,0.025)', borderRadius: 10, padding: 10, marginBottom: 10 }}>
-                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Wyckoff Cycle Stage</div>
-                <div style={{ fontSize: 13, fontWeight: 800, color: '#38bdf8', marginTop: 2 }}>
-                  {ad12M?.wyckoffPhase || 'Awaiting Multi-Session Broker Ledger'}
-                </div>
-                <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.7)', marginTop: 4 }}>
-                  {ad12M?.phaseDescription || 'Accumulation phase classification requires sufficient multi-session floorsheet history.'}
-                </div>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, fontSize: 12 }}>
-                <div style={{ padding: 8, background: 'rgba(255,255,255,0.03)', borderRadius: 8 }}>
-                  <div style={{ color: 'var(--text-muted)' }}>Chaikin Money Flow</div>
-                  <div style={{ fontWeight: 800, color: 'var(--bull)', marginTop: 2 }}>{ad12M?.chaikinMoneyFlow || 'Unavailable'}</div>
-                </div>
-                <div style={{ padding: 8, background: 'rgba(255,255,255,0.03)', borderRadius: 8 }}>
-                  <div style={{ color: 'var(--text-muted)' }}>12M Net Flow</div>
-                  <div style={{ fontWeight: 800, color: '#38bdf8', marginTop: 2 }}>{ad12M?.twelveMonthNetInflow || 'Unavailable'}</div>
-                </div>
-                <div style={{ padding: 8, background: 'rgba(255,255,255,0.03)', borderRadius: 8 }}>
-                  <div style={{ color: 'var(--text-muted)' }}>200-Day SMA</div>
-                  <div style={{ fontWeight: 800, color: '#ffffff', marginTop: 2 }}>Rs. {history12M[history12M.length - 1]?.sma200 || 'Unavailable'}</div>
-                </div>
-                <div style={{ padding: 8, background: 'rgba(255,255,255,0.03)', borderRadius: 8 }}>
-                  <div style={{ color: 'var(--text-muted)' }}>50-Day SMA</div>
-                  <div style={{ fontWeight: 800, color: '#ffffff', marginTop: 2 }}>Rs. {history12M[history12M.length - 1]?.sma50 || 'Unavailable'}</div>
-                </div>
-              </div>
-            </div>
-
-            {/* Pivot Points */}
-            <div style={{ background: '#151922', border: '1px solid rgba(255, 255, 255, 0.07)', borderRadius: 14, padding: 14, marginBottom: 14 }}>
-              <div style={{ fontSize: 14, fontWeight: 800, color: '#ffffff', marginBottom: 10 }}>
-                Classic Pivot Points
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                <div style={{ padding: 8, background: 'rgba(255,255,255,0.03)', borderRadius: 8 }}>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Pivot Point (PP)</div>
-                  <div style={{ fontSize: 13, fontWeight: 800, color: '#ffffff' }}>Rs {fmt(pivot?.pp || pivot?.P || d.ltp)}</div>
-                </div>
-                <div style={{ padding: 8, background: 'rgba(16, 185, 129,0.06)', borderRadius: 8 }}>
-                  <div style={{ fontSize: 12, color: 'var(--bull)' }}>Resistance 1 (R1)</div>
-                  <div style={{ fontSize: 13, fontWeight: 800, color: 'var(--bull)' }}>Rs {fmt(pivot?.r1 || pivot?.R1 || null)}</div>
-                </div>
-                <div style={{ padding: 8, background: 'rgba(244, 63, 94,0.06)', borderRadius: 8 }}>
-                  <div style={{ fontSize: 12, color: '#F43F5E' }}>Support 1 (S1)</div>
-                  <div style={{ fontSize: 13, fontWeight: 800, color: '#F43F5E' }}>Rs {fmt(pivot?.s1 || pivot?.S1 || null)}</div>
-                </div>
-                <div style={{ padding: 8, background: 'rgba(16, 185, 129,0.06)', borderRadius: 8 }}>
-                  <div style={{ fontSize: 12, color: 'var(--bull)' }}>Resistance 2 (R2)</div>
-                  <div style={{ fontSize: 13, fontWeight: 800, color: 'var(--bull)' }}>Rs {fmt(pivot?.r2 || pivot?.R2 || null)}</div>
-                </div>
-              </div>
-            </div>
-
-            {/* Fibonacci */}
-            <div style={{ background: '#151922', border: '1px solid rgba(255, 255, 255, 0.07)', borderRadius: 14, padding: 14, marginBottom: 14 }}>
-              <div style={{ fontSize: 14, fontWeight: 800, color: '#ffffff', marginBottom: 10 }}>
-                Fibonacci Retracement Levels
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {fib && Object.entries(fib).map(([k, v]) => {
-                  const fibLabels = {
-                    level_0: '0.0% (52W High Peak)',
-                    level_236: '23.6% Shallow Pullback',
-                    level_382: '38.2% Normal Retracement',
-                    level_500: '50.0% Equilibrium Support',
-                    level_618: '61.8% Golden Ratio Pocket',
-                    level_786: '78.6% Deep Value Floor',
-                    level_1000: '100.0% (52W Low Base)'
-                  };
-                  const label = fibLabels[String(k).toLowerCase()] || k.toUpperCase();
-                  const isGolden = String(k).includes('618');
-                  return (
-                    <div key={k} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, padding: '5px 0', borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
-                      <span style={{ color: isGolden ? '#34d399' : 'var(--text-secondary)', fontWeight: isGolden ? 700 : 500 }}>
-                        {label} {isGolden && '⭐'}
-                      </span>
-                      <span style={{ fontWeight: 800, color: isGolden ? '#34d399' : '#ffffff', fontFamily: 'var(--font-mono)' }}>
-                        Rs {fmt(v)}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Launch Advanced Chart Button */}
-            <div style={{ textAlign: 'center' }}>
-              <button
-                onClick={() => setShowAdvancedModal(true)}
-                style={{
-                  background: 'rgba(16, 185, 129, 0.1)',
-                  border: '1px solid rgba(16, 185, 129, 0.3)',
-                  borderRadius: 12,
-                  padding: '10px 20px',
-                  color: '#10B981',
-                  fontSize: 13,
-                  fontWeight: 800,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 8
-                }}
-              >
-                <span>📊</span> Open Fullscreen Advanced Technical Chart &gt;
-              </button>
-            </div>
-          </div>
+        {/* ════ TAB 4B: BROKER DOMINANCE ⭐ (DRABYASHREE PRO) ════ */}
+        {activeTab === 'broker_dominance' && (
+          <CardLocalErrorBoundary>
+            <BrokerDominanceTab
+              symbol={d.symbol}
+              brokerData={realBrokerAnalysis}
+              stockSummary={d}
+            />
+          </CardLocalErrorBoundary>
         )}
 
         {/* ════ TAB 2: MARKET DEPTH (Share Hub Parity & Live Order Flow Intelligence) ════ */}

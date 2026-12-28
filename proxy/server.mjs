@@ -38,6 +38,7 @@ import {
   gateEmpiricalDotSymbolResponse,
   gateEmpiricalDotsTracker,
 } from './utils/proSignalGate.mjs';
+import { createProAnalyticsRouter } from './routes/proAnalyticsRoutes.mjs';
 import radarRouter, { warmDualTierCache, warmFlowchartV3Cache } from './routes/radarRoutes.js';
 import aiGuruRouter from './routes/aiGuruRoutes.mjs';
 import floorsheetHubRouter, { broadcastSseContracts } from './routes/floorsheetHubRoutes.mjs';
@@ -9973,6 +9974,65 @@ app.get('/api/signals/empirical-dots/:symbol', resolveSubscriptionTier, async (r
   }
 });
 
+// ══════════════════════════════════════════════════════════════════════════════
+// COMPRESSED RUNTIME BROKER ARCHIVE SEEDS (Offloads ~21MB static JSON from Web/APK)
+// ══════════════════════════════════════════════════════════════════════════════
+const STATIC_SEED_ALLOWLIST = Object.freeze({
+  broker_matrix_latest: [
+    path.join(__dirname, 'data', 'broker_matrix_latest.json'),
+    path.resolve(__dirname, '..', 'src', 'data', 'broker_matrix_latest.json'),
+  ],
+  broker_matrices_historical: [
+    path.join(__dirname, 'data', 'broker_matrices_historical.json'),
+    path.resolve(__dirname, '..', 'src', 'data', 'broker_matrices_historical.json'),
+  ],
+  nepse_cumulative_broker_ledger: [
+    path.join(__dirname, 'data', 'nepse_cumulative_broker_ledger.json'),
+    path.resolve(__dirname, '..', 'src', 'data', 'nepse_cumulative_broker_ledger.json'),
+  ],
+  broker_holdings_alltime: [
+    path.join(__dirname, 'data', 'broker_holdings_alltime.json'),
+    path.resolve(__dirname, '..', 'src', 'data', 'broker_holdings_alltime.json'),
+  ],
+});
+
+app.get('/api/static-seed/:name', (req, res) => {
+  const key = String(req.params.name || '').trim();
+  const candidates = STATIC_SEED_ALLOWLIST[key];
+  if (!candidates) {
+    return res.status(404).json({ error: 'Unknown static seed archive' });
+  }
+  const targetPath = candidates.find((p) => fs.existsSync(p));
+  if (!targetPath) {
+    return res.status(404).json({ error: 'Seed archive not available on server' });
+  }
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  const stream = fs.createReadStream(targetPath);
+  stream.on('error', () => {
+    if (!res.headersSent) res.status(500).json({ error: 'Failed to stream seed archive' });
+  });
+  stream.pipe(res);
+});
+
+// ══════════════════════════════════════════════════════════════════════════════
+// PRO-GATED STOCK INTELLIGENCE: BROKER DOMINANCE & TECHNICAL EDGE (req.isPro)
+// ══════════════════════════════════════════════════════════════════════════════
+app.use(
+  '/api/pro',
+  createProAnalyticsRouter({
+    sanitizeSymbol,
+    getSymbolHistoryFromDb,
+    calculateMultiDayDiagnostics,
+    enrichWithMicrostructure,
+    getOrFetchBrokerAnalysis,
+    isLiveOrPostCloseSettlementWindow,
+    formatNptDateIso,
+    getPriceHistoryInternal,
+    db,
+  })
+);
+
 app.get('/api/predictor/:symbol', async (req, res) => {
   try {
     const symbol = sanitizeSymbol(req.params.symbol || 'NABIL');
@@ -10195,17 +10255,21 @@ app.get('/api/smart-money/sector-ad', async (req, res) => {
       } catch (_) {}
     }
 
-    // 4. Compute sector advance/decline accumulation/distribution
+    // 4. Compute pure-equity, circuit-aware, turnover-weighted sector Accumulation / Distribution
     const sectorMap = {};
     (Array.isArray(allStocks) ? allStocks : []).forEach(s => {
-      const sym = s.symbol || s.scrip || '';
-      const sector = s.sector || stockMap[sym]?.sector || stockMap[sym?.toUpperCase()]?.sector || 'Others';
+      if (!isPureNepseEquity(s)) return;
+      const sym = String(s.symbol || s.scrip || '').toUpperCase().trim();
+      if (!sym) return;
+      const sector = s.sector || stockMap[sym]?.sector || 'Others';
       if (!sectorMap[sector]) {
         sectorMap[sector] = {
           sector,
-          stocks: [],
+          stockItems: [],
           adl: 0,
+          valueFlow: 0,
           totalVol: 0,
+          totalTurnover: 0,
           advances: 0,
           declines: 0,
           unchanged: 0
@@ -10214,36 +10278,53 @@ app.get('/api/smart-money/sector-ad', async (req, res) => {
       const H = Number(s.high || s.highPrice || s.ltp || 0);
       const L = Number(s.low || s.lowPrice || s.ltp || 0);
       const C = Number(s.ltp || s.closePrice || s.close || 0);
-      const V = Number(s.volume || s.totalTradedQuantity || 0);
+      const V = Math.max(0, Number(s.volume || s.totalTradedQuantity || 0));
+      const T = Math.max(0, Number(s.turnover || s.totalTurnover || (V * C) || 0));
       const range = H - L;
-      const clv = range > 0 ? ((C - L) - (H - C)) / range : 0;
-      const chg = Number(s.change != null ? s.change : (s.pointChange != null ? s.pointChange : 0));
+      const chg = Number(s.change != null ? s.change : (s.pointChange != null ? s.pointChange : (s.pChange || 0)));
+
+      // NEPSE circuit-lock guard: when H === L (locked at ±15% circuit or single-tick),
+      // standard Chaikin CLV = 0 would misclassify a +15% circuit lock as neutral!
+      const clv = range > 0
+        ? ((C - L) - (H - C)) / range
+        : (chg > 0 ? 1 : chg < 0 ? -1 : 0);
 
       if (chg > 0) sectorMap[sector].advances++;
       else if (chg < 0) sectorMap[sector].declines++;
       else sectorMap[sector].unchanged++;
 
-      if (sym) sectorMap[sector].stocks.push(sym);
+      sectorMap[sector].stockItems.push({ sym, turnover: T });
       sectorMap[sector].adl += clv * V;
+      sectorMap[sector].valueFlow += clv * T;
       sectorMap[sector].totalVol += V;
+      sectorMap[sector].totalTurnover += T;
     });
 
     const result = Object.values(sectorMap).map(sec => {
-      const norm = sec.totalVol > 0 ? sec.adl / sec.totalVol : 0;
+      const normVol = sec.totalVol > 0 ? sec.adl / sec.totalVol : 0;
+      const normVal = sec.totalTurnover > 0 ? sec.valueFlow / sec.totalTurnover : normVol;
+      const topStocks = sec.stockItems
+        .sort((a, b) => b.turnover - a.turnover)
+        .slice(0, 10)
+        .map(x => x.sym);
+
       return {
         sector: sec.sector,
         adl: Number(sec.adl.toFixed(2)),
-        normalizedADL: Number(norm.toFixed(4)),
-        signal: norm > 0.1 ? 'Accumulation' : norm < -0.1 ? 'Distribution' : 'Neutral',
-        strength: Math.min(100, Math.abs(norm) * 100).toFixed(1),
-        stockCount: sec.stocks.length,
-        totalVolume: sec.totalVol,
+        valueFlow: Number(sec.valueFlow.toFixed(2)),
+        normalizedADL: Number(normVol.toFixed(4)),
+        normalizedValueFlow: Number(normVal.toFixed(4)),
+        signal: normVal > 0.12 ? 'Accumulation' : normVal < -0.12 ? 'Distribution' : 'Neutral',
+        strength: Number(Math.min(100, Math.abs(normVal) * 100).toFixed(1)),
+        stockCount: sec.stockItems.length,
+        totalVolume: Math.round(sec.totalVol),
+        totalTurnover: Math.round(sec.totalTurnover),
         advances: sec.advances,
         declines: sec.declines,
         unchanged: sec.unchanged,
-        stocks: sec.stocks.slice(0, 10)
+        stocks: topStocks
       };
-    }).sort((a, b) => b.adl - a.adl);
+    }).sort((a, b) => b.normalizedValueFlow - a.normalizedValueFlow);
 
     const ttl = isMarketOpen ? 30 * 1000 : 120 * 1000;
     setCache(cacheKey, result, ttl);

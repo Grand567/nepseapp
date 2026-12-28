@@ -6,39 +6,17 @@ import { isSessionPayloadFresh } from '../utils/sessionFreshness';
 import { fetchBrokerAnalysis, fetchBrokerHeatmap, fetchBrokerHoldings } from '../utils/servicesApi';
 import { exportMarketBrokerSurveillance } from '../utils/floorsheetExport';
 import { StatCard, InfoBanner, Insight, Spinner, TimeframeFilterBar } from './ui';
-import latestBrokerMatrix from '../data/broker_matrix_latest.json';
+import {
+  getLoadedBrokerMatrixLatest,
+  loadBrokerMatrixLatest,
+  loadHistoricalMatrices,
+  loadAllTimeHoldings,
+} from '../utils/brokerArchiveLoader';
 import SessionDateDropdown from './SessionDateDropdown';
 import LoadingShimmerBar from './LoadingShimmerBar';
 
-let _histMatricesCache: Record<string, any> | null = null;
-let _histMatricesPromise: Promise<Record<string, any> | null> | null = null;
-async function loadHistoricalMatricesSeed(): Promise<Record<string, any> | null> {
-  if (_histMatricesCache) return _histMatricesCache;
-  if (!_histMatricesPromise) {
-    _histMatricesPromise = import('../data/broker_matrices_historical.json')
-      .then((m) => {
-        _histMatricesCache = (m?.default || m || {}) as Record<string, any>;
-        return _histMatricesCache;
-      })
-      .catch(() => null);
-  }
-  return _histMatricesPromise;
-}
-
-let _allTimeHoldingsCache: Record<string, any> | null = null;
-let _allTimeHoldingsPromise: Promise<Record<string, any> | null> | null = null;
-async function loadAllTimeHoldingsSeed(): Promise<Record<string, any> | null> {
-  if (_allTimeHoldingsCache) return _allTimeHoldingsCache;
-  if (!_allTimeHoldingsPromise) {
-    _allTimeHoldingsPromise = import('../data/broker_holdings_alltime.json')
-      .then((m) => {
-        _allTimeHoldingsCache = (m?.default || m || {}) as Record<string, any>;
-        return _allTimeHoldingsCache;
-      })
-      .catch(() => null);
-  }
-  return _allTimeHoldingsPromise;
-}
+const loadHistoricalMatricesSeed = () => loadHistoricalMatrices() as Promise<Record<string, any> | null>;
+const loadAllTimeHoldingsSeed = () => loadAllTimeHoldings() as Promise<Record<string, any> | null>;
 
 export function formatNepaliCurrency(amt: number): string {
   const abs = Math.abs(amt);
@@ -182,11 +160,10 @@ export function BrokerFlowDominanceService({
   const [smartMoneyFilter, setSmartMoneyFilter] = useState<'ALL' | 'ACCUMULATION' | 'TRAP' | 'RETAIL'>('ALL');
   const [stocks, setStocks] = useState<any[]>([]);
   const [floorsheet, setFloorsheet] = useState<any[]>([]);
-  const [heatmapData, setHeatmapData] = useState<any>(() => (
-    !initialDateProp && latestBrokerMatrix && isSessionPayloadFresh(latestBrokerMatrix)
-      ? latestBrokerMatrix
-      : null
-  ));
+  const [heatmapData, setHeatmapData] = useState<any>(() => {
+    const cached = getLoadedBrokerMatrixLatest();
+    return !initialDateProp && cached && isSessionPayloadFresh(cached) ? cached : null;
+  });
   const [fetchedDates, setFetchedDates] = useState<string[]>([]);
   const [selectedBrokerModal, setSelectedBrokerModal] = useState<BrokerStat | null>(null);
   const [selectedTop10BrokerId, setSelectedTop10BrokerId] = useState<string>('58');
@@ -710,9 +687,10 @@ export function BrokerFlowDominanceService({
     try {
       let hmResolved = false;
 
-      // Only use bundled matrix immediately if its businessDate is already current and heatmap state isn't yet loaded
-      if (days === 1 && !effDate && !targetFrom && !targetTo && !heatmapData && latestBrokerMatrix && Array.isArray((latestBrokerMatrix as any)?.matrix) && isSessionPayloadFresh(latestBrokerMatrix)) {
-        setHeatmapData(latestBrokerMatrix as any);
+      // Only use cached seed matrix immediately if its businessDate is already current and heatmap state isn't yet loaded
+      const cachedSeedMatrix = getLoadedBrokerMatrixLatest();
+      if (days === 1 && !effDate && !targetFrom && !targetTo && !heatmapData && cachedSeedMatrix && Array.isArray((cachedSeedMatrix as any)?.matrix) && isSessionPayloadFresh(cachedSeedMatrix)) {
+        setHeatmapData(cachedSeedMatrix as any);
         hmResolved = true;
       }
 
@@ -765,9 +743,14 @@ export function BrokerFlowDominanceService({
                 scrips: found.scrips || prev.scrips
               };
             });
-          } else if (days === 1 && !effDate && !targetFrom && !targetTo && !hmResolved && latestBrokerMatrix && Array.isArray((latestBrokerMatrix as any)?.matrix)) {
-            hmResolved = true;
-            setHeatmapData(latestBrokerMatrix as any);
+          } else if (days === 1 && !effDate && !targetFrom && !targetTo && !hmResolved) {
+            loadBrokerMatrixLatest().then((seedMat) => {
+              if (reqSeq !== loadDataSeqRef.current || hmResolved) return;
+              if (seedMat && Array.isArray((seedMat as any)?.matrix)) {
+                hmResolved = true;
+                setHeatmapData(seedMat as any);
+              }
+            }).catch(() => {});
           }
           return hmData;
         })
@@ -2909,7 +2892,7 @@ export function BrokerFlowDominanceService({
               const rawEff = (heatmapData as any)?.matrix;
               const effMatrix = Array.isArray(rawEff)
                 ? rawEff
-                : (rawEff && typeof rawEff === 'object' ? Object.values(rawEff) : (latestBrokerMatrix as any)?.matrix);
+                : (rawEff && typeof rawEff === 'object' ? Object.values(rawEff) : (getLoadedBrokerMatrixLatest() as any)?.matrix);
               const fBroker = Array.isArray(effMatrix)
                 ? effMatrix.find((bm: any) => String(bm.broker || bm.id || '').replace(/^0+/, '') === bNorm)
                 : null;
@@ -4839,9 +4822,10 @@ export function BrokerFlowDominanceService({
                           const netKitta = sc.netQty != null ? sc.netQty : (buyKitta - sellKitta);
                           const bNorm = String(selectedBrokerModal.brokerId || '').replace(/^0+/, '');
                           const sSym = String(sc.symbol || '').toUpperCase().trim();
+                          const cachedMat = getLoadedBrokerMatrixLatest();
                           const fallbackMatrix = Array.isArray(heatmapData?.matrix)
                             ? heatmapData.matrix
-                            : (isSessionPayloadFresh(latestBrokerMatrix) ? (latestBrokerMatrix as any)?.matrix : []);
+                            : (cachedMat && isSessionPayloadFresh(cachedMat) ? (cachedMat as any)?.matrix : []);
                           const fBroker = Array.isArray(fallbackMatrix)
                             ? fallbackMatrix.find((bm: any) => String(bm.broker || bm.id || '').replace(/^0+/, '') === bNorm)
                             : null;

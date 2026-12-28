@@ -1320,28 +1320,42 @@ function normalizeLiveArray(arr) {
     const ema20 = realEma20 || (r.ema20 ? Number(r.ema20) : (prev?.ema20 ? Number(prev.ema20) : null));
     const ema50 = realEma50 || (r.ema50 ? Number(r.ema50) : (prev?.ema50 ? Number(prev.ema50) : null));
     const ema200 = (r.ema200 ? Number(r.ema200) : (prev?.ema200 ? Number(prev.ema200) : null));
-    const sma20 = ema20;
-    const sma50 = ema50;
+    const cachedCandles = getCachedRealPriceHistory(sym);
+    const cachedCloses = Array.isArray(cachedCandles)
+      ? cachedCandles.map(c => Number(c?.close || c?.ltp || 0)).filter(v => Number.isFinite(v) && v > 0)
+      : [];
+    const sma20 = cachedCloses.length >= 20
+      ? +(cachedCloses.slice(-20).reduce((a, b) => a + b, 0) / 20).toFixed(2)
+      : (r.sma20 ? Number(r.sma20) : (prev?.sma20 ? Number(prev.sma20) : null));
+    const sma50 = cachedCloses.length >= 50
+      ? +(cachedCloses.slice(-50).reduce((a, b) => a + b, 0) / 50).toFixed(2)
+      : (r.sma50 ? Number(r.sma50) : (prev?.sma50 ? Number(prev.sma50) : null));
     const bollinger = prev?.bollinger || null;
 
-    const cachedCandles = getCachedRealPriceHistory(sym);
     const rawSurge = r.volumeSurgeRatio ?? prev?.volumeSurgeRatio ?? null;
     let volumeSurgeRatio = (rawSurge !== null && rawSurge !== undefined && isFinite(Number(rawSurge)) && Number(rawSurge) > 0)
       ? Number(rawSurge)
       : null;
 
-    if (volumeSurgeRatio === null && vol > 0 && Array.isArray(cachedCandles) && cachedCandles.length >= 5) {
-      const hist20 = cachedCandles.slice(-20);
-      const avgVol = hist20.reduce((s, c) => s + (Number(c.volume) || 0), 0) / Math.max(1, hist20.length);
-      if (avgVol > 0) {
+    let computedZFromHistory = null;
+    if (vol > 0 && Array.isArray(cachedCandles) && cachedCandles.length >= 5) {
+      const hist20 = cachedCandles.slice(-20).map(c => Number(c.volume) || 0).filter(v => v >= 0);
+      const avgVol = hist20.reduce((s, v) => s + v, 0) / Math.max(1, hist20.length);
+      if (volumeSurgeRatio === null && avgVol > 0) {
         volumeSurgeRatio = +(vol / avgVol).toFixed(2);
+      }
+      if (hist20.length >= 10 && avgVol > 0) {
+        const variance = hist20.reduce((s, v) => s + Math.pow(v - avgVol, 2), 0) / hist20.length;
+        const stdDev = Math.sqrt(Math.max(0, variance));
+        if (stdDev > 1e-6) {
+          computedZFromHistory = +((vol - avgVol) / stdDev).toFixed(2);
+        }
       }
     }
     const rawZ = r.volumeZScore ?? prev?.volumeZScore ?? null;
-    let volumeZScore = (rawZ !== null && rawZ !== undefined && isFinite(Number(rawZ))) ? Number(rawZ) : null;
-    if (volumeZScore === null && volumeSurgeRatio !== null) {
-      volumeZScore = +((volumeSurgeRatio - 1.0) * 1.5).toFixed(2);
-    }
+    const volumeZScore = computedZFromHistory !== null
+      ? computedZFromHistory
+      : ((rawZ !== null && rawZ !== undefined && isFinite(Number(rawZ))) ? Number(rawZ) : null);
 
     const technicalScore = prev?.technicalScore ?? null;
     const technicalRating = prev?.technicalRating ?? (technicalScore >= 65 ? 'Buy' : technicalScore <= 40 ? 'Sell' : 'Neutral');
@@ -3877,7 +3891,7 @@ export async function fetchRealBrokerAnalysis(symbol, days = 1, options = {}) {
   const latestExpectedDate = latestTradingSession(new Date(), false);
   const isTradingToday = isNepseTradingDay(new Date());
 
-  if (!isAllTime && !refresh && (numDays === 5 || numDays === 1 || date)) {
+  if (!isAllTime && !refresh && (numDays <= 5 || date)) {
     try {
       const subfileBa = await loadLocalSubfile();
       const canShortCircuit = subfileBa && (subfileBa.brokers?.length > 0 || subfileBa.topBuyers?.length > 0 || subfileBa.topAccumulators?.length > 0) && (

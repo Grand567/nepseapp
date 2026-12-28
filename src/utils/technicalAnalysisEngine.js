@@ -12,9 +12,9 @@
  *   - ./quantEngine.js (calculateATR, calculateBollingerBandWidth, calculateVolumeZScore)
  */
 
-import { calculateEMA, calculateMACD, calculateRSI } from './indicators.js';
+import { calculateEMA, calculateMACD, calculateRSI, calculateATR as calculateWilderATR } from './indicators.js';
 import {
-  calculateATR,
+  calculateATR as calculateFallbackATR,
   calculateBollingerBandWidth,
   calculateVolumeZScore,
   calculateAccumulationDistributionIndex,
@@ -531,7 +531,10 @@ export function analyzeVolatility(candles) {
   const closes = candles.map((c) => Number(c.close));
   const price = closes[closes.length - 1];
 
-  const atr14 = calculateATR(candles.slice(-60), 14);
+  const rawWilderAtr = calculateWilderATR(candles.slice(-60), 14);
+  const atr14 = (rawWilderAtr != null && Number.isFinite(rawWilderAtr) && rawWilderAtr > 0)
+    ? rawWilderAtr
+    : calculateFallbackATR(candles.slice(-60), 14);
   const atrPct = price > 0 ? Number(((atr14 / price) * 100).toFixed(2)) : 0;
 
   const bbwObj = calculateBollingerBandWidth(closes, 20, 2);
