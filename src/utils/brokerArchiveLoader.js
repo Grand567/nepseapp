@@ -10,6 +10,7 @@
  */
 
 import { idbGet, idbSet } from './indexedDb.js';
+import { getProxyBase } from './proxyBase.js';
 
 const ALLOWED_ARCHIVES = new Set([
   'broker_matrix_latest',
@@ -29,23 +30,10 @@ function isNodeRuntime() {
 function resolveProxyBaseSafe() {
   if (typeof window === 'undefined') return 'http://127.0.0.1:5000';
   try {
-    const lsOverride = window.localStorage?.getItem('nepse_proxy_base');
-    if (lsOverride && /^https?:\/\//i.test(lsOverride)) return lsOverride.replace(/\/+$/, '');
+    const base = getProxyBase();
+    if (typeof base === 'string') return base.replace(/\/+$/, '');
   } catch (_) {}
-  try {
-    const envBase = import.meta?.env?.VITE_PROXY_URL || import.meta?.env?.VITE_API_BASE_URL;
-    if (envBase && /^https?:\/\//i.test(envBase)) return String(envBase).replace(/\/+$/, '');
-  } catch (_) {}
-  try {
-    const loc = window.location;
-    if (loc && (loc.protocol === 'http:' || loc.protocol === 'https:')) {
-      if (loc.hostname === 'localhost' || loc.hostname === '127.0.0.1') {
-        return '';
-      }
-      return loc.origin.replace(/\/+$/, '');
-    }
-  } catch (_) {}
-  return 'https://nepse-proxy-backend.onrender.com';
+  return 'https://drabyashree-nepse-hub.onrender.com';
 }
 
 /**
