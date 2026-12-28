@@ -20,6 +20,7 @@ import { isExcludedInstrument } from '../db/signalTrackerStore.js';
 import { getCircuitLimits, NEPSE_RULES } from '../utils/nepseRules.mjs';
 import { formatNptDateIso } from '../../src/utils/nepseCalendar.js';
 import { STRATEGY_PRESETS } from '../../src/utils/signals/scoringConfig.js';
+import { fitPlattScaling, applyPlattCalibration } from '../../src/utils/walkForwardCalibration.js';
 
 export const ROUND_TRIP_FRICTION_HURDLE = 0.0085; // 0.85% statutory round-trip hurdle
 
@@ -129,8 +130,20 @@ export function buildZeroLookaheadDataset(candles = [], horizonDays = 3) {
   return samples;
 }
 
+function scoreFeatureVectorLinear(f, newsScore = 0) {
+  return (
+    (f.ema20Dist * 2.2) +
+    (f.ema50Dist * 1.5) +
+    (f.rsi14Norm * 0.8) +
+    ((f.rvol20 - 1.0) * 0.35) -
+    (Math.max(0, f.zScore20 - 2.2) * 0.9) + // penalize overextended > 2.2 sigma
+    (clampNewsImpact(newsScore) * 0.25)
+  );
+}
+
 /**
- * Generates 1D, 3D, and 5D directional probabilities with NRB Macro Discounting and Zero Lookahead.
+ * Generates 1D, 3D, and 5D directional probabilities with Walk-Forward Platt Calibration,
+ * NRB Macro Discounting, and Zero Lookahead.
  */
 export function predictMultiHorizonProbabilities(candles = [], nrbMetrics = {}, newsScore = 0) {
   const currIdx = candles.length - 1;
@@ -146,19 +159,18 @@ export function predictMultiHorizonProbabilities(candles = [], nrbMetrics = {}, 
   }
 
   const f = currentFeatures.features;
-  // Base log-odds linear combination calibrated for NEPSE momentum & mean-reversion
-  const rawScore =
-    (f.ema20Dist * 2.2) +
-    (f.ema50Dist * 1.5) +
-    (f.rsi14Norm * 0.8) +
-    ((f.rvol20 - 1.0) * 0.35) -
-    (Math.max(0, f.zScore20 - 2.2) * 0.9) + // penalize overextended > 2.2 sigma
-    (clampNewsImpact(newsScore) * 0.25);
-
-  const sigmoid = (x) => 1 / (1 + Math.exp(-x));
+  const rawScore = scoreFeatureVectorLinear(f, newsScore);
 
   const computeHorizon = (hDays, scale) => {
-    const baseProb = sigmoid(rawScore * scale) * 100;
+    // Walk-forward Platt calibration strictly on zero-lookahead historical samples [0 .. currIdx - h - 1]
+    const histSamples = buildZeroLookaheadDataset(candles, hDays);
+    const pairs = histSamples.map((s) => ({
+      score: scoreFeatureVectorLinear(s.features, 0),
+      label: s.labelWin,
+    }));
+    const calibration = fitPlattScaling(pairs, { minSamples: 20 });
+
+    const baseProb = applyPlattCalibration(rawScore, calibration, scale);
     // Apply NRB Macro Liquidity Multiplier & clamp to [15%, 88%]
     const macroAdjustedProb = Math.min(88.0, Math.max(15.0, +(baseProb * macro.probabilityMultiplier).toFixed(1)));
     const isActionableBullish = macroAdjustedProb >= macro.breakoutConvictionThreshold;
@@ -168,22 +180,36 @@ export function predictMultiHorizonProbabilities(candles = [], nrbMetrics = {}, 
       probabilityPct: macroAdjustedProb,
       convictionThresholdPct: macro.breakoutConvictionThreshold,
       isActionableBullish,
+      calibration,
       signal: isActionableBullish
         ? 'BULLISH_HIGH_CONVICTION'
         : (macroAdjustedProb <= 40.0 ? 'BEARISH_DISTRIBUTION' : 'NEUTRAL_HOLD')
     };
   };
 
+  const h1 = computeHorizon(1, 0.85);
+  const h3 = computeHorizon(3, 1.00);
+  const h5 = computeHorizon(5, 1.12);
+
   return {
     supported: true,
     isNewlyListedIpo: currentFeatures.isNewlyListedIpo,
     entryExecutionBasis: 'T+1_OPEN_STRICT',
+    calibrationSummary: {
+      mode: h3.calibration.mode,
+      isCalibrated: h3.calibration.isCalibrated,
+      totalSamples: h3.calibration.totalSamples,
+      oosSampleSize: h3.calibration.oosSampleSize,
+      oosAccuracyPct: h3.calibration.oosAccuracyPct,
+      oosBrierScore: h3.calibration.oosBrierScore,
+      oosBaseWinRatePct: h3.calibration.oosBaseWinRatePct,
+    },
     macro,
     features: f,
     horizons: {
-      '1D': computeHorizon(1, 0.85),
-      '3D': computeHorizon(3, 1.00),
-      '5D': computeHorizon(5, 1.12)
+      '1D': h1,
+      '3D': h3,
+      '5D': h5,
     }
   };
 }

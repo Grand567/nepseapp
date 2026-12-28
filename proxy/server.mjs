@@ -38,6 +38,12 @@ import {
   gateEmpiricalDotSymbolResponse,
   gateEmpiricalDotsTracker,
 } from './utils/proSignalGate.mjs';
+import {
+  listUserSmartAlerts,
+  upsertUserSmartAlert,
+  deleteUserSmartAlert,
+  evaluateAndDispatchUserSmartAlerts,
+} from './utils/userSmartAlertsStore.mjs';
 import { createProAnalyticsRouter } from './routes/proAnalyticsRoutes.mjs';
 import radarRouter, { warmDualTierCache, warmFlowchartV3Cache } from './routes/radarRoutes.js';
 import aiGuruRouter from './routes/aiGuruRoutes.mjs';
@@ -15459,6 +15465,87 @@ app.post('/api/smart-alerts/unregister-token', async (req, res) => {
     if (!token) return res.status(400).json({ success: false, error: 'Push token required' });
     const ok = await deletePushToken(token);
     res.json({ success: ok, message: 'Push token removed successfully' });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ── USER SMART SIGNAL ALERTS (Synced with AlertsTool -> @Drabyashreebot Telegram + FCM Push) ──
+app.get('/api/user-alerts', (req, res) => {
+  try {
+    const alerts = listUserSmartAlerts();
+    const tgStatus = typeof getTelegramStatus === 'function' ? getTelegramStatus() : {};
+    res.json({
+      success: true,
+      count: alerts.length,
+      data: alerts,
+      telegram: {
+        botUsername: process.env.TELEGRAM_BOT_USERNAME || tgStatus?.botUsername || 'Drabyashreebot',
+        configured: Boolean(tgStatus?.configured || process.env.TELEGRAM_BOT_TOKEN),
+        hasChatId: Boolean(tgStatus?.hasChatId || tgStatus?.chatId || process.env.TELEGRAM_CHAT_ID),
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/user-alerts', (req, res) => {
+  try {
+    const result = upsertUserSmartAlert(req.body || {});
+    if (!result.ok) {
+      return res.status(400).json({ success: false, error: result.error });
+    }
+    res.json({ success: true, data: result.alert, total: result.total });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.delete('/api/user-alerts/:id', (req, res) => {
+  try {
+    const result = deleteUserSmartAlert(req.params.id);
+    res.json({ success: true, removed: result.removed, total: result.total });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/user-alerts/evaluate', async (req, res) => {
+  try {
+    const stocks = typeof getEnrichedStockUniverse === 'function'
+      ? await getEnrichedStockUniverse()
+      : [];
+    const force = Boolean(req.body?.force);
+    const result = await evaluateAndDispatchUserSmartAlerts(stocks, {
+      forceBypassCooldown: force,
+      sendTelegramFn: sendTelegramMessage,
+      dispatchPushFn: dispatchFcmNotification,
+    });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/user-alerts/test-telegram', async (req, res) => {
+  try {
+    const botName = process.env.TELEGRAM_BOT_USERNAME || 'Drabyashreebot';
+    const chatId = req.body?.chatId ? String(req.body.chatId).replace(/[^0-9-]/g, '').slice(0, 24) : undefined;
+    const html = [
+      `✅ <b>Drabyashree NEPSE — Smart Alert Sync Connected</b>`,
+      ``,
+      `🤖 <b>Bot:</b> @${botName}`,
+      `🔔 <b>Active Alert Types:</b> Price Target, Stop-Loss, Wilder RSI(14), Near Support, Broker Dominance Flip`,
+      `⏰ <b>Live Monitoring:</b> Mon–Fri 11:00 AM – 3:00 PM NPT`,
+    ].join('\n');
+    const tgRes = await sendTelegramMessage(html, { chatId, parseMode: 'HTML' });
+    const ok = Boolean(tgRes?.ok || tgRes?.success || tgRes === true);
+    res.status(ok ? 200 : 502).json({
+      success: ok,
+      botUsername: botName,
+      message: ok ? `Test alert sent via @${botName}` : (tgRes?.error || 'Could not deliver Telegram test message (check chatId or send /start to @Drabyashreebot).'),
+    });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }

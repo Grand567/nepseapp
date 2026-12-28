@@ -251,7 +251,7 @@ test('Wave 3: runOHLCVBacktest enforces T+2 hold, tracks intraday MTM drawdown, 
 test('Wave 3: UI semantic hygiene checks (StrategyLab zero-trade, Mon-Fri daysMap, disclaimers, no 100% profit claims)', () => {
   const stratLab = fs.readFileSync(path.resolve('src/components/StrategyLabService.tsx'), 'utf8');
   assert.ok(
-    stratLab.includes('if (hasEmpiricalTrades) return displayResult.winRate;\n    return 0;'),
+    /if \(hasEmpiricalTrades\) return displayResult\.winRate;\s+return 0;/.test(stratLab),
     'StrategyLab returns 0 win rate when 0 empirical trades fired'
   );
 

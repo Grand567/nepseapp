@@ -44,6 +44,7 @@ proxy/data/telegram_dispatch_log.json
 proxy/data/discord_config.json
 proxy/data/*_config.json
 proxy/data/breakout_alert_state.json
+proxy/data/user_smart_alerts.json
 *firebase-service-account*.json
 scratch/
 temp_frames_v3/
