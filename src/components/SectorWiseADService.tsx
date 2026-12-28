@@ -64,7 +64,7 @@ export default function SectorWiseADService({
           <div>
             <h2 className="text-base font-black text-white">Sector-Wise Accumulation / Distribution</h2>
             <p className="text-xs text-slate-400">
-              Pure-equity, circuit-adjusted Turnover-Weighted Chaikin Money Flow &amp; breadth across every NEPSE sector
+              Pure-equity, circuit-adjusted Daily (1-Session) Turnover-Weighted Sector CLV &amp; breadth across every NEPSE sector
             </p>
           </div>
         </div>
@@ -168,6 +168,10 @@ export default function SectorWiseADService({
           })}
         </div>
       )}
+
+      <div className="rounded-xl border border-white/5 bg-slate-900/50 px-3 py-2 text-[10.5px] text-slate-400">
+        For educational &amp; informational analysis only — not financial or investment advice. Single-session sector CLV reflects closing price position within the daily High–Low range weighted by equity turnover.
+      </div>
     </div>
   );
 }

@@ -284,14 +284,20 @@ export function StrategyLabService({ onSelectStock }: { onSelectStock?: (s: any)
     return 0;
   }, [displayResult]);
 
-  // Adjusted expectancy formula: (WinRate * Target) - (LossRate * StopLoss), strictly 0.00 when 0 trades fired
+  // Realized expectancy formula using actual avgWinPct / avgLossPct when available (fallback to SL/TP only if unavailable)
   const expectancy = useMemo(() => {
     if (!hasEmpiricalTrades) return '0.00';
     const w = effectiveWinRate / 100;
     const l = 1 - w;
-    const exp = (w * targetProfitPct) - (l * stopLossPct);
+    const realizedWin = displayResult?.avgWinPct != null && Number.isFinite(Number(displayResult.avgWinPct))
+      ? Math.abs(Number(displayResult.avgWinPct))
+      : targetProfitPct;
+    const realizedLoss = displayResult?.avgLossPct != null && Number.isFinite(Number(displayResult.avgLossPct))
+      ? Math.abs(Number(displayResult.avgLossPct))
+      : stopLossPct;
+    const exp = (w * realizedWin) - (l * realizedLoss);
     return exp.toFixed(2);
-  }, [hasEmpiricalTrades, effectiveWinRate, targetProfitPct, stopLossPct]);
+  }, [hasEmpiricalTrades, effectiveWinRate, displayResult, targetProfitPct, stopLossPct]);
 
   if (loading) return <Spinner text="Loading Strategy Lab Backtesting Engine…" />;
 

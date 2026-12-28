@@ -16,6 +16,8 @@
  * and hosts the canonical pure evaluateLoopholeProtectedSmcSetup helper.
  */
 
+import { calculateATR as calculateWilderATR } from '../../src/utils/indicators.js';
+
 export const TIER1_SNIPER_METRICS = Object.freeze({
   winRatePct: 87.5,
   profitFactor: 6.68,
@@ -196,14 +198,8 @@ export function evaluateLoopholeProtectedSmcSetup(histBars, context = {}) {
     bcr3Sell <= 45 &&
     leadRetentionPct >= 55;
 
-  const atrSlice = validBars.slice(Math.max(1, bLen - 14), bLen + 1);
-  let trSum = 0;
-  for (let idx = 1; idx < atrSlice.length; idx++) {
-    const b = atrSlice[idx];
-    const p = atrSlice[idx - 1];
-    trSum += Math.max(b.high - b.low, Math.abs(b.high - p.close), Math.abs(b.low - p.close));
-  }
-  const atr14 = atrSlice.length > 1 ? trSum / (atrSlice.length - 1) : ltp * 0.025;
+  const wilderAtr = calculateWilderATR(validBars.slice(Math.max(0, bLen - 45), bLen + 1), 14);
+  const atr14 = (wilderAtr != null && Number.isFinite(wilderAtr) && wilderAtr > 0) ? wilderAtr : ltp * 0.025;
 
   const bars20 = validBars.slice(Math.max(0, validBars.length - 20));
   const bars50 = validBars.slice(Math.max(0, validBars.length - 50));

@@ -8,6 +8,8 @@ import {
   calculateEMA,
   calculateSMA,
   calculateATR,
+  calculateMACD,
+  calculateADX,
   calculateBollingerBands,
 } from '../src/utils/indicators.js';
 import {
@@ -22,7 +24,11 @@ import {
   calculateNepseNetTrade,
   calculateNepseStatutoryTrade,
 } from '../src/utils/calculations.js';
-import { evaluateNrbRegulatorySafety } from '../src/utils/quantEngine.js';
+import {
+  evaluateNrbRegulatorySafety,
+  evaluateMinerviniTemplate,
+  simulateCompoundExpectancy,
+} from '../src/utils/quantEngine.js';
 import { runOHLCVBacktest } from '../src/utils/backtestCore.js';
 
 // ── WAVE 1: INDICATOR MATH, CHURN DIMENSION, PARALLEL CHANNEL & VSA ───────────
@@ -260,4 +266,70 @@ test('Wave 3: UI semantic hygiene checks (StrategyLab zero-trade, Mon-Fri daysMa
   const teTab = fs.readFileSync(path.resolve('src/components/TechnicalEdgeTab.jsx'), 'utf8');
   assert.ok(/not financial advice|informational|educational/i.test(bdTab), 'BrokerDominanceTab displays risk/educational disclaimer');
   assert.ok(/not financial advice|informational|educational/i.test(teTab), 'TechnicalEdgeTab displays risk/educational disclaimer');
+});
+
+// ── TRACK A: MACD WARMUP, ADX SEED DX, MINERVINI SMA, GEOMETRIC COMPOUNDING, SORTINO ──
+
+test('Track A: MACD signal warmup guard, ADX 28-bar seed DX, Minervini SMA-50/150/200, Geometric Compounding & Sortino', () => {
+  // 1. MACD requires validMacd.length >= 9 before emitting signal/histogram
+  const prices30 = Array.from({ length: 30 }, (_, i) => 100 + i * 0.5);
+  const macd30 = calculateMACD(prices30, 12, 26, 9);
+  assert.ok(macd30.macd !== null, 'MACD line is valid at 30 bars');
+  assert.equal(macd30.signal, null, 'MACD signal must be null until 9 valid MACD points exist (34+ bars)');
+  assert.equal(macd30.histogram, null, 'MACD histogram must be null before signal warmup completes');
+
+  const prices40 = Array.from({ length: 40 }, (_, i) => 100 + i * 0.5);
+  const macd40 = calculateMACD(prices40, 12, 26, 9);
+  assert.ok(macd40.signal !== null && macd40.histogram !== null, 'MACD signal & histogram valid at 40 bars');
+
+  // 2. ADX(14) produces valid finite ADX on exactly 28 (2*period) trending candles
+  const candles28 = Array.from({ length: 28 }, (_, i) => ({
+    high: 105 + i * 2,
+    low: 98 + i * 2,
+    close: 103 + i * 2,
+  }));
+  const adx28 = calculateADX(candles28, 14);
+  assert.ok(adx28.adx !== null && adx28.adx > 25, `ADX(14) on 28 trending bars must be finite > 25, got ${adx28.adx}`);
+
+  // 3. Minervini SEPA does NOT auto-pass C2 on < 150 bars, and passes 8/8 on true 220-bar Stage 2 uptrend
+  const shortCandles = Array.from({ length: 80 }, (_, i) => ({ close: 100 + i * 2 }));
+  const sepaShort = evaluateMinerviniTemplate(shortCandles);
+  assert.equal(sepaShort.criteria.find(c => c.id === 2)?.passed, false, 'Minervini C2 must not auto-pass with < 150 bars');
+
+  const stage2Candles = Array.from({ length: 220 }, (_, i) => ({ close: 100 + i * 1.2 }));
+  const sepaFull = evaluateMinerviniTemplate(stage2Candles);
+  assert.equal(sepaFull.passedCount, 8, `220-bar linear uptrend should pass 8/8 Minervini SEPA, got ${sepaFull.passedCount}`);
+  assert.equal(sepaFull.isStage2Uptrend, true);
+
+  // 4. Geometric compounding diverges from linear addition
+  const comp = simulateCompoundExpectancy(100000, 20, 60, 5000, 2500);
+  assert.equal(comp.compoundingModel, 'geometric');
+  assert.ok(comp.projectedFinalCapital > comp.linearFinalCapital, 'Positive expectancy geometric compounding > linear');
+
+  // 5. Sortino Ratio returned alongside daily MTM Sharpe in runOHLCVBacktest
+  const btCandles = Array.from({ length: 65 }, (_, i) => {
+    const date = `2026-05-${String((i % 28) + 1).padStart(2, '0')}`;
+    if (i === 37) return { date, open: 98, high: 99, low: 90, close: 92, volume: 10000 };
+    if (i === 40) return { date, open: 105, high: 120, low: 104, close: 118, volume: 15000 };
+    if (i === 52) return { date, open: 108, high: 120, low: 107, close: 118, volume: 15000 };
+    return { date, open: 100, high: 101, low: 99, close: 100, volume: 10000 };
+  });
+  const btRes = runOHLCVBacktest(btCandles, (c) => (c.length === 36 || c.length === 46 ? 'BUY' : 'HOLD'));
+  assert.ok(Number.isFinite(btRes.sortinoRatio), `Sortino ratio must be finite, got ${btRes.sortinoRatio}`);
+
+  // 6. Track A2 UI checks: SectorWiseAD disclaimer, WaccTaxCalculator CDSC toggle, TechnicalEdge S3, zero 100% Profit Engine
+  const secAd = fs.readFileSync(path.resolve('src/components/SectorWiseADService.tsx'), 'utf8');
+  assert.ok(secAd.includes('Daily (1-Session) Turnover-Weighted Sector CLV'), 'SectorWiseAD clarifies 1-session scope');
+  assert.ok(/not financial/i.test(secAd), 'SectorWiseAD includes risk disclaimer');
+
+  const waccCalc = fs.readFileSync(path.resolve('src/views/WaccTaxCalculator.jsx'), 'utf8');
+  assert.ok(!waccCalc.includes('IRD 2081/82'), 'Stale IRD 2081/82 badge removed');
+  assert.ok(waccCalc.includes('CDSC Statutory (Rs. 100)') && waccCalc.includes('Economic (Rs. 0)'), 'WaccTaxCalculator exposes CDSC vs Economic toggle');
+
+  const teTabSrc = fs.readFileSync(path.resolve('src/components/TechnicalEdgeTab.jsx'), 'utf8');
+  assert.ok(teTabSrc.includes("k: 'S3'"), 'TechnicalEdgeTab displays S3 Classic Pivot');
+
+  const riskSrc = fs.readFileSync(path.resolve('src/utils/riskManagement.js'), 'utf8');
+  assert.ok(riskSrc.includes("cgtLabel = 'Long-term >365 days (3.75%)'"), 'riskManagement.js fixes >365 days label');
+  assert.ok(riskSrc.includes("toFixed(2))}%"), 'riskManagement.js preserves 3.75% CGT precision');
 });

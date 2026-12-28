@@ -23,6 +23,8 @@ import {
   ExternalLink, AlertTriangle,
 } from 'lucide-react';
 const NepseAgentDashboard = retryableLazy(() => import('./NepseAgentDashboard')) as unknown as ComponentType<any>;
+const MultiStockCompareService = retryableLazy(() => import('./MultiStockCompareService')) as unknown as ComponentType<any>;
+const PortfolioTaxXRayService = retryableLazy(() => import('./PortfolioTaxXRayService')) as unknown as ComponentType<any>;
 const AlgorithmicSignalTrackRecord = retryableLazy(() => import('./AlgorithmicSignalTrackRecord').then(m => ({ default: m.AlgorithmicSignalTrackRecord }))) as unknown as ComponentType<any>;
 import { FloorsheetServiceTab } from './FloorsheetServiceTab';
 import type { LucideIcon } from 'lucide-react';
@@ -271,8 +273,8 @@ interface ServiceDef { id: string; name: string; icon: LucideIcon; color: string
 const ALL_SERVICES: ServiceDef[] = [
   // ── 1. Flagship Analytical Suites (15 Tools) ──
   { id: 'swing-trade-selector',       name: '🎯 Short-Term Swing Selector & Edge Validator', icon: Target,             color: 'rose',    cat: 'flagship', star: true },
-  { id: 'master-100-profit',          name: '👑 Master Guide: 100% Profit Engine',          icon: Crown,              color: 'emerald', cat: 'flagship', star: true },
-  { id: 'multibagger-hunter',         name: '🎯 100% Hunter — 8-Gate Multibagger Screener', icon: Target,             color: 'rose',    cat: 'flagship', star: true },
+  { id: 'master-100-profit',          name: '👑 Master Quantitative Alpha Engine',          icon: Crown,              color: 'emerald', cat: 'flagship', star: true },
+  { id: 'multibagger-hunter',         name: '🎯 8-Gate Multibagger Hunter Screener',        icon: Target,             color: 'rose',    cat: 'flagship', star: true },
   { id: 'minervini-leaderboard',      name: '🏆 Minervini Stage 2 Leader Board + OAMI',     icon: Award,              color: 'purple',  cat: 'flagship', star: true },
   { id: 'daily-prime-pick',           name: 'Daily Prime Breakout & Buy-Zone Pick',          icon: Flame,              color: 'emerald', cat: 'flagship', star: true },
   { id: 'short-term-profit-plan',     name: '1–2W Short-Term Profit Plan',                  icon: Zap,                color: 'yellow',  cat: 'flagship', star: true },
@@ -410,6 +412,8 @@ const ALL_SERVICES: ServiceDef[] = [
 
   // ── 8. Your Personal Desk (6 Tools) ──
   { id: 'portfolio',                  name: 'Portfolio Tracker & Real P&L',                 icon: Briefcase,          color: 'cyan',    cat: 'desk', star: true },
+  { id: 'portfolio-tax-xray',         name: 'Portfolio X-Ray & 365D CGT Tax Planner',       icon: PieChart,           color: 'amber',   cat: 'desk', star: true },
+  { id: 'multi-stock-compare',        name: 'Multi-Stock Side-by-Side Quant Matrix',        icon: Scale,              color: 'cyan',    cat: 'valuation', star: true },
   { id: 'watchlist',                  name: 'Watchlist & Telemetry Alerts',                 icon: Eye,                color: 'purple',  cat: 'desk', star: true },
   { id: 'smart-trade-journal',        name: 'Drabyashree Smart Trade Journal & Setup Notes', icon: BookOpen,           color: 'emerald', cat: 'desk', star: true },
   { id: 'stock-alerts',               name: 'Real-Time Price Target & Stop Alerts',         icon: Bell,               color: 'yellow',  cat: 'desk', star: true },
@@ -1170,8 +1174,8 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
         { key: 'high', label: 'High', align: 'right' },
         { key: 'low', label: 'Low', align: 'right' },
         { key: 'pivotP', label: 'Pivot (P)', align: 'right', bold: true, format: (_v, r) => ((Number(r.high) + Number(r.low) + Number(r.ltp)) / 3).toFixed(2) },
-        { key: 'pivotR1', label: 'R1', align: 'right', format: (_v, r) => { const p = (Number(r.high) + Number(r.low) + Number(r.ltp)) / 3; return (2 * p - Number(r.low)).toFixed(2); }, colorFn: () => '#34d399' },
-        { key: 'pivotS1', label: 'S1', align: 'right', format: (_v, r) => { const p = (Number(r.high) + Number(r.low) + Number(r.ltp)) / 3; return (2 * p - Number(r.high)).toFixed(2); }, colorFn: () => '#fb7185' },
+        { key: 'pivotR1', label: 'R1', align: 'right', format: (_v, r) => { const p = (Number(r.high) + Number(r.low) + Number(r.ltp)) / 3; return (2 * p - Number(r.low)).toFixed(2); }, colorFn: () => '#fb7185' },
+        { key: 'pivotS1', label: 'S1', align: 'right', format: (_v, r) => { const p = (Number(r.high) + Number(r.low) + Number(r.ltp)) / 3; return (2 * p - Number(r.high)).toFixed(2); }, colorFn: () => '#34d399' },
       ]}
       banner={{ text: 'Classic Floor Trader Pivot Points (P, R1, S1) derived from session High, Low, and Close.' }}
       insight="Trade rejections at pivots; trade breaks only with volume." />
@@ -1212,7 +1216,7 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
         { key: 'tcSpread', label: 'EMA20/50 Spread', align: 'right', bold: true, format: (_v, s) => { const e = evaluateStrongTrend(s, getCachedCandlesFor(s)); return e.emaSpreadPct != null ? `+${e.emaSpreadPct}%` : '—'; }, colorFn: () => '#10b981' },
         { key: 'rsi', label: 'RSI', align: 'right', format: (v) => (v != null ? Number(v).toFixed(1) : '—') },
       ]}
-      banner={{ type: 'success', text: 'Trend Continuation — Bullish EMA-20 > EMA-50 stack with healthy RSI (50–74) without overextension.' }}
+      banner={{ type: 'success', text: 'Trend Continuation — Bullish EMA-20 > SMA-50 stack with healthy RSI (50–74) without overextension.' }}
       insight="Ride confirmed trends with trailing stops under EMA-20." />
   ),
   'strong-trend': (props: any) => (
@@ -1259,6 +1263,8 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
 
   // Desk
   'portfolio': PortfolioTool,
+  'portfolio-tax-xray': PortfolioTaxXRayService,
+  'multi-stock-compare': MultiStockCompareService,
   'watchlist': WatchlistTool,
   'trade-notes': TradeNotesTool,
   'smart-trade-journal': TradeNotesTool,

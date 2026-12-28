@@ -2,12 +2,15 @@
 // Unified Portfolio & Bulk IPO Hub
 // Merges Portfolio management and Bulk MeroShare IPO operations into a single tab.
 
-import React, { useState, useEffect } from 'react';
-import { Wallet, Layers, Sparkles, TrendingUp, Sliders, CheckCircle2 } from 'lucide-react';
+import React, { useState, useEffect, Suspense } from 'react';
+import { Wallet, Layers, Sparkles, TrendingUp, Sliders, CheckCircle2, PieChart } from 'lucide-react';
 import Portfolio from './Portfolio';
 import MeroShareHub from './MeroShareHub';
 import CapitalRiskSimulatorView from './CapitalRiskSimulatorView';
+import { retryableLazy } from '../utils/retryableLazy';
 import { triggerHaptic } from '../utils/haptics';
+
+const PortfolioTaxXRayService = retryableLazy(() => import('./PortfolioTaxXRayService'));
 
 export default function PortfolioHub({
   marketStocks = [],
@@ -22,11 +25,12 @@ export default function PortfolioHub({
     if (initialSubTab === 'accounts') return 'accounts';
     if (initialSubTab === 'synced') return 'synced';
     if (initialSubTab === 'simulator') return 'simulator';
+    if (initialSubTab === 'tax_xray') return 'tax_xray';
     return 'portfolio';
   });
 
   useEffect(() => {
-    if (initialSubTab === 'bulk_ipo' || initialSubTab === 'portfolio' || initialSubTab === 'accounts' || initialSubTab === 'synced' || initialSubTab === 'simulator') {
+    if (initialSubTab === 'bulk_ipo' || initialSubTab === 'portfolio' || initialSubTab === 'accounts' || initialSubTab === 'synced' || initialSubTab === 'simulator' || initialSubTab === 'tax_xray') {
       setSubTab(initialSubTab);
     }
   }, [initialSubTab]);
@@ -34,7 +38,7 @@ export default function PortfolioHub({
   useEffect(() => {
     const handleSubtabNav = (e) => {
       const target = e?.detail?.subTab;
-      if (target === 'bulk_ipo' || target === 'portfolio' || target === 'accounts' || target === 'synced' || target === 'simulator') {
+      if (target === 'bulk_ipo' || target === 'portfolio' || target === 'accounts' || target === 'synced' || target === 'simulator' || target === 'tax_xray') {
         setSubTab(target);
       }
     };
@@ -117,6 +121,18 @@ export default function PortfolioHub({
             <Sliders style={{ width: 15, height: 15 }} />
             <span>Risk Simulator</span>
           </button>
+
+          <button
+            onClick={() => {
+              triggerHaptic(25);
+              setSubTab('tax_xray');
+            }}
+            className={`segmented-pill ${subTab === 'tax_xray' ? 'active' : ''}`}
+            title="Sector Concentration, 365-Day CGT Countdown & ATR Risk X-Ray"
+          >
+            <PieChart style={{ width: 15, height: 15 }} />
+            <span>Tax X-Ray</span>
+          </button>
         </div>
       </div>
 
@@ -136,6 +152,15 @@ export default function PortfolioHub({
           <CapitalRiskSimulatorView
             onNavigateToPortfolio={() => setSubTab('portfolio')}
           />
+        ) : subTab === 'tax_xray' ? (
+          <div style={{ padding: '14px', maxWidth: 1120, width: '100%', margin: '0 auto' }}>
+            <Suspense fallback={<div style={{ padding: 24, textAlign: 'center', color: '#94a3b8', fontSize: 12 }}>Loading Portfolio X-Ray…</div>}>
+              <PortfolioTaxXRayService
+                marketStocks={marketStocks}
+                onSelectStock={onSelectStock}
+              />
+            </Suspense>
+          </div>
         ) : (
           <MeroShareHub
             userId={userId}

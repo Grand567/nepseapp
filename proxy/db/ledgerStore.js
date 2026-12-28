@@ -132,7 +132,26 @@ if (shouldAllowSeedRestore && existingDbSize >= 100000 && hasPersistentDisk && p
     }
   } catch (_) {}
 }
-const needsRestore = shouldAllowSeedRestore;
+// Startup SQLite Integrity Auto-Heal Guard: detect truncated/corrupted local DB and force safe restore from .db.gz
+let isExistingDbCorrupt = false;
+if (existingDbSize >= 100000 && primaryGzFile) {
+  let probeDb = null;
+  try {
+    probeDb = new Database(dbPath, { readonly: true, fileMustExist: true });
+    const qc = probeDb.pragma("quick_check");
+    if (!Array.isArray(qc) || qc.length !== 1 || qc[0]?.quick_check !== "ok") {
+      isExistingDbCorrupt = true;
+      console.error("[Drabyashree Ledger] ⚠️ PRAGMA quick_check failed on startup:", qc?.[0]?.quick_check || "malformed", "— triggering auto-heal restore from", primaryGzFile);
+    }
+  } catch (qcErr) {
+    isExistingDbCorrupt = true;
+    console.error("[Drabyashree Ledger] ⚠️ SQLite startup corruption detected:", qcErr?.message || qcErr, "— triggering auto-heal restore from", primaryGzFile);
+  } finally {
+    try { probeDb?.close(); } catch (_) {}
+  }
+}
+
+const needsRestore = shouldAllowSeedRestore || isExistingDbCorrupt;
 
 if (needsRestore && primaryGzFile) {
   const lockPath = `${dbPath}.restore.lock`;
@@ -168,7 +187,7 @@ if (needsRestore && primaryGzFile) {
       ? fs.readFileSync(appliedStampPath, "utf8").trim()
       : "";
     const latestSize = fs.existsSync(dbPath) ? (fs.statSync(dbPath).size || 0) : 0;
-    const stillNeedsRestore = latestSize < 100000 || !latestStamp || latestStamp !== targetGzSig;
+    const stillNeedsRestore = isExistingDbCorrupt || latestSize < 100000 || !latestStamp || latestStamp !== targetGzSig;
 
     if (stillNeedsRestore && lockFd !== null) {
       const t0 = Date.now();
@@ -177,6 +196,20 @@ if (needsRestore && primaryGzFile) {
         zlib.createGunzip(),
         fs.createWriteStream(tmpPath)
       );
+      // Verify decompressed archive passes quick_check before replacing live DB
+      let verifyDb = null;
+      try {
+        verifyDb = new Database(tmpPath, { readonly: true, fileMustExist: true });
+        const vqc = verifyDb.pragma("quick_check");
+        if (!Array.isArray(vqc) || vqc.length !== 1 || vqc[0]?.quick_check !== "ok") {
+          throw new Error(`Archive quick_check failed: ${vqc?.[0]?.quick_check || "invalid"}`);
+        }
+      } finally {
+        try { verifyDb?.close(); } catch (_) {}
+      }
+      if (isExistingDbCorrupt && fs.existsSync(dbPath)) {
+        try { fs.copyFileSync(dbPath, `${dbPath}.corrupt.bak`); } catch (_) {}
+      }
       try { if (fs.existsSync(`${dbPath}-wal`)) fs.unlinkSync(`${dbPath}-wal`); } catch (_) {}
       try { if (fs.existsSync(`${dbPath}-shm`)) fs.unlinkSync(`${dbPath}-shm`); } catch (_) {}
       fs.renameSync(tmpPath, dbPath);

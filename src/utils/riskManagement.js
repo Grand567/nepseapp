@@ -335,7 +335,7 @@ export function calculateNetProfit({
     cgtLabel = 'Institutional (10%)';
   } else if (isLongTerm) {
     cgtRate  = CGT_LONG_TERM;
-    cgtLabel = `Long-term >${resolvedHoldingDays ?? 365} days (3.75%)`;
+    cgtLabel = 'Long-term >365 days (3.75%)';
   } else {
     cgtRate  = CGT_SHORT_TERM;
     cgtLabel = `Short-term ≤365 days (5%)`;
@@ -365,7 +365,7 @@ export function calculateNetProfit({
     holdingDays: resolvedHoldingDays,
     investorType,
     cgtLabel,
-    cgtRate: `${parseFloat((cgtRate * 100).toFixed(1))}%`,
+    cgtRate: `${parseFloat((cgtRate * 100).toFixed(2))}%`,
 
     // Buy side breakdown
     buyValue:       +buyValue.toFixed(2),

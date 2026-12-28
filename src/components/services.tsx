@@ -16,6 +16,7 @@ import {
   fetchRealBrokerAnalysis, fetchAvailableTradingDates, getProxyBase, mapWithConcurrency,
 } from '../utils/liveData';
 import { getWatchlist, addToWatchlist, removeFromWatchlist } from '../utils/watchlist';
+import { evaluateWatchlistTelemetryRow, evaluateSmartAlertRule } from '../utils/portfolioAnalyticsEngine';
 import { getTodayStaticAnalyticsDirect } from '../utils/localLedgerManager';
 
 export type EnrichedStock = Record<string, any>;
@@ -5749,9 +5750,61 @@ export function WatchlistTool() {
       ) : (
         <>
           <DataTable
-            data={watchedStocks.map((s) => ({ ...s, remove: s.symbol }))}
+            data={watchedStocks.map((s) => {
+              const tel = evaluateWatchlistTelemetryRow(s);
+              return { ...s, _tel: tel, remove: s.symbol };
+            })}
             cols={[
               ...DEFAULT_COLS,
+              {
+                key: '_tel',
+                label: 'Technical Edge',
+                align: 'center',
+                format: (t) => {
+                  if (!t) return '—';
+                  const cls =
+                    t.edgeTone === 'bullish'
+                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                      : t.edgeTone === 'bearish'
+                      ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                      : t.edgeTone === 'info'
+                      ? 'bg-sky-500/15 text-sky-300 border-sky-500/35'
+                      : 'bg-slate-800 text-slate-300 border-slate-700';
+                  return <span className={`inline-block rounded-full border px-2 py-0.5 text-[10.5px] font-bold ${cls}`}>{t.edgeLabel}</span>;
+                },
+              },
+              {
+                key: '_tel',
+                label: 'Broker Dominance',
+                align: 'center',
+                format: (t) => {
+                  if (!t) return '—';
+                  const cls =
+                    t.domTone === 'bullish'
+                      ? 'text-emerald-400'
+                      : t.domTone === 'bearish'
+                      ? 'text-rose-400'
+                      : 'text-slate-400';
+                  return (
+                    <span className={`text-[11px] font-bold ${cls}`}>
+                      {t.domLabel}{t.domSpread != null ? ` (${t.domSpread >= 0 ? '+' : ''}${t.domSpread}%)` : ''}
+                    </span>
+                  );
+                },
+              },
+              {
+                key: '_tel',
+                label: 'Support Dist',
+                align: 'right',
+                format: (t) =>
+                  t?.supportDistPct != null ? (
+                    <span className={`font-mono text-[11px] font-bold ${t.supportDistPct <= 3.5 ? 'text-emerald-400' : 'text-slate-300'}`}>
+                      +{t.supportDistPct}%
+                    </span>
+                  ) : (
+                    '—'
+                  ),
+              },
               {
                 key: 'remove',
                 label: '',
@@ -6690,43 +6743,75 @@ export function AlertsTool() {
   const [f, setF] = useState({ symbol: '', level: '', dir: 'above' });
   const [stocks, setStocks] = useState<EnrichedStock[]>([]);
   useEffect(() => { loadNepseData().then(({ stocks }) => setStocks(stocks)); }, []);
-  const hit = (al: any) => {
-    const s = stocks.find((x) => x.symbol === al.symbol);
-    if (!s || !s.ltp || s.ltp <= 0) return false;
-    return al.dir === 'above' ? s.ltp >= al.level : s.ltp <= al.level;
+
+  const needsThreshold = f.dir !== 'broker_buyer_control';
+  const defaultPlaceholder =
+    f.dir === 'rsi_below' ? 'e.g. 32' :
+    f.dir === 'rsi_above' ? 'e.g. 72' :
+    f.dir === 'near_support' ? 'Max % (e.g. 3.5)' :
+    f.dir === 'broker_buyer_control' ? 'Edge % (default 8)' :
+    'Price level (Rs.)';
+
+  const handleAddAlert = () => {
+    if (!f.symbol) return;
+    const rawLvl = parseFloat(f.level);
+    const lvl = Number.isFinite(rawLvl) && rawLvl > 0
+      ? rawLvl
+      : f.dir === 'broker_buyer_control' ? 8
+      : f.dir === 'near_support' ? 3.5
+      : NaN;
+    if (!Number.isFinite(lvl) || lvl <= 0) return;
+    setAlerts([{ id: Date.now(), ...f, level: lvl }, ...alerts]);
+    setF({ ...f, level: '' });
   };
+
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3 bg-slate-900/60 p-3.5 rounded-2xl border border-slate-800">
-        <h3 className="text-base font-bold text-white tracking-wide">Stock Target Alerts & Triggers</h3>
+        <div>
+          <h3 className="text-base font-bold text-white tracking-wide">Smart Price, RSI, Support &amp; Broker Alerts</h3>
+          <p className="text-xs text-slate-400">Trigger rules evaluated live against NEPSE LTP, Wilder RSI(14), Support Floors, and Broker Dominance.</p>
+        </div>
       </div>
-      <InfoBanner type="success"><Bell size={13} className="mr-1 inline" /> Price alerts are evaluated against live LTP every time you open this tab.</InfoBanner>
+      <InfoBanner type="success"><Bell size={13} className="mr-1 inline" /> Alerts support Price levels, RSI Oversold/Overbought, Support Proximity, and Broker Dominance buyer flips.</InfoBanner>
       <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-4 items-end">
         <div>
           <label className="mb-1 block text-[11px] font-semibold text-slate-400">Stock Symbol</label>
           <StockSearchSelect value={f.symbol} onChange={(sym) => setF({ ...f, symbol: sym })} placeholder="Stock symbol…" stocks={stocks} />
         </div>
         <div>
-          <label className="mb-1 block text-[11px] font-semibold text-slate-400">Condition</label>
+          <label className="mb-1 block text-[11px] font-semibold text-slate-400">Trigger Type</label>
           <select value={f.dir} onChange={(e) => setF({ ...f, dir: e.target.value })} className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2.5 text-xs text-white">
-            <option value="above">Crosses above</option>
-            <option value="below">Falls below</option>
+            <option value="above">Price crosses above (Rs.)</option>
+            <option value="below">Price falls below (Rs.)</option>
+            <option value="rsi_below">RSI(14) Oversold ≤</option>
+            <option value="rsi_above">RSI(14) Overbought ≥</option>
+            <option value="broker_buyer_control">Broker Dominance: Strong Buyers</option>
+            <option value="near_support">Near Support Zone (≤ %)</option>
           </select>
         </div>
         <div>
-          <label className="mb-1 block text-[11px] font-semibold text-slate-400">Price Level (Rs.)</label>
-          <input type="number" placeholder="Price level" value={f.level} onChange={(e) => setF({ ...f, level: e.target.value })} className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-xs text-white placeholder:text-slate-500" />
+          <label className="mb-1 block text-[11px] font-semibold text-slate-400">
+            {f.dir === 'rsi_below' || f.dir === 'rsi_above' ? 'RSI Threshold' : f.dir === 'near_support' ? 'Max Support Distance (%)' : f.dir === 'broker_buyer_control' ? 'Min Buyer Edge (%)' : 'Price Level (Rs.)'}
+          </label>
+          <input type="number" placeholder={defaultPlaceholder} value={f.level} onChange={(e) => setF({ ...f, level: e.target.value })} className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-xs text-white placeholder:text-slate-500" />
         </div>
-        <button onClick={() => { const lvl = parseFloat(f.level); if (f.symbol && Number.isFinite(lvl) && lvl > 0) { setAlerts([{ id: Date.now(), ...f, level: lvl }, ...alerts]); setF({ ...f, level: '' }); } }} className="cursor-pointer rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-blue-700 h-[38px]">+ Alert</button>
+        <button onClick={handleAddAlert} disabled={!f.symbol || (needsThreshold && !f.level)} className="cursor-pointer rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-blue-700 h-[38px] disabled:opacity-50">+ Add Alert</button>
       </div>
       {alerts.length === 0 ? <NoData message="No alerts set." /> : (
         <div className="grid gap-2">
           {alerts.map((al) => {
-            const h = hit(al);
+            const st = stocks.find((x) => x.symbol === al.symbol) || null;
+            const res = evaluateSmartAlertRule(al, st);
             return (
-              <div key={al.id} className={`flex items-center justify-between rounded-lg border p-3 text-sm ${h ? 'border-emerald-800/60 bg-emerald-950/40 text-emerald-200' : 'border-slate-800 bg-slate-900/80 text-white'}`}>
-                <div><strong>{al.symbol}</strong> {al.dir === 'above' ? '≥' : '≤'} Rs. {al.level} {h && <span className="ml-2 rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white">TRIGGERED</span>}</div>
-                <button onClick={() => setAlerts(alerts.filter((x) => x.id !== al.id))} className="cursor-pointer text-xs font-bold text-red-400">Remove</button>
+              <div key={al.id} className={`flex items-center justify-between gap-3 rounded-lg border p-3 text-sm ${res.triggered ? 'border-emerald-800/60 bg-emerald-950/40 text-emerald-200' : 'border-slate-800 bg-slate-900/80 text-white'}`}>
+                <div>
+                  <strong>{al.symbol}</strong>{' '}
+                  <span className="text-slate-300">{res.summary}</span>
+                  <span className="ml-2 text-xs font-mono text-slate-400">({res.currentText})</span>
+                  {res.triggered && <span className="ml-2 rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white">TRIGGERED</span>}
+                </div>
+                <button onClick={() => setAlerts(alerts.filter((x) => x.id !== al.id))} className="cursor-pointer text-xs font-bold text-red-400 shrink-0">Remove</button>
               </div>
             );
           })}

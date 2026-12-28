@@ -261,8 +261,9 @@ export function runOHLCVBacktest(candles, strategyFn, options = {}) {
   const expectancy     = trades.length > 0 ? trades.reduce((s, t) => s + t.pnl, 0) / trades.length : 0;
   const strategyReturn = (cash - initialCapital) / initialCapital;
 
-  // ── F2: Annualized Sharpe Ratio from daily MTM equity curve (unbiased capital-utilization Sharpe) ──
+  // ── F2: Annualized Sharpe & Sortino Ratios from daily MTM equity curve ──
   let sharpeRatio = null;
+  let sortinoRatio = null;
   if (trades.length >= 2 && equityCurve.length >= 20) {
     const dailyRf = riskFreeRate / 240;
     const dailyExcess = [];
@@ -277,6 +278,11 @@ export function runOHLCVBacktest(candles, strategyFn, options = {}) {
       const varianceDaily = dailyExcess.reduce((s, r) => s + Math.pow(r - meanDaily, 2), 0) / Math.max(1, dailyExcess.length - 1);
       const stdDaily = Math.sqrt(varianceDaily);
       sharpeRatio = stdDaily > 1e-8 ? +((meanDaily / stdDaily) * Math.sqrt(240)).toFixed(2) : null;
+
+      // Sortino Ratio: downside deviation below daily risk-free hurdle
+      const downsideSqSum = dailyExcess.reduce((s, r) => s + (r < 0 ? r * r : 0), 0);
+      const downsideDev = Math.sqrt(downsideSqSum / dailyExcess.length);
+      sortinoRatio = downsideDev > 1e-8 ? +((meanDaily / downsideDev) * Math.sqrt(240)).toFixed(2) : null;
     }
   }
 
@@ -324,8 +330,9 @@ export function runOHLCVBacktest(candles, strategyFn, options = {}) {
     totalDpFee:     +totalDp.toFixed(2),
     totalCgt:       +totalCgt.toFixed(2),
     totalFees:      +totalFees.toFixed(2),
-    // F2: Sharpe ratio
+    // F2: Sharpe & Sortino ratios
     sharpeRatio,
+    sortinoRatio,
     sharpeNote: sharpeRatio !== null
       ? `Annualised Sharpe vs ${(riskFreeRate * 100).toFixed(1)}% risk-free rate.`
       : 'Insufficient trades for Sharpe calculation.',
