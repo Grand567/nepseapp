@@ -9,7 +9,9 @@ import {
   listUserSmartAlerts,
   deleteUserSmartAlert,
   evaluateAndDispatchUserSmartAlerts,
+  hydrateStocksForAlerts,
 } from '../proxy/utils/userSmartAlertsStore.mjs';
+import { evaluateSmartAlertRule } from '../src/utils/portfolioAnalyticsEngine.js';
 import {
   fitPlattScaling,
   applyPlattCalibration,
@@ -117,4 +119,62 @@ test('predictMultiHorizonProbabilities integrates Walk-Forward Platt Calibration
   assert.ok(res.calibrationSummary.oosSampleSize >= 15);
   assert.ok(Number.isFinite(res.calibrationSummary.oosBrierScore));
   assert.ok(res.horizons['3D'].calibration.isCalibrated);
+});
+
+test('Background Smart Alerts hydrate raw live ticks so ALL 4 rule types fire (incl. bcr3SellPct alias)', async () => {
+  const tmpFile = path.join(os.tmpdir(), `drabyashree_alerts_hydrate_${Date.now()}.json`);
+  try {
+    upsertUserSmartAlert({ id: 'h_px', symbol: 'NABIL', dir: 'above', level: 550 }, { filePath: tmpFile });
+    upsertUserSmartAlert({ id: 'h_rsi', symbol: 'CHCL', dir: 'rsi_below', level: 32 }, { filePath: tmpFile });
+    upsertUserSmartAlert({ id: 'h_sup', symbol: 'SHIVM', dir: 'near_support', level: 3.0 }, { filePath: tmpFile });
+    upsertUserSmartAlert({ id: 'h_dom', symbol: 'GBIME', dir: 'broker_buyer_control', level: 10 }, { filePath: tmpFile });
+
+    // Raw unenriched live ticks (no rsi, no operatorCostFloor, no scr3SellPct!)
+    const rawTicks = [
+      { symbol: 'NABIL', ltp: 556, pChange: 1.8 },
+      { symbol: 'CHCL', ltp: 492, pChange: -1.1 },
+      { symbol: 'SHIVM', ltp: 508, pChange: 0.4 },
+      { symbol: 'GBIME', ltp: 245, pChange: 2.0 },
+    ];
+
+    const staticAnalytics = {
+      scrips: {
+        CHCL: { sector: 'Hydro Power', short_term_static: { daily_oscillators: { rsi_14: 29.4, ema_20: 510, sma_50: 520 } } },
+        SHIVM: { sector: 'Manufacturing', short_term_static: { smart_money_5d_flow: { operator_cost_floor: 500 } } },
+      },
+    };
+    // Note: backend brokerMap sets bcr3SellPct (NOT scr3SellPct)!
+    const brokerMap = {
+      GBIME: { bcr3BuyPct: 48.5, bcr3SellPct: 28.0 },
+    };
+
+    const hydrated = hydrateStocksForAlerts(rawTicks, { staticAnalytics, brokerMap });
+    const gbime = hydrated.find((s) => s.symbol === 'GBIME');
+    assert.equal(gbime.bcr3BuyPct, 48.5);
+    assert.equal(gbime.scr3SellPct, 28.0);
+
+    // Direct evaluateSmartAlertRule alias check without pre-hydration
+    assert.equal(evaluateSmartAlertRule({ dir: 'broker_buyer_control', level: 10 }, { bcr3BuyPct: 46, bcr3SellPct: 30 }).triggered, true);
+
+    const run = await evaluateAndDispatchUserSmartAlerts(rawTicks, {
+      filePath: tmpFile,
+      staticAnalytics,
+      brokerMap,
+      forceBypassCooldown: true,
+      sendTelegramFn: async () => ({ success: true }),
+      dispatchPushFn: async () => {},
+    });
+    assert.equal(run.triggered.length, 4, `All 4 rule types must trigger from raw ticks + static/broker hydration, got ${run.triggered.map((t) => t.id).join(',')}`);
+    assert.equal(run.dispatchedTelegram, 4);
+    assert.equal(run.dispatchedPush, 4);
+
+    // Verify UI displays Walk-Forward Calibration badge & Telegram has /alert commands
+    const alphaUi = fs.readFileSync(path.resolve('src/components/AlphaCommandCenter.tsx'), 'utf8');
+    assert.ok(alphaUi.includes('calibrationSummary') && alphaUi.includes('oosAccuracyPct') && alphaUi.includes('oosBrierScore'), 'AlphaCommandCenter displays OOS calibration metrics');
+
+    const tgSrc = fs.readFileSync(path.resolve('proxy/telegramNotifier.mjs'), 'utf8');
+    assert.ok(tgSrc.includes("'/alerts'") && tgSrc.includes("'/alert '") && tgSrc.includes("'/delalert '"), 'Telegram supports /alert, /alerts, and /delalert commands');
+  } finally {
+    if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+  }
 });

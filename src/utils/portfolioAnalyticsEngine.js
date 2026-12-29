@@ -18,13 +18,13 @@ function num(v, fallback = null) {
  */
 export function evaluateWatchlistTelemetryRow(stock = {}) {
   const ltp = num(stock.ltp ?? stock.close, 0);
-  const ema20 = num(stock.ema20, null);
-  const sma50 = num(stock.sma50 ?? stock.ema50, null);
-  const rsi = num(stock.rsi, null);
+  const ema20 = num(stock.ema20 ?? stock.ema_20, null);
+  const sma50 = num(stock.sma50 ?? stock.sma_50 ?? stock.ema50, null);
+  const rsi = num(stock.rsi ?? stock.rsi14 ?? stock.rsi_14, null);
   const pChange = num(stock.pChange, 0);
   const rvol = num(stock.volumeSurgeRatio ?? stock.rvol, 1);
-  const bcr3 = num(stock.bcr3BuyPct, null);
-  const scr3 = num(stock.scr3SellPct, null);
+  const bcr3 = num(stock.bcr3BuyPct ?? stock.bcr3_buy_pct, null);
+  const scr3 = num(stock.scr3SellPct ?? stock.bcr3SellPct ?? stock.scr3_sell_pct, null);
   const bbw = num(stock.bbwPct ?? stock.bollingerBandwidth, null);
 
   // Technical Edge compact status
@@ -76,11 +76,11 @@ export function evaluateWatchlistTelemetryRow(stock = {}) {
 
   // Nearest verifiable support anchor below LTP
   const supportCandidates = [
-    num(stock.operatorCostFloor, null),
-    num(stock.nearestSupport, null),
+    num(stock.operatorCostFloor ?? stock.operator_cost_floor, null),
+    num(stock.nearestSupport ?? stock.nearest_support, null),
     sma50,
     ema20,
-    num(stock.low52w, null),
+    num(stock.low52w ?? stock.low_52w, null),
   ].filter((v) => v != null && v > 0 && ltp > 0 && v <= ltp * 1.01);
 
   const nearestSupport = supportCandidates.length > 0 ? Math.max(...supportCandidates) : null;
@@ -177,9 +177,9 @@ export function evaluateSmartAlertRule(alert = {}, stock = null) {
   const dir = String(alert.dir || 'above');
   const threshold = num(alert.level, 0);
   const ltp = num(stock.ltp ?? stock.close, 0);
-  const rsi = num(stock.rsi, null);
-  const bcr3 = num(stock.bcr3BuyPct, null);
-  const scr3 = num(stock.scr3SellPct, null);
+  const rsi = num(stock.rsi ?? stock.rsi14 ?? stock.rsi_14, null);
+  const bcr3 = num(stock.bcr3BuyPct ?? stock.bcr3_buy_pct, null);
+  const scr3 = num(stock.scr3SellPct ?? stock.bcr3SellPct ?? stock.scr3_sell_pct, null);
 
   if (dir === 'above') {
     return {

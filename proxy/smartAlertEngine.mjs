@@ -1737,6 +1737,7 @@ export async function runMarketAlertScanCycle({
       const isTestEnvUser = process.env.NODE_ENV === 'test' || process.env.SUPPRESS_TEST_ALERTS === 'true';
       const allowUserTg = !isTestEnvUser || process.env.TEST_LIVE_TELEGRAM === 'true';
       await evaluateAndDispatchUserSmartAlerts(stocks, {
+        staticAnalytics: (() => { try { return readTodayStaticAnalytics(); } catch (_) { return null; } })(),
         sendTelegramFn: allowUserTg ? sendTelegramMessage : null,
         dispatchPushFn: allowUserTg ? dispatchFcmNotification : null,
       });

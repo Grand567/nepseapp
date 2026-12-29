@@ -77,6 +77,11 @@ import {
   fetchStockSpecificNews,
   fetchLiveStockDividends,
 } from './utils/liveFundamentalsFetcher.mjs';
+import {
+  listUserSmartAlerts,
+  upsertUserSmartAlert,
+  deleteUserSmartAlert,
+} from './utils/userSmartAlertsStore.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -5403,6 +5408,7 @@ export async function handleTelegramCommand(text, {
       `  👉 <code>/track SHIVM 510 484 100</code> | <code>/track GHL 285</code> | <code>/track SHIVM, GHL</code>`,
       `• <code>/list</code> (<code>/holdings</code>): Tracked holdings, Net P&amp;L (after fees &amp; CGT) &amp; T+2 status`,
       `• <code>/sl</code> (<code>/targets</code>): Stop-Loss floors &amp; profit targets | <code>/remove SYMBOL</code>: Untrack`,
+      `• <code>/alert SYM RULE [VAL]</code> | <code>/alerts</code> | <code>/delalert SYM</code>: Smart Price/RSI/Support/Broker alerts`,
       `• <code>/ping</code>: Verify server connection`,
       `──────────────────────────`,
       `⚙️ <i>Pro / Legacy Scanners (all active): <code>/dots [SYM]</code>, <code>/sniper</code>, <code>/pillars</code>, <code>/guide</code>, <code>/breakout</code>, <code>/b58</code>, <code>/playbook</code></i>`,
@@ -6069,6 +6075,89 @@ export async function handleTelegramCommand(text, {
       }
     }
     return await sendTelegramMessage(results.join('\n') || 'Please specify a symbol, e.g. <code>/remove SHIVM</code>', { chatId });
+  }
+
+  // 4b. SMART SIGNAL ALERTS (/alerts, /alert SYMBOL RULE [VAL], /delalert SYMBOL_OR_ID)
+  if (lower === '/alerts' || lower === 'alerts') {
+    const list = listUserSmartAlerts();
+    if (!list || list.length === 0) {
+      return await sendTelegramMessage([
+        `📭 <b>No Smart Signal Alerts set yet.</b>`,
+        `──────────────────────────`,
+        `<b>Create via Telegram:</b>`,
+        `• <code>/alert NABIL above 580</code>`,
+        `• <code>/alert CHCL below 480</code>`,
+        `• <code>/alert SHIVM rsi_below 32</code>`,
+        `• <code>/alert NABIL rsi_above 72</code>`,
+        `• <code>/alert SHIVM broker 10</code> (Buyer dominance edge %)`,
+        `• <code>/alert CHCL support 3.5</code> (Within % of support)`
+      ].join('\n'), { chatId });
+    }
+    const labelMap = {
+      above: (l) => `LTP ≥ Rs. ${l}`,
+      below: (l) => `LTP ≤ Rs. ${l}`,
+      rsi_below: (l) => `RSI(14) ≤ ${l}`,
+      rsi_above: (l) => `RSI(14) ≥ ${l}`,
+      broker_buyer_control: (l) => `Strong Buyers (+${l}% edge)`,
+      near_support: (l) => `Near Support (≤ ${l}%)`,
+    };
+    const lines = [
+      `🔔 <b>ACTIVE SMART SIGNAL ALERTS (${list.length})</b>`,
+      `──────────────────────────`,
+      ...list.slice(0, 20).map((a, i) => `${i + 1}. <code>${escapeHtml(a.symbol)}</code> — ${labelMap[a.dir]?.(a.level) || `${a.dir} ${a.level}`} (ID: <code>${escapeHtml(a.id)}</code>)`),
+      `──────────────────────────`,
+      `<i>Remove: <code>/delalert SYMBOL</code> • Evaluated Mon–Fri 11:00–15:00 NPT.</i>`
+    ];
+    return await sendTelegramMessage(lines.join('\n'), { chatId });
+  }
+
+  if (lower.startsWith('/alert ') || lower === '/alert') {
+    const parts = trimmed.split(/\s+/);
+    if (parts.length < 3) {
+      return await sendTelegramMessage([
+        `🔔 <b>Usage:</b> <code>/alert SYMBOL RULE [VALUE]</code>`,
+        `Examples:`,
+        `• <code>/alert NABIL above 580</code>`,
+        `• <code>/alert CHCL below 480</code>`,
+        `• <code>/alert SHIVM rsi_below 32</code>`,
+        `• <code>/alert SHIVM broker 10</code>`,
+        `• <code>/alert CHCL support 3.5</code>`
+      ].join('\n'), { chatId });
+    }
+    const sym = parts[1].toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const rawRule = parts[2].toLowerCase();
+    const aliasMap = {
+      above: 'above', '>=': 'above', high: 'above',
+      below: 'below', '<=': 'below', low: 'below',
+      rsi_below: 'rsi_below', rsi_low: 'rsi_below', oversold: 'rsi_below',
+      rsi_above: 'rsi_above', rsi_high: 'rsi_above', overbought: 'rsi_above',
+      broker: 'broker_buyer_control', broker_buyer_control: 'broker_buyer_control', dominance: 'broker_buyer_control',
+      support: 'near_support', near_support: 'near_support',
+    };
+    const dir = aliasMap[rawRule];
+    const level = parts[3] != null ? Number(parts[3]) : undefined;
+    if (!dir) {
+      return await sendTelegramMessage(`⚠️ Unknown alert rule <code>${escapeHtml(rawRule)}</code>. Use: <code>above</code>, <code>below</code>, <code>rsi_below</code>, <code>rsi_above</code>, <code>broker</code>, or <code>support</code>.`, { chatId });
+    }
+    const res = upsertUserSmartAlert({ symbol: sym, dir, level, chatId: String(chatId || '') });
+    if (!res.ok) {
+      return await sendTelegramMessage(`⚠️ ${escapeHtml(res.error)}`, { chatId });
+    }
+    return await sendTelegramMessage(`✅ Armed smart alert: <code>${escapeHtml(res.alert.symbol)}</code> — <b>${escapeHtml(res.alert.dir)}</b> (${res.alert.level}). Monitored Mon–Fri 11:00–15:00 NPT.`, { chatId });
+  }
+
+  if (lower.startsWith('/delalert ') || lower === '/delalert') {
+    const target = trimmed.split(/\s+/)[1];
+    if (!target) {
+      return await sendTelegramMessage(`Usage: <code>/delalert SYMBOL_OR_ID</code>`, { chatId });
+    }
+    const res = deleteUserSmartAlert(target, { matchSymbol: true });
+    return await sendTelegramMessage(
+      res.removed > 0
+        ? `🗑️ Removed <b>${res.removed}</b> smart alert rule(s) matching <code>${escapeHtml(target.toUpperCase())}</code>.`
+        : `ℹ️ No smart alert matched <code>${escapeHtml(target)}</code>.`,
+      { chatId }
+    );
   }
 
   // 5. TRACK
