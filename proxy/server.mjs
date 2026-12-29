@@ -43,6 +43,7 @@ import {
   upsertUserSmartAlert,
   deleteUserSmartAlert,
   evaluateAndDispatchUserSmartAlerts,
+  hydrateUserSmartAlertsFromR2,
 } from './utils/userSmartAlertsStore.mjs';
 import { createProAnalyticsRouter } from './routes/proAnalyticsRoutes.mjs';
 import radarRouter, { warmDualTierCache, warmFlowchartV3Cache } from './routes/radarRoutes.js';
@@ -15345,12 +15346,20 @@ app.get('/api/predict/events', async (req, res) => {
   }
 });
 
-// 5a. Scrip Multi-Horizon Probabilities & Quantitative Predictor
+// 5a. Scrip Multi-Horizon Probabilities & Quantitative Predictor (with 5-min TTL cache)
+const _stockPredictCache = new Map();
+const STOCK_PREDICT_TTL_MS = 5 * 60 * 1000;
+
 app.get('/api/stock/:symbol/predict', async (req, res) => {
   try {
     const rawSym = req.params.symbol;
     const sym = String(rawSym || '').toUpperCase().trim();
     if (!sym) return res.status(400).json({ success: false, error: 'Symbol required' });
+
+    const cachedEntry = _stockPredictCache.get(sym);
+    if (cachedEntry && Date.now() - cachedEntry.ts < STOCK_PREDICT_TTL_MS) {
+      return res.json(cachedEntry.payload);
+    }
 
     const [feat, macro] = await Promise.all([
       computeStockFeatures(sym, 60),
@@ -15378,7 +15387,7 @@ app.get('/api/stock/:symbol/predict', async (req, res) => {
     const prediction = predictMultiHorizonProbabilities(candles, macro);
     const brokerSummary = HOT_CACHE?.stockDiagnostics?.get(`${sym}_1`) || HOT_CACHE?.stockDiagnostics?.get(`${sym}_30`) || null;
 
-    res.json({
+    const payload = {
       success: true,
       symbol: sym,
       features: feat,
@@ -15395,7 +15404,13 @@ app.get('/api/stock/:symbol/predict', async (req, res) => {
         topDistributor: brokerSummary.topDistributor
       } : null,
       asOf: new Date().toISOString()
-    });
+    };
+    _stockPredictCache.set(sym, { ts: Date.now(), payload });
+    if (_stockPredictCache.size > 400) {
+      const oldestKey = _stockPredictCache.keys().next().value;
+      if (oldestKey) _stockPredictCache.delete(oldestKey);
+    }
+    res.json(payload);
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -15518,6 +15533,7 @@ app.post('/api/user-alerts/evaluate', async (req, res) => {
       : [];
     const force = Boolean(req.body?.force);
     const result = await evaluateAndDispatchUserSmartAlerts(stocks, {
+      staticAnalytics: (() => { try { return readTodayStaticAnalytics(); } catch (_) { return null; } })(),
       forceBypassCooldown: force,
       sendTelegramFn: sendTelegramMessage,
       dispatchPushFn: dispatchFcmNotification,
@@ -15544,7 +15560,7 @@ app.post('/api/user-alerts/test-telegram', async (req, res) => {
     res.status(ok ? 200 : 502).json({
       success: ok,
       botUsername: botName,
-      message: ok ? `Test alert sent via @${botName}` : (tgRes?.error || 'Could not deliver Telegram test message (check chatId or send /start to @Drabyashreebot).'),
+      message: ok ? `Test alert sent via @${botName}` : (tgRes?.reason || tgRes?.error || 'Could not deliver Telegram test message (check chatId or send /start to @Drabyashreebot).'),
     });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -18031,6 +18047,7 @@ const server = app.listen(PORT, '0.0.0.0', () => {
         const isRenderHost = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL || process.env.ENFORCE_RENDER_MEMORY_GUARD === '1');
         const shouldRunRenderEodJobs = !isRenderHost || process.env.ENABLE_RENDER_EOD_FALLBACK === '1';
         setTimeout(() => {
+          hydrateUserSmartAlertsFromR2().catch(() => {});
           startWorkers();
           if (shouldRunRenderEodJobs) { startEodReconciliationScheduler(); } else { console.log('[EodReconciliationEngine] Delegated to GitHub Actions on Render host.'); }
         }, 15000);

@@ -667,7 +667,7 @@ export function AlphaCommandCenter({
                 gap: 10
               }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                     <Sparkles size={16} color="#38bdf8" />
                     <span style={{ fontSize: 13, fontWeight: 900, color: '#ffffff' }}>
                       ZERO-LOOKAHEAD 1D / 3D / 5D AI DIRECTIONAL PROBABILITIES
@@ -678,6 +678,30 @@ export function AlphaCommandCenter({
                     }}>
                       T+1 Open Execution Basis
                     </span>
+                    {(() => {
+                      const cal = activeDossier.prediction?.calibrationSummary;
+                      if (!cal) return null;
+                      const isCal = Boolean(cal.isCalibrated);
+                      return (
+                        <span
+                          title={
+                            isCal
+                              ? `Chronological 70/30 Walk-Forward Platt Calibration on available symbol history (N=${cal.totalSamples}, OOS Holdout=${cal.oosSampleSize})`
+                              : `Insufficient history for Platt calibration (N=${cal.totalSamples || 0} < 20) — using heuristic baseline`
+                          }
+                          style={{
+                            fontSize: 10.5, fontWeight: 800, padding: '2px 7px', borderRadius: 6,
+                            background: isCal ? 'rgba(16, 185, 129, 0.16)' : 'rgba(245, 158, 11, 0.16)',
+                            color: isCal ? '#34d399' : '#fbbf24',
+                            border: `1px solid ${isCal ? 'rgba(16, 185, 129, 0.35)' : 'rgba(245, 158, 11, 0.35)'}`
+                          }}
+                        >
+                          {isCal
+                            ? `Walk-Forward Calibrated · OOS ${cal.oosAccuracyPct ?? '—'}% · Brier ${cal.oosBrierScore ?? '—'} · N=${cal.totalSamples}`
+                            : `Heuristic Fallback · N=${cal.totalSamples || 0} (<20)`}
+                        </span>
+                      );
+                    })()}
                   </div>
                   <div style={{ fontSize: 11, color: '#94a3b8' }}>
                     NRB Macro Multiplier: <strong style={{ color: '#34d399' }}>{activeDossier.prediction?.macro?.regimeLabel?.replace(/_/g, ' ') || 'NEUTRAL LIQUIDITY'}</strong> (Conviction Hurdle: <strong>{activeDossier.prediction?.macro?.breakoutConvictionThreshold || 60}%</strong>)
@@ -728,6 +752,11 @@ export function AlphaCommandCenter({
                         }}>
                           {prob}%
                         </div>
+                        {hData?.calibration?.isCalibrated && (
+                          <div style={{ fontSize: 9.5, color: '#94a3b8', fontFamily: 'var(--font-mono)' }}>
+                            OOS {hData.calibration.oosAccuracyPct ?? '—'}% · n={hData.calibration.oosSampleSize}/{hData.calibration.totalSamples}
+                          </div>
+                        )}
                         <div style={{ fontSize: 10, color: '#64748b' }}>
                           {isBull ? '≥ Hurdle threshold' : `< ${hData?.convictionThresholdPct ?? 60}% hurdle`}
                         </div>

@@ -2,20 +2,25 @@
  * Drabyashree NEPSE — User Smart Signal Alerts Store & Background Dispatcher
  * ───────────────────────────────────────────────────────────────────────────
  * Persists user-created smart alert rules (Price, RSI, Near Support, Broker Dominance)
- * in gitignored `proxy/data/user_smart_alerts.json`, evaluates them via the canonical
- * `evaluateSmartAlertRule` engine during live NEPSE trading hours (or on demand),
- * and dispatches instant alerts via:
- *   1. Telegram Bot (@Drabyashreebot) via `sendTelegramMessage`
- *   2. Android Lockscreen Push via FCM (`dispatchFcmNotification`)
+ * in gitignored `proxy/data/user_smart_alerts.json` + optional Cloudflare R2 backup
+ * (`system/user_smart_alerts.json`) so rules survive Render restarts/redeploys.
+ *
+ * Hydrates raw live ticks from `today_static_analytics.json` (and optional broker summary map)
+ * so ALL 4 trigger types — Price, Wilder RSI(14), Near Support, and Broker Dominance Flip —
+ * evaluate reliably during background live NEPSE scans (11:00 AM – 3:00 PM NPT),
+ * and dispatches alerts via Telegram (@Drabyashreebot) and Android FCM Push.
  */
 
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { evaluateSmartAlertRule } from '../../src/utils/portfolioAnalyticsEngine.js';
+import { uploadSystemJsonToR2, downloadSystemJsonFromR2 } from './cloudFloorsheetVault.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+const R2_ALERTS_KEY = 'system/user_smart_alerts.json';
 
 const ALLOWED_DIRS = new Set([
   'above',
@@ -57,6 +62,92 @@ function writeAlertsDisk(filePath, list) {
   } catch (_) {
     return false;
   }
+}
+
+function syncAlertsToR2Async(list, customPath) {
+  if (customPath) return; // Never pollute production R2 during isolated unit tests
+  if (process.env.NODE_ENV === 'test' || process.env.SUPPRESS_TEST_ALERTS === 'true') return;
+  try {
+    uploadSystemJsonToR2(R2_ALERTS_KEY, {
+      updatedAt: new Date().toISOString(),
+      alerts: list,
+    }).catch(() => {});
+  } catch (_) {}
+}
+
+/**
+ * Hydrates local alert rules from Cloudflare R2 backup on server startup
+ * so user alerts survive ephemeral Render Free disk resets.
+ */
+export async function hydrateUserSmartAlertsFromR2(options = {}) {
+  const filePath = resolveAlertsFilePath(options.filePath);
+  try {
+    const res = await downloadSystemJsonFromR2(R2_ALERTS_KEY);
+    if (!res?.success || !res?.data) return { hydrated: false, count: readAlertsDisk(filePath).length };
+    const remoteList = Array.isArray(res.data) ? res.data : (Array.isArray(res.data.alerts) ? res.data.alerts : []);
+    if (remoteList.length === 0) return { hydrated: false, count: readAlertsDisk(filePath).length };
+
+    const localList = readAlertsDisk(filePath);
+    const byId = new Map();
+    for (const r of remoteList) {
+      const clean = sanitizeAlertRuleInput(r);
+      if (clean) byId.set(String(clean.id), clean);
+    }
+    for (const l of localList) {
+      const clean = sanitizeAlertRuleInput(l);
+      if (clean) byId.set(String(clean.id), clean);
+    }
+    const merged = Array.from(byId.values()).slice(0, 150);
+    writeAlertsDisk(filePath, merged);
+    console.log(`[UserSmartAlerts] Hydrated ${merged.length} alert rule(s) from R2 vault.`);
+    return { hydrated: true, count: merged.length };
+  } catch (_) {
+    return { hydrated: false, count: readAlertsDisk(filePath).length };
+  }
+}
+
+/**
+ * Enriches raw live market ticks with canonical static analytics (`rsi`, `ema20`, `sma50`,
+ * `operatorCostFloor`, `nearestSupport`, `low52w`, `bcr3BuyPct`, `scr3SellPct`) and optional
+ * live broker summary map so all 4 smart alert types work reliably in background workers.
+ */
+export function hydrateStocksForAlerts(stocks = [], { staticAnalytics = null, brokerMap = null } = {}) {
+  const scrips = staticAnalytics?.scrips && typeof staticAnalytics.scrips === 'object'
+    ? staticAnalytics.scrips
+    : null;
+  if ((!scrips && !brokerMap) || !Array.isArray(stocks) || stocks.length === 0) {
+    return Array.isArray(stocks) ? stocks : [];
+  }
+
+  return stocks.map((stock) => {
+    const sym = String(stock?.symbol || stock?.scrip || '').toUpperCase().trim();
+    if (!sym) return stock;
+    const scrip = scrips?.[sym] || null;
+    const bLive = brokerMap && typeof brokerMap === 'object' ? brokerMap[sym] : null;
+    const osc = scrip?.short_term_static?.daily_oscillators || null;
+    const sm = scrip?.short_term_static?.smart_money_5d_flow || null;
+    const piv = scrip?.short_term_static?.pivot_points?.classic || null;
+
+    const rsiVal = stock.rsi ?? stock.rsi14 ?? stock.rsi_14 ?? osc?.rsi_14 ?? null;
+    const ema20Val = stock.ema20 ?? stock.ema_20 ?? osc?.ema_20 ?? null;
+    const sma50Val = stock.sma50 ?? stock.sma_50 ?? stock.ema50 ?? osc?.sma_50 ?? null;
+    const operatorFloorVal = stock.operatorCostFloor ?? stock.operator_cost_floor ?? sm?.operator_cost_floor ?? null;
+    const nearestSupportVal = stock.nearestSupport ?? stock.nearest_support ?? piv?.s1 ?? sm?.volume_profile_5d?.val_price ?? null;
+    const bcr3BuyVal = stock.bcr3BuyPct ?? bLive?.bcr3BuyPct ?? sm?.bcr3_buy_pct ?? null;
+    const scr3SellVal = stock.scr3SellPct ?? stock.bcr3SellPct ?? bLive?.scr3SellPct ?? bLive?.bcr3SellPct ?? sm?.scr3_sell_pct ?? null;
+
+    return {
+      ...stock,
+      sector: stock.sector || scrip?.sector || 'NEPSE Equity',
+      rsi: rsiVal != null ? Number(rsiVal) : null,
+      ema20: ema20Val != null ? Number(ema20Val) : null,
+      sma50: sma50Val != null ? Number(sma50Val) : null,
+      operatorCostFloor: operatorFloorVal != null ? Number(operatorFloorVal) : null,
+      nearestSupport: nearestSupportVal != null ? Number(nearestSupportVal) : null,
+      bcr3BuyPct: bcr3BuyVal != null ? Number(bcr3BuyVal) : null,
+      scr3SellPct: scr3SellVal != null ? Number(scr3SellVal) : null,
+    };
+  });
 }
 
 export function sanitizeAlertRuleInput(input = {}) {
@@ -109,15 +200,23 @@ export function upsertUserSmartAlert(input = {}, options = {}) {
   // Cap at 150 active alerts to protect disk/RAM
   const bounded = alerts.slice(0, 150);
   writeAlertsDisk(filePath, bounded);
+  syncAlertsToR2Async(bounded, options.filePath);
   return { ok: true, alert: clean, total: bounded.length };
 }
 
-export function deleteUserSmartAlert(id, options = {}) {
+export function deleteUserSmartAlert(idOrSymbol, options = {}) {
   const filePath = resolveAlertsFilePath(options.filePath);
   const alerts = readAlertsDisk(filePath);
+  const key = String(idOrSymbol || '').trim();
+  const keyUpper = key.toUpperCase();
   const before = alerts.length;
-  const remaining = alerts.filter((a) => String(a.id) !== String(id));
+  const remaining = alerts.filter(
+    (a) => String(a.id) !== key && !(options.matchSymbol && String(a.symbol || '').toUpperCase() === keyUpper)
+  );
   writeAlertsDisk(filePath, remaining);
+  if (remaining.length !== before) {
+    syncAlertsToR2Async(remaining, options.filePath);
+  }
   return { ok: true, removed: before - remaining.length, total: remaining.length };
 }
 
@@ -141,7 +240,7 @@ export function formatUserSmartAlertTelegramHtml(alert, evalRes, stock) {
 }
 
 /**
- * Evaluates all enabled user smart alerts against the live stock universe
+ * Evaluates all enabled user smart alerts against the hydrated live stock universe
  * and dispatches Telegram (@Drabyashreebot) + Android FCM push for triggered rules
  * outside their cooldown window (default 90 minutes).
  */
@@ -158,8 +257,13 @@ export async function evaluateAndDispatchUserSmartAlerts(stocks = [], options = 
     return { evaluated: alerts.length, triggered: [], dispatchedTelegram: 0, dispatchedPush: 0 };
   }
 
+  const hydratedStocks = hydrateStocksForAlerts(stocks, {
+    staticAnalytics: options.staticAnalytics || null,
+    brokerMap: options.brokerMap || null,
+  });
+
   const stockMap = new Map();
-  for (const s of stocks) {
+  for (const s of hydratedStocks) {
     const sym = String(s?.symbol || s?.scrip || '').toUpperCase().trim();
     if (sym) stockMap.set(sym, s);
   }
@@ -229,6 +333,7 @@ export async function evaluateAndDispatchUserSmartAlerts(stocks = [], options = 
 
   if (modified) {
     writeAlertsDisk(filePath, alerts);
+    syncAlertsToR2Async(alerts, options.filePath);
   }
 
   return {
