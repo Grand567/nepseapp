@@ -1235,7 +1235,6 @@ export async function enrichStocksWithBrokerSummary(stocks, days = 1, targetDate
         return {
           ...stock,
           brokerAnalysis: lightAnalysis,
-          brokerConcentration: lightAnalysis,
           concentrationPct: lightAnalysis.concentrationPct,
           bcr3BuyPct: lightAnalysis.bcr3BuyPct,
           bcr5BuyPct: lightAnalysis.bcr5BuyPct,
@@ -1248,10 +1247,6 @@ export async function enrichStocksWithBrokerSummary(stocks, days = 1, targetDate
           adStrength: lightAnalysis.adStrength,
           adRatio: lightAnalysis.adRatio,
           smartMoneyNetFlowPct: lightAnalysis.smartMoneyNetFlowPct,
-          topBuyers,
-          topSellers,
-          topNetBuyers,
-          topNetSellers,
           topAccumulator: topAcc,
           topDistributor: topDist
         };
@@ -1262,8 +1257,7 @@ export async function enrichStocksWithBrokerSummary(stocks, days = 1, targetDate
   }
   return stocks.map(stock => ({
     ...stock,
-    brokerAnalysis: stock.brokerAnalysis || null,
-    brokerConcentration: stock.brokerConcentration || null
+    brokerAnalysis: stock.brokerAnalysis || null
   }));
 }
 

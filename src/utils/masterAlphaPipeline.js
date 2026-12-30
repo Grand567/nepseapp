@@ -29,7 +29,38 @@ export function clampFinite(value, min = -10, max = 10, fallback = 0) {
  * Computes zero-lookahead, NaN-immune technical features strictly up to index `idx` (inclusive).
  * Safe for newly listed IPOs (< 30 candles), suspended scrips, and consecutive upper/lower circuits.
  */
-export function extractSafeFeatureVector(candles = [], idx = candles.length - 1) {
+function _sortCandlesAscFast(candles) {
+  if (!Array.isArray(candles) || candles.length <= 1) return candles || [];
+  let alreadySorted = true;
+  let prevKey = '';
+  let allIso = true;
+  for (let i = 0; i < candles.length; i++) {
+    const d = candles[i]?.date || candles[i]?.t || '';
+    if (typeof d === 'string' && d.length >= 10 && d.charCodeAt(4) === 45 && d.charCodeAt(7) === 45) {
+      const k = d.slice(0, 10);
+      if (i > 0 && k < prevKey) {
+        alreadySorted = false;
+        break;
+      }
+      prevKey = k;
+    } else {
+      allIso = false;
+      alreadySorted = false;
+      break;
+    }
+  }
+  if (alreadySorted && allIso) return candles;
+  return candles
+    .map((c, i) => {
+      const d = c?.date || c?.t || 0;
+      const ts = (typeof d === 'number') ? d : Date.parse(d) || 0;
+      return { c, ts, i };
+    })
+    .sort((a, b) => (a.ts - b.ts) || (a.i - b.i))
+    .map(x => x.c);
+}
+
+export function extractSafeFeatureVector(candles = [], idx = candles.length - 1, preSorted = false) {
   if (!Array.isArray(candles) || candles.length === 0 || idx < 0 || idx >= candles.length) {
     return {
       isValid: false,
@@ -43,29 +74,35 @@ export function extractSafeFeatureVector(candles = [], idx = candles.length - 1)
   }
 
   // Ensure candles are sorted ascending (DESC SQLite arrays inverted momentum and features)
-  const sortedCandles = [...candles].sort((a, b) => {
-    const da = new Date(a.date || a.t || 0).getTime();
-    const db = new Date(b.date || b.t || 0).getTime();
-    return da - db;
-  });
-
-  const slice = sortedCandles.slice(0, idx + 1);
-  const n = slice.length;
-  const curr = slice[n - 1];
+  // Skip cloning & re-sorting when caller guarantees ascending order (O(1) vs O(N^2 log N))
+  const sortedCandles = preSorted ? candles : _sortCandlesAscFast(candles);
+  const n = idx + 1;
+  const curr = sortedCandles[idx];
   const close = Math.max(EPSILON, Number(curr.close ?? curr.ltp ?? 0));
 
-  const prev1 = n >= 2 ? Number(slice[n - 2].close || close) : close;
-  const prev5 = n >= 6 ? Number(slice[n - 6].close || close) : Number(slice[0].close || close);
-  const prev20 = n >= 21 ? Number(slice[n - 21].close || close) : Number(slice[0].close || close);
+  const prev1 = n >= 2 ? Number(sortedCandles[idx - 1].close || close) : close;
+  const prev5 = n >= 6 ? Number(sortedCandles[idx - 5].close || close) : Number(sortedCandles[0].close || close);
+  const prev20 = n >= 21 ? Number(sortedCandles[idx - 20].close || close) : Number(sortedCandles[0].close || close);
 
   const ret1d = clampFinite(safeDiv(close - prev1, prev1, 0), -0.20, 0.20, 0);
   const ret5d = clampFinite(safeDiv(close - prev5, prev5, 0), -0.60, 0.60, 0);
   const ret20d = clampFinite(safeDiv(close - prev20, prev20, 0), -1.0, 1.5, 0);
 
-  const win20 = slice.slice(-Math.min(20, n)).map(c => Number(c.close || close));
-  const mean20 = win20.reduce((a, b) => a + b, 0) / Math.max(1, win20.length);
-  const variance20 = win20.reduce((a, b) => a + Math.pow(b - mean20, 2), 0) / Math.max(1, win20.length);
-  const std20 = Math.sqrt(Math.max(0, variance20));
+  const w20Len = Math.min(20, n);
+  const w20Start = n - w20Len;
+  let sum20 = 0;
+  let volSum20 = 0;
+  for (let i = w20Start; i < n; i++) {
+    sum20 += Number(sortedCandles[i].close || close);
+    volSum20 += Math.max(0, Number(sortedCandles[i].volume || 0));
+  }
+  const mean20 = sum20 / Math.max(1, w20Len);
+  let varSum20 = 0;
+  for (let i = w20Start; i < n; i++) {
+    const diff = Number(sortedCandles[i].close || close) - mean20;
+    varSum20 += diff * diff;
+  }
+  const std20 = Math.sqrt(Math.max(0, varSum20 / Math.max(1, w20Len)));
 
   const zScore20 = std20 > EPSILON ? clampFinite((close - mean20) / std20, -4.0, 4.0, 0) : 0;
   const bbLower = mean20 - 2 * std20;
@@ -76,7 +113,7 @@ export function extractSafeFeatureVector(candles = [], idx = candles.length - 1)
   let losses = 0;
   const rsiLookback = Math.min(14, n - 1);
   for (let i = n - rsiLookback; i < n; i++) {
-    const diff = Number(slice[i].close || 0) - Number(slice[i - 1].close || 0);
+    const diff = Number(sortedCandles[i].close || 0) - Number(sortedCandles[i - 1].close || 0);
     if (diff > 0) gains += diff;
     else if (diff < 0) losses += Math.abs(diff);
   }
@@ -91,25 +128,29 @@ export function extractSafeFeatureVector(candles = [], idx = candles.length - 1)
   }
   const rsi14Norm = clampFinite((rsi14 - 50) / 50, -1.0, 1.0, 0);
 
-  const vols20 = slice.slice(-Math.min(20, n)).map(c => Math.max(0, Number(c.volume || 0)));
-  const avgVol20 = vols20.reduce((a, b) => a + b, 0) / Math.max(1, vols20.length);
+  const avgVol20 = volSum20 / Math.max(1, w20Len);
   const currVol = Math.max(0, Number(curr.volume || 0));
   const rvol20 = avgVol20 > EPSILON ? clampFinite(currVol / avgVol20, 0, 8.0, 1.0) : 1.0;
 
   let trSum = 0;
   const atrLookback = Math.min(14, n);
   for (let i = n - atrLookback; i < n; i++) {
-    const h = Number(slice[i].high || slice[i].close || close);
-    const l = Number(slice[i].low || slice[i].close || close);
-    const pc = i > 0 ? Number(slice[i - 1].close || close) : close;
+    const h = Number(sortedCandles[i].high || sortedCandles[i].close || close);
+    const l = Number(sortedCandles[i].low || sortedCandles[i].close || close);
+    const pc = i > 0 ? Number(sortedCandles[i - 1].close || close) : close;
     const tr = Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc));
     trSum += Math.max(0, tr);
   }
   const atr14 = trSum / Math.max(1, atrLookback);
   const atrPct14 = clampFinite(safeDiv(atr14, close, 0.025), 0.002, 0.15, 0.025);
 
-  const win50 = slice.slice(-Math.min(50, n)).map(c => Number(c.close || close));
-  const mean50 = win50.reduce((a, b) => a + b, 0) / Math.max(1, win50.length);
+  const w50Len = Math.min(50, n);
+  const w50Start = n - w50Len;
+  let sum50 = 0;
+  for (let i = w50Start; i < n; i++) {
+    sum50 += Number(sortedCandles[i].close || close);
+  }
+  const mean50 = sum50 / Math.max(1, w50Len);
   const ema20Dist = clampFinite(safeDiv(close - mean20, mean20, 0), -0.5, 0.5, 0);
   const ema50Dist = clampFinite(safeDiv(close - mean50, mean50, 0), -0.6, 0.6, 0);
 
@@ -190,12 +231,16 @@ function scoreFeatureVectorLinearFrontend(f, newsScore = 0) {
  * Generates 1D, 3D, and 5D directional probabilities with Walk-Forward Platt Calibration,
  * NRB Macro Discounting, and Zero Lookahead.
  */
+const _probMemoCache = new Map();
+const PROB_MEMO_MAX = 250;
+
 export function predictMultiHorizonProbabilities(candles = [], nrbMetrics = {}, newsScore = 0) {
-  const currIdx = candles.length - 1;
-  const currentFeatures = extractSafeFeatureVector(candles, currIdx);
+  const sortedCandles = _sortCandlesAscFast(candles);
+  const len = sortedCandles.length;
+  const currIdx = len - 1;
   const macro = evaluateNrbMacroMultiplier(nrbMetrics);
 
-  if (!currentFeatures.isValid) {
+  if (len === 0) {
     return {
       supported: false,
       reason: 'Insufficient trading history (< 5 sessions) for reliable probability inference.',
@@ -208,23 +253,58 @@ export function predictMultiHorizonProbabilities(candles = [], nrbMetrics = {}, 
     };
   }
 
+  const firstBar = sortedCandles[0];
+  const lastBar = sortedCandles[currIdx];
+  const memoKey = `${len}|${firstBar?.date || firstBar?.t || ''}|${lastBar?.date || lastBar?.t || ''}|${lastBar?.close ?? lastBar?.ltp ?? ''}|${macro.probabilityMultiplier}|${macro.breakoutConvictionThreshold}|${newsScore}`;
+  const memoHit = _probMemoCache.get(memoKey);
+  if (memoHit) return memoHit;
+
+  const currentFeatures = extractSafeFeatureVector(sortedCandles, currIdx, true);
+
+  if (!currentFeatures.isValid) {
+    const unsupported = {
+      supported: false,
+      reason: 'Insufficient trading history (< 5 sessions) for reliable probability inference.',
+      macro,
+      horizons: {
+        '1D': { horizon: '1D', probabilityPct: 50.0, rawProbabilityPct: 50.0, convictionThresholdPct: macro.breakoutConvictionThreshold, isActionableBullish: false, signal: 'NEUTRAL_HOLD' },
+        '3D': { horizon: '3D', probabilityPct: 50.0, rawProbabilityPct: 50.0, convictionThresholdPct: macro.breakoutConvictionThreshold, isActionableBullish: false, signal: 'NEUTRAL_HOLD' },
+        '5D': { horizon: '5D', probabilityPct: 50.0, rawProbabilityPct: 50.0, convictionThresholdPct: macro.breakoutConvictionThreshold, isActionableBullish: false, signal: 'NEUTRAL_HOLD' }
+      }
+    };
+    return unsupported;
+  }
+
   const f = currentFeatures.features;
   const rawScore = scoreFeatureVectorLinearFrontend(f, newsScore);
-  const sortedCandles = [...candles].sort((a, b) => new Date(a.date || a.t || 0).getTime() - new Date(b.date || b.t || 0).getTime());
+
+  // Precompute linear score ONCE per historical bar instead of re-sorting & recomputing per horizon
+  const barScores = new Float64Array(len);
+  const barValid = new Uint8Array(len);
+  if (len >= 27) {
+    const maxT = len - 3;
+    for (let t = 20; t < maxT; t++) {
+      const sigC = Number(sortedCandles[t]?.close || 0);
+      const t1Open = Number(sortedCandles[t + 1]?.open || sortedCandles[t + 1]?.close || 0);
+      if (sigC <= 0 || t1Open <= 0 || (t1Open - sigC) / sigC >= 0.149) continue;
+      const fv = extractSafeFeatureVector(sortedCandles, t, true);
+      if (!fv.isValid) continue;
+      barValid[t] = 1;
+      barScores[t] = scoreFeatureVectorLinearFrontend(fv.features, 0);
+    }
+  }
 
   const computeHorizon = (hDays, scale) => {
     const pairs = [];
-    if (sortedCandles.length >= 26 + hDays) {
-      for (let t = 20; t < sortedCandles.length - hDays - 1; t++) {
-        const sigC = Number(sortedCandles[t]?.close || 0);
+    if (len >= 26 + hDays) {
+      const endT = len - hDays - 1;
+      for (let t = 20; t < endT; t++) {
+        if (!barValid[t]) continue;
         const t1Open = Number(sortedCandles[t + 1]?.open || sortedCandles[t + 1]?.close || 0);
         const exitC = Number(sortedCandles[t + 1 + hDays]?.close || 0);
-        if (sigC <= 0 || t1Open <= 0 || exitC <= 0) continue;
-        if ((t1Open - sigC) / sigC >= 0.149) continue;
-        const fv = extractSafeFeatureVector(sortedCandles, t);
-        if (!fv.isValid) continue;
+        if (t1Open <= 0 || exitC <= 0) continue;
         const netRet = (exitC - t1Open) / t1Open - 0.0085;
-        pairs.push({ score: scoreFeatureVectorLinearFrontend(fv.features, 0), label: netRet > 0 ? 1 : 0 });
+        pairs.push({ score: barScores[t], label: netRet > 0 ? 1 : 0 });
       }
     }
     const calibration = fitPlattScaling(pairs, { minSamples: 20 });
@@ -248,7 +328,7 @@ export function predictMultiHorizonProbabilities(candles = [], nrbMetrics = {}, 
   const h3 = computeHorizon(3, 1.00);
   const h5 = computeHorizon(5, 1.12);
 
-  return {
+  const result = {
     supported: true,
     isNewlyListedIpo: currentFeatures.isNewlyListedIpo,
     entryExecutionBasis: 'T+1_OPEN_STRICT',
@@ -269,6 +349,12 @@ export function predictMultiHorizonProbabilities(candles = [], nrbMetrics = {}, 
       '5D': h5,
     }
   };
+  if (_probMemoCache.size >= PROB_MEMO_MAX) {
+    const firstKey = _probMemoCache.keys().next().value;
+    if (firstKey !== undefined) _probMemoCache.delete(firstKey);
+  }
+  _probMemoCache.set(memoKey, result);
+  return result;
 }
 
 /**
