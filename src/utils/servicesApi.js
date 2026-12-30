@@ -21,7 +21,7 @@ const _setCache = (key, data, ttlMs = 60000) => { _cache.set(key, { data, expire
 const _proxyFetch = async (path, options = {}, ttlMs = 60000, forceRefresh = false) => {
   const expectedSession = getExpectedSessionDate();
   const isVolatileMarketRoute = /broker|floorsheet|today-prices|market-summary|indices|intraday-graph|price-history|stock-detail|smart-money/i.test(path);
-  const isProSignalRoute = /\/api\/signals\/|\/api\/radar\/dual-tier|\/api\/swing\/dual-tier|\/api\/pro\/|\/api\/floorsheet\/(bulk-transactions|unusual-trades|zero-sum-audit)|\/api\/broker\/favourites\/|\/api\/market\/(players-choices|rs-ratings|divergences|fresh-signals|dividend-kings|lockin-calendar|circuit-setup|traders-zone-metrics)/i.test(path);
+  const isProSignalRoute = /\/api\/signals\/|\/api\/radar\/dual-tier|\/api\/swing\/dual-tier|\/api\/pro\/|\/api\/floorsheet\/(bulk-transactions|unusual-trades|zero-sum-audit)|\/api\/broker\/favourites\/|\/api\/market\/(players-choices|rs-ratings|divergences|fresh-signals|dividend-kings|lockin-calendar|circuit-setup|traders-zone-metrics|alpha-sniper|alpha-scan)/i.test(path);
   const deviceIdHeader = isProSignalRoute ? { 'x-device-id': getDeviceLicenseId() } : {};
   const rawKeyPath = options.cacheKey || path.replace(/([?&])refresh=true(&|$)/, (_, p1, p2) => (p2 ? p1 : '')).replace(/[?&]$/, '');
   const sessionSuffix = isVolatileMarketRoute && !rawKeyPath.includes('date=') ? `@${expectedSession}` : '';
@@ -763,6 +763,16 @@ export const fetchCircuitSetup = async (forceRefresh = false) => {
 
 export const fetchTradersZoneMetrics = async (forceRefresh = false) => {
   return await _proxyFetch('/api/market/traders-zone-metrics', {}, 120000, forceRefresh);
+};
+
+export const fetchAlphaSniperPicks = async (forceRefresh = false) => {
+  return await _proxyFetch('/api/market/alpha-sniper', {}, 90000, forceRefresh);
+};
+
+export const fetchAlphaSymbolScan = async (symbol, forceRefresh = false) => {
+  const cleanSym = String(symbol || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!cleanSym) return null;
+  return await _proxyFetch(`/api/market/alpha-scan/${encodeURIComponent(cleanSym)}`, {}, 90000, forceRefresh);
 };
 
 export const invalidateCache = (path) => { 

@@ -21,6 +21,11 @@ import { latestTradingSession } from '../../src/utils/nepseCalendar.js';
 import { syncNepseIndexSeries } from './nepseIndexSync.mjs';
 import { evaluateFundamentalFreshness, evaluateFundamentalHealthGate, fetchDeepCompanyQuarterlyReport, upsertQuarterlyHistoryRow } from './liveFundamentalsFetcher.mjs';
 import { calculateNepseNetReturn } from '../db/signalTrackerStore.js';
+import {
+  selectAlphaSniperPicks,
+  formatAlphaSniperTelegramHtml,
+  recordAlphaSniperDispatch,
+} from './alphaSniperEngine.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1733,10 +1738,15 @@ export function formatUnifiedEodTelegramHtml(selection) {
 
   lines.push(
     hasLegacyStacks
-      ? `<i>Stack: P1 Dot A+/A → P2 Two-Pillar v2 → P3 6-Stage T1</i>`
-      : `<i>Stack: Combined Book (+193.6% 4Y / +57.1% OOS • 63% WR) — #5 Dots • #8 Tier-B • #9 Clean S_SD ≤1K</i>`,
+      ? `<i>Stack: P0 Dual-Track Alpha Sniper → P1 Dot A+/A → P2 Two-Pillar v2 → P3 6-Stage T1</i>`
+      : `<i>Stack: P0 Alpha Sniper (76–81% WR) → Combined Book (#5 Dots • #8 Tier-B • #9 Clean S_SD ≤1K)</i>`,
     `──────────────────────────`,
   );
+
+  if (selection?.alphaSniper) {
+    const p0Block = formatAlphaSniperTelegramHtml(selection.alphaSniper, { mode: 'eod_headline' });
+    if (p0Block) lines.push(p0Block);
+  }
 
   if (fg && fg.exposure === 0 && selection?.picks?.length > 0) {
     lines.push(`🟡 <b>WATCHLIST / STANDBY ONLY (Cash Gate 0% — Do Not Chase)</b>`);
@@ -2016,6 +2026,11 @@ export async function dispatchUnifiedEodStrategy({
       openSlots,
     });
     selection.expectedSessionDate = targetDate || latestTradingSession(new Date(), true);
+    try {
+      selection.alphaSniper = selectAlphaSniperPicks(activeDb, { ignoreCooldown: Boolean(chatId || dryRun) });
+    } catch (asErr) {
+      console.warn('[UnifiedEod] Alpha Sniper P0 evaluation notice:', asErr?.message || asErr);
+    }
     const html = formatUnifiedEodTelegramHtml(selection);
 
     if (dryRun) {
@@ -2026,7 +2041,11 @@ export async function dispatchUnifiedEodStrategy({
     if (res?.success && !chatId && effectiveDate) {
       markUnifiedEodDispatchedForDate(effectiveDate, {
         picks: selection.picks.map((p) => p.symbol),
+        alphaSniperPick: selection.alphaSniper?.primaryPick?.symbol || null,
       });
+      if (selection.alphaSniper?.primaryPick) {
+        recordAlphaSniperDispatch(activeDb, selection.alphaSniper);
+      }
     }
     return {
       dispatched: Boolean(res?.success),

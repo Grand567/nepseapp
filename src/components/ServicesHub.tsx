@@ -82,6 +82,7 @@ const DivergenceAndFreshSignalsService = retryableLazy(() => import('./Divergenc
 const SmartMoneyPlayersService = retryableLazy(() => import('./SmartMoneyPlayersService')) as unknown as ComponentType<any>;
 const DividendAndLockinService = retryableLazy(() => import('./DividendAndLockinService')) as unknown as ComponentType<any>;
 const CustomTechnicalScreener = retryableLazy(() => import('./CustomTechnicalScreener')) as unknown as ComponentType<any>;
+const AlphaSniperService = retryableLazy(() => import('./AlphaSniperService')) as unknown as ComponentType<any>;
 import {
   CandlestickPatternScannerService,
   TechnicalRatingsGaugeService,
@@ -115,6 +116,7 @@ const getCachedCandlesFor = (s: any) => {
 };
 
 export const PRO_SERVICE_IDS = new Set<string>([
+  'alpha-sniper',
   'broker-smart-flow',
   'master-100-profit',
   'multibagger-hunter',
@@ -292,6 +294,7 @@ interface ServiceDef { id: string; name: string; icon: LucideIcon; color: string
 const ALL_SERVICES: ServiceDef[] = [
   // ── 1. Flagship Analytical Suites (15 Tools) ──
   { id: 'swing-trade-selector',       name: '🎯 Short-Term Swing Selector & Edge Validator', icon: Target,             color: 'rose',    cat: 'flagship', star: true },
+  { id: 'alpha-sniper',               name: '🎯 Dual-Track Alpha Sniper (@Drabyashreebot)', icon: Crosshair,          color: 'emerald', cat: 'flagship', star: true },
   { id: 'master-100-profit',          name: '👑 Master Quantitative Alpha Engine',          icon: Crown,              color: 'emerald', cat: 'flagship', star: true },
   { id: 'multibagger-hunter',         name: '🎯 8-Gate Multibagger Hunter Screener',        icon: Target,             color: 'rose',    cat: 'flagship', star: true },
   { id: 'minervini-leaderboard',      name: '🏆 Minervini Stage 2 Leader Board + OAMI',     icon: Award,              color: 'purple',  cat: 'flagship', star: true },
@@ -509,6 +512,7 @@ const SERVICE_COMPONENTS: Record<string, ComponentType> = {
   'consolidating-picks': (props: any) => <CustomTechnicalScreener {...props} initialMode="consolidation" />,
   'fresh-indicators': (props: any) => <DivergenceAndFreshSignalsService {...props} initialMode="fresh" />,
   'divergence-signals': (props: any) => <DivergenceAndFreshSignalsService {...props} initialMode="divergences" />,
+  'alpha-sniper': AlphaSniperService,
   'rs-rating': RsRatingService,
   'custom-screener': (props: any) => <CustomTechnicalScreener {...props} initialMode="screener" />,
   'support-resistance': (props: any) => (
@@ -1676,6 +1680,7 @@ export default function ServicesHub({
 
   // Top Flagship Tools for Quick Access Carousel (7-10D Sniper Kit led)
   const QUICK_ACCESS_IDS = [
+    'alpha-sniper',
     'swing-trade-selector',
     'breakout-stocks',
     'broker-smart-flow',

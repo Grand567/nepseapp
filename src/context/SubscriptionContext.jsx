@@ -83,6 +83,8 @@ export function SubscriptionProvider({ children }) {
       '/api/market/fresh-signals',
       '/api/market/circuit-setup',
       '/api/market/dividend-kings',
+      '/api/market/alpha-sniper',
+      '/api/market/alpha-scan/',
     ];
     for (const p of proPrefixes) invalidateCache(p);
   }, []);

@@ -31,6 +31,7 @@ import {
   dispatchUnifiedEodStrategy,
   hasUnifiedEodDispatchedForDate,
 } from './utils/unifiedEodStrategy.mjs';
+import { selectAlphaSniperPicks } from './utils/alphaSniperEngine.mjs';
 import { getEmpiricalDotsSnapshotWithFallback } from './utils/empiricalDotsService.mjs';
 import { sendDiscordPrimePickAlert } from './discordNotifier.mjs';
 import { getOrFetchSymbolFloorsheet, getFullSessionFloorsheet, aggregateMarketFloorsheet, getBrokerName } from './brokerVault.mjs';
@@ -1110,11 +1111,16 @@ export async function runMorningStockSelectionDigestWorker(target = false) {
       morningFastGate = dotSnap?.fastGate || null;
     } catch (_) {}
 
+    let alphaSniper = null;
+    try {
+      alphaSniper = selectAlphaSniperPicks(db, { ignoreCooldown: true });
+    } catch (_) {}
+
     const dispatchResult = await sendMorningStockSelectionDigest(
       paperResult.buyPicks,
       paperResult.watchPicks,
       targetDate,
-      { fastGate: morningFastGate }
+      { fastGate: morningFastGate, alphaSniper }
     );
 
     if (dispatchResult?.success) {
