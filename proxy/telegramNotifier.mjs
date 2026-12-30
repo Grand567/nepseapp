@@ -5140,6 +5140,19 @@ export function formatMorningDigestHtml(buyPicks = [], watchPicks = [], sessionD
     `──────────────────────────`
   );
 
+  // Option A: Pre-Open Dual-Track Alpha Sniper Gap-Abort Check (only shown when a qualified EOD primary pick exists)
+  if (options?.alphaSniper?.primaryPick) {
+    const p = options.alphaSniper.primaryPick;
+    const plan = p.executionPlan || {};
+    sections.push(
+      `🎯 <b>ALPHA SNIPER PRE-OPEN CHECK (${escapeHtml(options.alphaSniper.asOfDate || dateStr)}):</b>\n` +
+      `• <b>Primary:</b> <code>${escapeHtml(p.symbol)}</code> (${escapeHtml(p.track === 'GRAHAM_FORTRESS' ? 'Graham Fortress' : 'Quiet Alpha')}, Score <b>${p.score}</b>, RS ${p.rsRating})\n` +
+      `• 📍 <b>Limit Entry:</b> Rs. ${plan.entryLow}–${plan.entryHigh} | 🚫 <b>ABORT if Open &gt; Rs. ${plan.gapAbortPrice} (+4%)</b>\n` +
+      `• 🛡️ <b>T+2 Stop:</b> Rs. ${plan.slPrice} (-${plan.slPct}%) | 🎯 <b>T1:</b> Rs. ${plan.t1Price} | 🚀 <b>T2:</b> Rs. ${plan.t2Price}\n` +
+      `──────────────────────────`
+    );
+  }
+
   // Buy Candidates Section (BUG-TG6: Respect FastGate 0% Defensive Cash instead of blasting active BUY picks)
   if (topBuys.length === 0) {
     sections.push(
@@ -5373,7 +5386,10 @@ export async function handleTelegramCommand(text, {
       `👋 <b>Namaste! Welcome to Dravyashree NEPSE Assistant.</b>`,
       `──────────────────────────`,
       `<b>🎯 Core Investor Commands:</b>`,
-      `• <code>/unified</code> — Daily Verdict (Hold / Half / Full) + Bounce Radar + Top Picks`,
+      `• <code>/best</code> — Dual-Track Alpha Sniper (Graham Fortress + Quiet Alpha Top Pick)`,
+      `• <code>/scan NABIL</code> — Full 22-Feature Pass/Fail Veto Audit on any stock`,
+      `• <code>/unified</code> — Daily Verdict (Hold / Half / Full) + Alpha Sniper + Combined Book`,
+      `• <code>/trackrecord</code> | <code>/divkings</code> | <code>/unlocks</code> — Live Log, Dividend Kings &amp; Lock-In Expiry`,
       `• <code>/nepse</code> — NEPSE Index, Bounce-Back Radar &amp; Strong Support/Resistance`,
       `• <code>/analyze SHIVM</code> (or <code>/analyze SHIVM 510</code>) — 5-Section Deep Audit + Net P&amp;L`,
       `• <code>/lowcap</code> — Low-Cap Operator Coil Radar (≤ Rs. 2,000)`,
@@ -5392,7 +5408,11 @@ export async function handleTelegramCommand(text, {
       `🤖 <b>DRAVYASHREE NEPSE TRADING ASSISTANT</b>`,
       `──────────────────────────`,
       `🎯 <b>1. Where to Invest &amp; Market Bounce:</b>`,
-      `• <code>/unified</code>: Daily Traffic-Light Verdict (🔴/🟡/🟢), NEPSE Bounce Radar &amp; Top Picks (#5 Dots • #8 Tier-B • #9 Clean S_SD ≤1K)`,
+      `• <code>/best</code> (<code>/alpha</code>): Dual-Track Alpha Sniper (Graham Value Fortress + Quiet Alpha Momentum, 8 Hard Vetoes)`,
+      `• <code>/scan SYMBOL</code>: Instant 22-Feature Pass/Fail Scorecard &amp; Red-Flag Veto Check (e.g. <code>/scan NABIL</code>)`,
+      `• <code>/trackrecord</code>: Live 5D/10D/15D forward performance log of dispatched Alpha Sniper picks`,
+      `• <code>/divkings</code> | <code>/unlocks</code>: Top 5Y+ Dividend Kings vs 7.5% FD &amp; 90-day MF 6M / Promoter 3Y Unlocks`,
+      `• <code>/unified</code>: Daily Traffic-Light Verdict (🔴/🟡/🟢), Alpha Sniper Headline &amp; Combined Book`,
       `• <code>/nepse</code>: Live NEPSE Benchmark, FastGate_MA20, Bounce-Back Radar &amp; Support/Resistance`,
       `• <code>/lowcap</code>: Low-Cap Operator Coil Radar (≤ Rs. 2,000, excl. Commercial Banks)`,
       ``,
@@ -5420,6 +5440,46 @@ export async function handleTelegramCommand(text, {
   // 2. PING
   if (lower === '/ping' || lower === 'ping') {
     return await sendTelegramMessage(`🏓 <b>Pong!</b> Drabyashree server is online and actively watching NEPSE live market.`, { chatId });
+  }
+
+  // 2.0 DUAL-TRACK ALPHA SNIPER ON-DEMAND COMMANDS (/best, /alpha, /scan SYMBOL, /trackrecord, /divkings, /unlocks)
+  if (lower === '/best' || lower === 'best' || lower === '/alpha' || lower === 'alpha') {
+    const { selectAlphaSniperPicks, formatAlphaSniperTelegramHtml } = await import('./utils/alphaSniperEngine.mjs');
+    const result = selectAlphaSniperPicks(db, { ignoreCooldown: true });
+    const msg = formatAlphaSniperTelegramHtml(result, { mode: 'standalone' });
+    return await sendTelegramMessage(msg, { chatId });
+  }
+
+  if (lower === '/scan' || lower.startsWith('/scan ') || lower.startsWith('scan ')) {
+    const parts = raw.split(/\s+/);
+    const symArg = parts.length > 1 ? parts[1].replace(/[^A-Za-z0-9]/g, '').toUpperCase() : '';
+    const { auditSingleSymbol22Features, formatSingleSymbolScanHtml } = await import('./utils/alphaSniperEngine.mjs');
+    const audit = auditSingleSymbol22Features(db, symArg);
+    const msg = formatSingleSymbolScanHtml(audit);
+    return await sendTelegramMessage(msg, { chatId });
+  }
+
+  if (lower === '/trackrecord' || lower === 'trackrecord' || lower === '/sniperlog' || lower === 'sniperlog') {
+    const { evaluateAlphaSniperTrackRecord, formatTrackRecordHtml } = await import('./utils/alphaSniperEngine.mjs');
+    const tr = evaluateAlphaSniperTrackRecord(db, 20);
+    const msg = formatTrackRecordHtml(tr);
+    return await sendTelegramMessage(msg, { chatId });
+  }
+
+  if (lower === '/divkings' || lower === 'divkings' || lower === '/dividendkings') {
+    const { queryDividendKings } = await import('./utils/tradersZoneEngine.mjs');
+    const { formatDividendKingsTelegramHtml } = await import('./utils/alphaSniperEngine.mjs');
+    const dk = queryDividendKings(db);
+    const msg = formatDividendKingsTelegramHtml(dk);
+    return await sendTelegramMessage(msg, { chatId });
+  }
+
+  if (lower === '/unlocks' || lower === 'unlocks' || lower === '/lockin' || lower === 'lockin' || lower === '/mfunlock') {
+    const { queryLockinCalendar } = await import('./utils/tradersZoneEngine.mjs');
+    const { formatLockinUnlocksTelegramHtml } = await import('./utils/alphaSniperEngine.mjs');
+    const lk = queryLockinCalendar(db, { type: 'ALL' });
+    const msg = formatLockinUnlocksTelegramHtml(lk);
+    return await sendTelegramMessage(msg, { chatId });
   }
 
   // 2.1 UNIFIED 3-TIER EOD STRATEGY (/unified, /eod) — Replaces pruned /swing & /trackb

@@ -15714,6 +15714,25 @@ app.post('/api/telegram/dispatch-top5-breakouts', requireAdminSecret, async (req
   }
 });
 
+app.post('/api/telegram/dispatch-alpha-sniper', requireAdminSecret, async (req, res) => {
+  try {
+    const { chatId, dryRun, record = false } = req.body || {};
+    const { selectAlphaSniperPicks, formatAlphaSniperTelegramHtml, recordAlphaSniperDispatch } = await import('./utils/alphaSniperEngine.mjs');
+    const result = selectAlphaSniperPicks(db, { ignoreCooldown: Boolean(dryRun || chatId) });
+    const html = formatAlphaSniperTelegramHtml(result, { mode: 'standalone' });
+    if (dryRun) {
+      return res.json({ success: true, dryRun: true, result, html });
+    }
+    const tgRes = await sendTelegramMessage(html, chatId ? { chatId } : {});
+    if (tgRes?.success && record && result.primaryPick) {
+      recordAlphaSniperDispatch(db, result);
+    }
+    res.json({ success: Boolean(tgRes?.success), result, telegramResult: tgRes });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 app.post('/api/telegram/dispatch-empirical-dots', requireAdminSecret, async (req, res) => {
   try {
     const { chatId, forceRefresh } = req.body || {};
@@ -18342,8 +18361,9 @@ const server = app.listen(PORT, '0.0.0.0', () => {
                     const empReconcile = reconcileEmpiricalDotSignals({ forceRefresh: false });
                     exportEmpiricalDotTrackerSnapshot();
                     await dispatchEmpiricalDotTelegramAlerts(empReconcile);
-                    await dispatchEmpiricalDotsSummaryToTelegram(null, { forceRefresh: false });
-                    console.log(`[auto-archiver] ✅ Empirical Dot Predictor EOD alerts dispatched for ${targetDate}`);
+                    // Option A: Separate EOD Empirical Dot Summary broadcast suppressed to prevent duplicate EOD spam
+                    // (Empirical Dots are consolidated inside Unified EOD + Alpha Sniper P0; still available via /dots).
+                    console.log(`[auto-archiver] ✅ Empirical Dot Predictor EOD alerts reconciled for ${targetDate} (summary folded into Unified EOD)`);
                   }
                 }
               } catch (empErr) {

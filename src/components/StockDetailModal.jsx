@@ -4687,17 +4687,25 @@ export default function StockDetailModal({
               <StockTradersZoneStrip
                 symbol={d?.symbol}
                 onJumpService={(serviceId, opts) => {
+                  const sym = String(opts?.symbol || d?.symbol || '').toUpperCase();
+                  const brokerId = opts?.brokerId != null && String(opts.brokerId).trim() !== ''
+                    ? String(opts.brokerId).trim()
+                    : '';
                   try {
                     localStorage.setItem('open_service_id', serviceId);
-                    if (opts?.symbol || d?.symbol) {
-                      localStorage.setItem('selected_entry_exit_symbol', String(opts?.symbol || d?.symbol).toUpperCase());
-                    }
+                    if (sym) localStorage.setItem('selected_entry_exit_symbol', sym);
+                    if (brokerId) localStorage.setItem('open_service_broker_id', brokerId);
+                    else localStorage.removeItem('open_service_broker_id');
                   } catch (_) {}
                   onClose?.();
-                  onNavigateTab?.('services');
+                  if (typeof setGlobalActiveTab === 'function') {
+                    setGlobalActiveTab('services');
+                  } else if (typeof window !== 'undefined' && typeof window.__setActiveTab === 'function') {
+                    window.__setActiveTab('services');
+                  }
                   setTimeout(() => {
                     window.dispatchEvent(new CustomEvent('open_service', {
-                      detail: { serviceId, symbol: opts?.symbol || d?.symbol, ...(opts?.brokerId ? { brokerId: opts.brokerId } : {}) }
+                      detail: { serviceId, symbol: sym, ...(brokerId ? { brokerId } : {}) }
                     }));
                   }, 120);
                 }}

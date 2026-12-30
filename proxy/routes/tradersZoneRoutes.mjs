@@ -21,6 +21,11 @@ import {
   queryCircuitSetup,
   upsertMetadataEnrichment,
 } from '../utils/tradersZoneEngine.mjs';
+import {
+  selectAlphaSniperPicks,
+  auditSingleSymbol22Features,
+  evaluateAlphaSniperTrackRecord,
+} from '../utils/alphaSniperEngine.mjs';
 
 const router = express.Router();
 
@@ -302,6 +307,36 @@ router.post('/admin/metadata-enrichment', requireAdminKey, (req, res) => {
   try {
     const out = upsertMetadataEnrichment(db, req.body || {});
     res.json({ success: true, ...out });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 14. Dual-Track Alpha Sniper (Unified PRO — Single Source of Truth with @Drabyashreebot)
+router.get('/market/alpha-sniper', resolveSubscriptionTier, requireProAccess, (req, res) => {
+  try {
+    const result = selectAlphaSniperPicks(db, { ignoreCooldown: true });
+    const trackRecord = evaluateAlphaSniperTrackRecord(db, 20);
+    res.json({
+      success: true,
+      disclaimer: SEBON_DISCLAIMER,
+      ...result,
+      trackRecord,
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 15. Full 22-Feature Single-Stock Alpha Scan & 8-Veto Scorecard (mirrors /scan SYMBOL)
+router.get('/market/alpha-scan/:symbol', resolveSubscriptionTier, requireProAccess, (req, res) => {
+  try {
+    const audit = auditSingleSymbol22Features(db, req.params.symbol);
+    res.json({
+      success: true,
+      disclaimer: SEBON_DISCLAIMER,
+      ...audit,
+    });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }

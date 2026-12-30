@@ -124,6 +124,8 @@ test('Wave 1 & 3: Architecture guard + floorsheet whale parity + unified PRO wir
   }
   const screenerSrc = fs.readFileSync(path.join(ROOT, 'src/components/CustomTechnicalScreener.tsx'), 'utf8');
   assert.ok(!/window\.prompt\s*\(/.test(screenerSrc), 'CustomTechnicalScreener must not use window.prompt (Capacitor WebView safe)');
+  const modalSrc = fs.readFileSync(path.join(ROOT, 'src/components/StockDetailModal.jsx'), 'utf8');
+  assert.ok(!/\bonNavigateTab\b/.test(modalSrc), 'StockDetailModal must use setGlobalActiveTab, never undefined onNavigateTab');
 });
 
 test('Wave 2: adjustCandlesForBookClosures normalizes bonus-share ex-date cliff', () => {
