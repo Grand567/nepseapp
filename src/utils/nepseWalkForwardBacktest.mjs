@@ -20,8 +20,14 @@ export const NEPSE_FEES = {
   minBrokerFee: 10.0,       // NPR 10 minimum broker commission floor
   cgtShortTerm: 0.05,       // 5.0% CGT for holding <= 365 days
   cgtLongTerm: 0.0375,      // 3.75% CGT for holding > 365 days
-  circuitBandPct: 15.0      // ±15% Daily Stock Circuit Limit
+  circuitBandPct: 15.0,     // ±15% Daily Stock Circuit Limit (post Apr 20, 2026)
+  circuitShiftDate: '2026-04-20'
 };
+
+export function getHistoricalCircuitBandPct(tradeDate = null) {
+  if (tradeDate && String(tradeDate).slice(0, 10) < NEPSE_FEES.circuitShiftDate) return 10.0;
+  return NEPSE_FEES.circuitBandPct;
+}
 
 /**
  * Official NEPSE Tiered Broker Commission Helper
@@ -87,6 +93,7 @@ export function runNepseSimulation(candles, strategySignalFn, options = {}) {
     riskPerTradePct = 0.0125, // 1.25% fixed fractional risk
     maxPositions = 5,
     maxSlotCapitalPct = 0.25, // 25% max allocation per stock
+    maxHoldSessions = null,   // optional swing time-stop (e.g. 15 sessions)
     indexCandles = null,
     riskFreeRateAnnual = 0.035 // 3.5% NRB 91-day T-Bill rate
   } = options;
@@ -128,8 +135,9 @@ export function runNepseSimulation(candles, strategySignalFn, options = {}) {
       const isSettledDematSellable = holdSessions >= 2;
 
       if (isSettledDematSellable) {
-        // A. Lower Circuit Trap Check: If low hit statutory -15% circuit floor and volume dried up
-        const lowerCircuitFloor = +(prevClose * 0.85).toFixed(2);
+        // A. Lower Circuit Trap Check (regime-aware: ±10% pre-2026-04-20, ±15% from 2026-04-20)
+        const sessionCircuitPct = getHistoricalCircuitBandPct(today.date);
+        const lowerCircuitFloor = +(prevClose * (1 - sessionCircuitPct / 100)).toFixed(2);
         const isLockedLimitDown = todayLow <= lowerCircuitFloor && todayClose <= lowerCircuitFloor;
 
         if (todayLow <= pos.stopLoss) {
@@ -158,7 +166,13 @@ export function runNepseSimulation(candles, strategySignalFn, options = {}) {
             
             const costBasis = sharesToSell * pos.entryPrice;
             const grossGain = netProceeds - costBasis;
-            const cgt = grossGain > 0 ? +(grossGain * NEPSE_FEES.cgtShortTerm).toFixed(2) : 0;
+            const t1EntryMs = pos.entryDate ? Date.parse(`${String(pos.entryDate).slice(0, 10)}T00:00:00Z`) : NaN;
+            const t1ExitMs = today.date ? Date.parse(`${String(today.date).slice(0, 10)}T00:00:00Z`) : NaN;
+            const t1CalendarDays = Number.isFinite(t1EntryMs) && Number.isFinite(t1ExitMs) && t1ExitMs >= t1EntryMs
+              ? Math.max(1, Math.round((t1ExitMs - t1EntryMs) / 86400000))
+              : holdSessions;
+            const t1IsLongTerm = t1CalendarDays > 365;
+            const cgt = grossGain > 0 ? +(grossGain * (t1IsLongTerm ? NEPSE_FEES.cgtLongTerm : NEPSE_FEES.cgtShortTerm)).toFixed(2) : 0;
             const realizedPnl = grossGain - cgt;
 
             capital += netProceeds - cgt;
@@ -172,6 +186,8 @@ export function runNepseSimulation(candles, strategySignalFn, options = {}) {
               returnPct: +((realizedPnl / costBasis) * 100).toFixed(2),
               exitReason: 'Target 1 (50% Scale-Out)',
               holdSessions,
+              calendarDays: t1CalendarDays,
+              isLongTerm: t1IsLongTerm,
               regime: pos.regime
             });
 
@@ -179,6 +195,9 @@ export function runNepseSimulation(candles, strategySignalFn, options = {}) {
             pos.stopLoss = +(pos.entryPrice * 1.0075).toFixed(2); // Breakeven + fees
             pos.t1Banked = true;
           }
+        } else if (Number.isFinite(Number(maxHoldSessions)) && Number(maxHoldSessions) > 0 && holdSessions >= Number(maxHoldSessions)) {
+          exitPrice = todayClose;
+          exitReason = 'Time-Stop';
         }
       }
 
@@ -193,7 +212,12 @@ export function runNepseSimulation(candles, strategySignalFn, options = {}) {
 
         const costBasis = pos.shares * pos.entryPrice;
         const grossGain = netProceeds - costBasis;
-        const isLongTerm = holdSessions > 365;
+        const exEntryMs = pos.entryDate ? Date.parse(`${String(pos.entryDate).slice(0, 10)}T00:00:00Z`) : NaN;
+        const exExitMs = today.date ? Date.parse(`${String(today.date).slice(0, 10)}T00:00:00Z`) : NaN;
+        const calendarDays = Number.isFinite(exEntryMs) && Number.isFinite(exExitMs) && exExitMs >= exEntryMs
+          ? Math.max(1, Math.round((exExitMs - exEntryMs) / 86400000))
+          : holdSessions;
+        const isLongTerm = calendarDays > 365;
         const cgtRate = isLongTerm ? NEPSE_FEES.cgtLongTerm : NEPSE_FEES.cgtShortTerm;
         const cgt = grossGain > 0 ? +(grossGain * cgtRate).toFixed(2) : 0;
         const realizedPnl = grossGain - cgt;
@@ -209,6 +233,8 @@ export function runNepseSimulation(candles, strategySignalFn, options = {}) {
           returnPct: +((realizedPnl / costBasis) * 100).toFixed(2),
           exitReason,
           holdSessions,
+          calendarDays,
+          isLongTerm,
           regime: pos.regime
         });
       } else {
@@ -223,7 +249,8 @@ export function runNepseSimulation(candles, strategySignalFn, options = {}) {
       const signal = strategySignalFn(today, historicalSlice, currentRegime);
 
       if (signal && signal.action === 'BUY') {
-        const upperLimit = +(prevClose * (1 + NEPSE_FEES.circuitBandPct / 100)).toFixed(2);
+        const entryCircuitPct = getHistoricalCircuitBandPct(today.date);
+        const upperLimit = +(prevClose * (1 + entryCircuitPct / 100)).toFixed(2);
         const isCircuitLocked = todayOpen >= (upperLimit * 0.985); // Skip if near ceiling
 
         if (!isCircuitLocked && signal.stopLoss && signal.stopLoss < todayOpen) {

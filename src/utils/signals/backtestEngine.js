@@ -21,7 +21,7 @@ import fs from 'fs';
 import path from 'path';
 import { SCORING_CONFIG } from './scoringConfig.js';
 import { evaluateStockSelection } from './stockScoringEngine.js';
-import { calculateBrokerCommission, calculateSebonFee, DP_CHARGE } from '../calculations.js';
+import { calculateBrokerCommission, calculateSebonFee, DP_CHARGE, getNepseCircuitLimitPct } from '../calculations.js';
 import { calculateLiquiditySlippage, classifyMarketRegime } from '../nepseWalkForwardBacktest.mjs';
 import { countNepseTradingSessionsBetween, formatNptDateIso } from '../nepseCalendar.js';
 
@@ -48,6 +48,7 @@ export function runComprehensiveBacktest({
   indexCandles = null,
   initialCapital = 1000000,
   config = SCORING_CONFIG,
+  maxHoldSessions = null,
   riskFreeRateAnnual = 0.035
 } = {}) {
   if (!Array.isArray(candles) || candles.length < 20) {
@@ -134,7 +135,8 @@ export function runComprehensiveBacktest({
       const isSettledInDemat = holdSessions >= 2;
 
       if (isSettledInDemat) {
-        const lowerCircuitFloor = Number((prevClose * (1 - STATUTORY_FEES.circuitBandPct / 100)).toFixed(1));
+        const sessionCircuitPct = getNepseCircuitLimitPct(today.date);
+        const lowerCircuitFloor = Number((prevClose * (1 - sessionCircuitPct / 100)).toFixed(1));
         const isFloorLocked = todayLow <= lowerCircuitFloor && todayClose <= lowerCircuitFloor;
 
         if (todayLow <= pos.stopLoss) {
@@ -201,6 +203,9 @@ export function runComprehensiveBacktest({
             pos.stopLoss = Number((pos.entryPrice * 1.0075).toFixed(1));
             pos.t1Banked = true;
           }
+        } else if (Number.isFinite(Number(maxHoldSessions)) && Number(maxHoldSessions) > 0 && holdSessions >= Number(maxHoldSessions)) {
+          exitPrice = todayClose;
+          exitReason = 'Time-Stop';
         }
       }
 

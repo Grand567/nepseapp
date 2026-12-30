@@ -32,6 +32,46 @@ function getTableColumns(database, tableName) {
   }
 }
 
+function resolveCorneredFloatContext(ledgerDb, symbol) {
+  let freeFloatShares = null;
+  let monthlyReturnPct = null;
+  if (!ledgerDb || !symbol) return { freeFloatShares, monthlyReturnPct };
+  try {
+    if (tableExists(ledgerDb, 'scrip_fundamentals')) {
+      const fRow = ledgerDb
+        .prepare(`SELECT public_float_kitta, paid_up_capital, public_share_pct FROM scrip_fundamentals WHERE UPPER(symbol) = ? LIMIT 1`)
+        .get(symbol);
+      const rawFloat = Number(fRow?.public_float_kitta || 0);
+      if (Number.isFinite(rawFloat) && rawFloat > 0) {
+        freeFloatShares = rawFloat;
+      } else {
+        const cap = Number(fRow?.paid_up_capital || 0);
+        const pubPct = Number(fRow?.public_share_pct || 0);
+        if (cap > 0 && pubPct > 0) {
+          freeFloatShares = Math.round((cap / 100) * (pubPct / 100));
+        }
+      }
+    }
+  } catch (_) {}
+  try {
+    if (tableExists(ledgerDb, 'daily_stock_summary')) {
+      const sumCols = getTableColumns(ledgerDb, 'daily_stock_summary');
+      const filter = sumCols.has('is_quarantined') ? `AND COALESCE(is_quarantined, 0) = 0` : '';
+      const rows = ledgerDb
+        .prepare(`SELECT close_price FROM daily_stock_summary WHERE UPPER(symbol) = ? AND close_price > 0 ${filter} ORDER BY trade_date DESC LIMIT 22`)
+        .all(symbol);
+      if (rows.length >= 15) {
+        const latest = Number(rows[0].close_price);
+        const prior = Number(rows[rows.length - 1].close_price);
+        if (latest > 0 && prior > 0) {
+          monthlyReturnPct = Number((((latest - prior) / prior) * 100).toFixed(2));
+        }
+      }
+    }
+  } catch (_) {}
+  return { freeFloatShares, monthlyReturnPct };
+}
+
 const telemetryCache = new Map();
 const TELEMETRY_CACHE_TTL = 45000; // 45s
 
@@ -841,7 +881,15 @@ export async function handleStockSmartMoney(req, res) {
             const s = parseInt(String(r.sellerBroker || r.sellerMemberId || r.seller || 0).replace(/\D/g, ''), 10) || 0;
             return b > 0 && s > 0;
           });
-          const liveAgg = aggregateBrokerMicrostructure({ trades: liveRows, symbol: validSymbol, days: 1, isLiveSession: true });
+          const liveFloatCtx = resolveCorneredFloatContext(ledgerDb, validSymbol);
+          const liveAgg = aggregateBrokerMicrostructure({
+            trades: liveRows,
+            symbol: validSymbol,
+            days: 1,
+            isLiveSession: true,
+            freeFloatShares: liveFloatCtx.freeFloatShares,
+            monthlyReturnPct: liveFloatCtx.monthlyReturnPct
+          });
           return res.json({
             success: true,
             symbol: validSymbol,
@@ -872,6 +920,8 @@ export async function handleStockSmartMoney(req, res) {
             phase: liveAgg.phase,
             phaseLabel: liveAgg.phaseLabel,
             smartMoneyScore: liveAgg.smartMoneyScore,
+            corneredFloatRisk: liveAgg.corneredFloatRisk,
+            floorsheetCaveats: liveAgg.floorsheetCaveats,
             data: liveAgg.allBrokers,
             brokers: liveAgg.allBrokers,
             allBrokers: liveAgg.allBrokers,
@@ -968,7 +1018,15 @@ export async function handleStockSmartMoney(req, res) {
               const s = parseInt(String(r.sellerBroker || r.sellerMemberId || r.seller || 0).replace(/\D/g, ''), 10) || 0;
               return b > 0 && s > 0;
             });
-            const todayAgg = aggregateBrokerMicrostructure({ trades: todayRows, symbol: validSymbol, days: 1, isLiveSession: false });
+            const todayFloatCtx = resolveCorneredFloatContext(ledgerDb, validSymbol);
+            const todayAgg = aggregateBrokerMicrostructure({
+              trades: todayRows,
+              symbol: validSymbol,
+              days: 1,
+              isLiveSession: false,
+              freeFloatShares: todayFloatCtx.freeFloatShares,
+              monthlyReturnPct: todayFloatCtx.monthlyReturnPct
+            });
             res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
             return res.json({
               success: true,
@@ -1000,6 +1058,8 @@ export async function handleStockSmartMoney(req, res) {
               phase: todayAgg.phase,
               phaseLabel: todayAgg.phaseLabel,
               smartMoneyScore: todayAgg.smartMoneyScore,
+              corneredFloatRisk: todayAgg.corneredFloatRisk,
+              floorsheetCaveats: todayAgg.floorsheetCaveats,
               data: todayAgg.allBrokers,
               brokers: todayAgg.allBrokers,
               allBrokers: todayAgg.allBrokers,
@@ -1099,10 +1159,13 @@ export async function handleStockSmartMoney(req, res) {
         .all(...(targetDates.length > 0 ? queryParams : [validSymbol]));
     }
 
+    const aggFloatCtx = resolveCorneredFloatContext(ledgerDb, validSymbol);
     const agg = aggregateBrokerMicrostructure({
       dailyLedgerRows: brokerRows,
       symbol: validSymbol,
-      days: requestedDays
+      days: requestedDays,
+      freeFloatShares: aggFloatCtx.freeFloatShares,
+      monthlyReturnPct: aggFloatCtx.monthlyReturnPct
     });
 
     const enriched = agg.allBrokers.map(b => ({
@@ -1207,6 +1270,8 @@ export async function handleStockSmartMoney(req, res) {
       phase: agg.phase,
       phaseLabel: agg.phaseLabel,
       smartMoneyScore: agg.smartMoneyScore,
+      corneredFloatRisk: agg.corneredFloatRisk,
+      floorsheetCaveats: agg.floorsheetCaveats,
       adSignal: agg.adSignal,
       adRatio: agg.adRatio,
       nbar: agg.nbar,

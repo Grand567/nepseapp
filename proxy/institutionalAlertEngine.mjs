@@ -444,7 +444,10 @@ export function calculateNetExpectancyAndSizing({
   const roundTripFeesPerShare = +(buyCostFriction + sellProceedsFriction + dpPerShare).toFixed(2);
 
   const grossProfitPerShare = t1 - entry;
-  const netProfitPerShare = +(((grossProfitPerShare * (1 - cgtRate))) - roundTripFeesPerShare).toFixed(2);
+  // Statutory IRD rule: CGT applies strictly to net capital gain AFTER deducting round-trip fees
+  const taxableProfitPerShare = Math.max(0, grossProfitPerShare - roundTripFeesPerShare);
+  const cgtPerShare = taxableProfitPerShare * cgtRate;
+  const netProfitPerShare = +(grossProfitPerShare - roundTripFeesPerShare - cgtPerShare).toFixed(2);
   const grossLossPerShare = entry - finalStopLoss;
   const netLossPerShare = +(grossLossPerShare + roundTripFeesPerShare).toFixed(2);
 

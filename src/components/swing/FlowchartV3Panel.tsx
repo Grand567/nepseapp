@@ -224,7 +224,13 @@ export function FlowchartV3Panel({ onSelectSymbol = null, onSelectStock = null }
                   <ShieldCheck size={11} /> Dual-Tier Unbiased Engine
                 </span>
                 <span className="text-[11px] font-semibold text-indigo-100">
-                  Tier-1 Sniper (87.5% WR • 6.68x PF) &amp; Combined Dual-Tier (75.0% WR • 4.71x PF)
+                  Tier-1 Sniper (87.5% WR, n=8 • 6.68x PF) &amp; Combined Dual-Tier (75.0% WR, n=12 • 4.71x PF)
+                </span>
+                <span
+                  title="Historical sample sizes (n=8 / n=12) are below N ≥ 30; treat win rates as preliminary and size risk strictly."
+                  className="rounded bg-amber-500/15 border border-amber-500/35 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-300"
+                >
+                  ⚠️ Low Sample (N &lt; 30)
                 </span>
               </div>
               {dualTier?.marketRegime && (

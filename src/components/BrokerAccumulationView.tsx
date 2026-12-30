@@ -254,6 +254,36 @@ export function BrokerAccumulationView({ initialSymbol = 'SHIVM' }: { initialSym
             </div>
           </div>
 
+          {/* Cornered-Float Dump Risk Banner */}
+          {brokerData?.corneredFloatRisk && brokerData.corneredFloatRisk.tier !== 'UNKNOWN_FLOAT' && brokerData.corneredFloatRisk.tier !== 'NORMAL' && (
+            <div className={`rounded-2xl border p-4 text-xs ${
+              brokerData.corneredFloatRisk.isHighDumpRisk
+                ? 'border-rose-500/45 bg-rose-950/30 text-rose-200'
+                : brokerData.corneredFloatRisk.tier === 'ELEVATED_CONCENTRATION'
+                ? 'border-amber-500/40 bg-amber-950/25 text-amber-200'
+                : 'border-emerald-500/35 bg-emerald-950/20 text-emerald-200'
+            }`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-bold">
+                  {brokerData.corneredFloatRisk.isHighDumpRisk
+                    ? '🚨 Cornered-Float Dump Risk (≥16% Float + ≥20% Monthly Run-Up)'
+                    : brokerData.corneredFloatRisk.tier === 'ELEVATED_CONCENTRATION'
+                    ? '⚠️ Elevated Free-Float Concentration'
+                    : '🟢 Quiet Free-Float Accumulation (Flat Price)'}
+                </div>
+                <span className="font-mono text-[11px]">
+                  Float Held: {brokerData.corneredFloatRisk.topBrokerFloatPct ?? '—'}%
+                  {brokerData.corneredFloatRisk.monthlyReturnPct != null
+                    ? ` • 1M: ${brokerData.corneredFloatRisk.monthlyReturnPct >= 0 ? '+' : ''}${brokerData.corneredFloatRisk.monthlyReturnPct}%`
+                    : ''}
+                </span>
+              </div>
+              {brokerData.corneredFloatRisk.warning && (
+                <p className="mt-1 text-[11px] opacity-90">{brokerData.corneredFloatRisk.warning}</p>
+              )}
+            </div>
+          )}
+
           {/* Primary Stat Cards */}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <StatCard
@@ -381,19 +411,28 @@ export function BrokerAccumulationView({ initialSymbol = 'SHIVM' }: { initialSym
           </div>
 
           {/* Weaknesses & NEPSE Disclaimers */}
-          {brokerSignals.weaknesses.length > 0 && (
-            <div className="rounded-2xl border border-amber-500/30 bg-amber-950/20 p-4">
-              <div className="flex items-center gap-2 text-xs font-bold text-amber-400">
-                <AlertTriangle size={14} />
-                <span>Microstructure Disclaimers & Operator Caveats</span>
+          {(() => {
+            const baseCaveats = Array.isArray(brokerData?.floorsheetCaveats) && brokerData.floorsheetCaveats.length > 0
+              ? brokerData.floorsheetCaveats
+              : [
+                  'BO-to-BO off-market transfers do not appear on the public NEPSE floorsheet.',
+                  'A single broker ID aggregates hundreds of distinct retail and institutional client accounts.',
+                ];
+            const combined = [...brokerSignals.weaknesses, ...baseCaveats];
+            return combined.length > 0 ? (
+              <div className="rounded-2xl border border-amber-500/30 bg-amber-950/20 p-4">
+                <div className="flex items-center gap-2 text-xs font-bold text-amber-400">
+                  <AlertTriangle size={14} />
+                  <span>Microstructure Disclaimers & Operator Caveats</span>
+                </div>
+                <ul className="mt-2 space-y-1 text-xs text-amber-200/90 list-disc list-inside">
+                  {combined.map((w: string, i: number) => (
+                    <li key={i}>{w}</li>
+                  ))}
+                </ul>
               </div>
-              <ul className="mt-2 space-y-1 text-xs text-amber-200/90 list-disc list-inside">
-                {brokerSignals.weaknesses.map((w: string, i: number) => (
-                  <li key={i}>{w}</li>
-                ))}
-              </ul>
-            </div>
-          )}
+            ) : null;
+          })()}
         </>
       )}
     </div>

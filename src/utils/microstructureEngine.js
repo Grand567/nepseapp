@@ -101,10 +101,26 @@ export function detectCycleStartDate(chronologicalSeries, direction = "ACCUMULAT
  * @param {Array} dailyHistory - Array of daily stock objects sorted newest -> oldest (index 0 = latest day)
  * @param {Number} days - Timeframe window: 1, 5, 15, or 30
  */
-export function calculateMultiDayDiagnostics(dailyHistory, days = 1) {
+export function calculateMultiDayDiagnostics(dailyHistory, days = 1, options = {}) {
   if (!Array.isArray(dailyHistory) || dailyHistory.length === 0) return null;
 
-  const agg = aggregateBrokerMicrostructure({ windowData: dailyHistory, days });
+  let derivedMonthlyReturnPct = options?.monthlyReturnPct ?? null;
+  if (derivedMonthlyReturnPct === null && dailyHistory.length >= 15) {
+    const latestClosePx = Number(dailyHistory[0]?.closePrice ?? dailyHistory[0]?.close ?? 0);
+    const priorIdx = Math.min(21, dailyHistory.length - 1);
+    const priorClosePx = Number(dailyHistory[priorIdx]?.closePrice ?? dailyHistory[priorIdx]?.close ?? 0);
+    if (latestClosePx > 0 && priorClosePx > 0) {
+      derivedMonthlyReturnPct = Number((((latestClosePx - priorClosePx) / priorClosePx) * 100).toFixed(2));
+    }
+  }
+
+  const agg = aggregateBrokerMicrostructure({
+    windowData: dailyHistory,
+    days,
+    freeFloatShares: options?.freeFloatShares ?? dailyHistory[0]?.freeFloatShares ?? dailyHistory[0]?.publicFloatShares ?? null,
+    topBrokerFloatPct: options?.topBrokerFloatPct ?? null,
+    monthlyReturnPct: derivedMonthlyReturnPct,
+  });
   if (!agg) return null;
 
   const windowData = dailyHistory.slice(0, Math.max(1, parseInt(days || 1, 10)));

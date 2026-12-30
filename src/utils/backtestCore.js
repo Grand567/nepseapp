@@ -69,6 +69,7 @@ export function runOHLCVBacktest(candles, strategyFn, options = {}) {
     slippagePct = 0.15,
     brokeragePct = 0.36,
     riskPerTradePct = 2,
+    maxHoldSessions = null,    // optional swing time-stop (e.g. 15 sessions)
     // F1: Full NEPSE cost model options
     includeSebonFee = true,    // SEBON 0.015% regulatory fee (both legs)
     includeDpCharge = true,    // DP charge Rs.25 per sell transaction
@@ -125,7 +126,12 @@ export function runOHLCVBacktest(candles, strategyFn, options = {}) {
         exitPrice = Number(candle.open) > targetPrice ? Number(candle.open) : targetPrice;
         exitReason = 'Take-Profit';
       }
-      // Priority 3: Strategy SELL signal (evaluated only after entry bar)
+      // Priority 3: Optional swing time-stop exit (prevents failed swings turning into dead-money holds)
+      else if (Number.isFinite(Number(maxHoldSessions)) && Number(maxHoldSessions) > 0 && (i - (entryIdx ?? 0)) >= Number(maxHoldSessions)) {
+        exitPrice = Number(candle.close);
+        exitReason = 'Time-Stop';
+      }
+      // Priority 4: Strategy SELL signal (evaluated only after entry bar)
       else if (i > (entryIdx ?? 0)) {
         const signal = strategyFn(closesSlice, candlesSlice);
         if (signal === 'SELL') {
@@ -146,8 +152,12 @@ export function runOHLCVBacktest(candles, strategyFn, options = {}) {
 
         const grossPnl     = sellValue - sellBrok - sellSebonFee - sellDpFee - totalBuyCost;
 
-        // F1: CGT on profitable trades only
-        const holdDays     = entryIdx >= 0 ? Math.max(1, i - entryIdx) : 1;
+        // F1: CGT on profitable trades only — strictly using calendar days (> 365d = 3.75% LT CGT)
+        const parsedEntryMs = entryDate ? Date.parse(`${String(entryDate).slice(0, 10)}T00:00:00Z`) : NaN;
+        const parsedExitMs = candle.date ? Date.parse(`${String(candle.date).slice(0, 10)}T00:00:00Z`) : NaN;
+        const holdDays = Number.isFinite(parsedEntryMs) && Number.isFinite(parsedExitMs) && parsedExitMs >= parsedEntryMs
+          ? Math.max(1, Math.round((parsedExitMs - parsedEntryMs) / 86400000))
+          : (entryIdx >= 0 ? Math.max(1, i - entryIdx) : 1);
         const isLongTerm   = holdDays > 365;
         const cgtRate      = isLongTerm ? cgtRateLong : cgtRateShort;
         const cgt          = grossPnl > 0 ? +(grossPnl * cgtRate).toFixed(2) : 0;
@@ -230,7 +240,13 @@ export function runOHLCVBacktest(candles, strategyFn, options = {}) {
     const sellDpFee = includeDpCharge ? DP_CHARGE : 0;
     const totalBuyCost = position.entryPrice * position.shares + position.entryBrokerage + (position.entrySebon || 0) + buyDpFee;
     const grossPnl  = sellValue - sellBrok - sellSeb - sellDpFee - totalBuyCost;
-    const cgt       = grossPnl > 0 ? +(grossPnl * cgtRateShort).toFixed(2) : 0; // assume short-term for forced close
+    const fcEntryMs = position.entryDate ? Date.parse(`${String(position.entryDate).slice(0, 10)}T00:00:00Z`) : NaN;
+    const fcExitMs  = last.date ? Date.parse(`${String(last.date).slice(0, 10)}T00:00:00Z`) : NaN;
+    const fcHoldDays = Number.isFinite(fcEntryMs) && Number.isFinite(fcExitMs) && fcExitMs >= fcEntryMs
+      ? Math.max(1, Math.round((fcExitMs - fcEntryMs) / 86400000))
+      : (position.entryIdx >= 0 ? Math.max(1, (candles.length - 1) - position.entryIdx) : 1);
+    const fcIsLongTerm = fcHoldDays > 365;
+    const cgt       = grossPnl > 0 ? +(grossPnl * (fcIsLongTerm ? cgtRateLong : cgtRateShort)).toFixed(2) : 0;
     const pnl       = +(grossPnl - cgt).toFixed(2);
     cash += sellValue - sellBrok - sellSeb - sellDpFee - cgt;
     const totalFees = +(position.entryBrokerage + (position.entrySebon || 0) + buyDpFee + sellBrok + sellSeb + sellDpFee + cgt).toFixed(2);
@@ -238,7 +254,8 @@ export function runOHLCVBacktest(candles, strategyFn, options = {}) {
       date: last.date, type: 'SELL', entryPrice: position.entryPrice, exitPrice,
       shares: position.shares, pnl,
       pnlPct: +((pnl / totalBuyCost) * 100).toFixed(2),
-      holdingDays: position.entryIdx >= 0 ? Math.max(1, (candles.length - 1) - position.entryIdx) : 1,
+      holdingDays: fcHoldDays,
+      isLongTerm: fcIsLongTerm,
       exitReason: 'End of Test',
       brokerage: +(position.entryBrokerage + sellBrok).toFixed(2),
       sebonFee: +((position.entrySebon || 0) + sellSeb).toFixed(2),

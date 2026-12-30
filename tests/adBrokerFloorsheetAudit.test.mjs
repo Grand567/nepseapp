@@ -254,6 +254,9 @@ describe('Broker Floorsheet Audit: Valuation, Netting, Reconciliation & Wiring',
           { brokerId: '1', buyVol: 500, sellVol: 0, buyAmt: 250000, sellAmt: 0 },
           { brokerId: '2', buyVol: 500, sellVol: 0, buyAmt: 247500, sellAmt: 0 },
           { brokerId: '3', buyVol: 500, sellVol: 0, buyAmt: 245000, sellAmt: 0 },
+          { brokerId: '4', buyVol: 400, sellVol: 0, buyAmt: 194000, sellAmt: 0 },
+          { brokerId: '5', buyVol: 300, sellVol: 0, buyAmt: 144000, sellAmt: 0 },
+          { brokerId: '6', buyVol: 200, sellVol: 0, buyAmt: 95000, sellAmt: 0 },
         ],
         transactions: 6
       }

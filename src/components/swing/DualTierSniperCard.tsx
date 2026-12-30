@@ -197,6 +197,12 @@ export default function DualTierSniperCard({ onSelectStock, onOpenScreener }: Du
               Combined Dual-Tier: 75.0% WR (n=12, 4.71x PF)
             </span>
             <span
+              title="Backtest trade counts (n=8 / n=12) are below the statistical significance threshold (N ≥ 30). Size positions conservatively."
+              className="rounded-md bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-300 border border-amber-500/35"
+            >
+              ⚠️ Low Sample (N &lt; 30)
+            </span>
+            <span
               className={`rounded-md px-2 py-0.5 text-[10px] font-bold border ${
                 !hasRegime
                   ? 'bg-slate-800/70 text-slate-400 border-slate-700'
