@@ -49,6 +49,7 @@ function TechnicalEdgeContent({
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
   const [serverLocked, setServerLocked] = useState(false);
+  const [fetchError, setFetchError] = useState(false);
   const [fibMode, setFibMode] = useState('3m'); // '3m' | '52w'
   const reqIdRef = useRef(0);
 
@@ -58,6 +59,7 @@ function TechnicalEdgeContent({
     const seq = ++reqIdRef.current;
     setLoading(true);
     setServerLocked(false);
+    setFetchError(false);
 
     try {
       const apiRes = await fetchProTechnicalEdge(cleanSym, { forceRefresh });
@@ -81,12 +83,19 @@ function TechnicalEdgeContent({
     try {
       if (Array.isArray(history) && history.length >= 20) {
         const localReport = buildTechnicalEdgeReport(history, { symbol: cleanSym, stock });
-        if (seq === reqIdRef.current) setReport(localReport);
+        if (seq === reqIdRef.current) {
+          setReport(localReport);
+          setFetchError(false);
+        }
       } else if (seq === reqIdRef.current) {
         setReport(null);
+        setFetchError(true);
       }
     } catch (_) {
-      if (seq === reqIdRef.current) setReport(null);
+      if (seq === reqIdRef.current) {
+        setReport(null);
+        setFetchError(true);
+      }
     } finally {
       if (seq === reqIdRef.current) setLoading(false);
     }
@@ -95,6 +104,21 @@ function TechnicalEdgeContent({
   useEffect(() => {
     loadTechnicalEdge(false);
   }, [symbol]);
+
+  // If the server request failed while history was still empty, compute locally once >= 20 candles arrive
+  useEffect(() => {
+    const cleanSym = String(symbol || '').toUpperCase().trim();
+    if (!cleanSym || !fetchError || serverLocked || report?.supported) return;
+    if (Array.isArray(history) && history.length >= 20) {
+      try {
+        const localReport = buildTechnicalEdgeReport(history, { symbol: cleanSym, stock });
+        if (localReport?.supported) {
+          setReport(localReport);
+          setFetchError(false);
+        }
+      } catch (_) {}
+    }
+  }, [history?.length, fetchError, serverLocked, report?.supported, symbol]);
 
   if (serverLocked) {
     return (
@@ -148,6 +172,44 @@ function TechnicalEdgeContent({
         }}
       >
         Computing Technical Edge signals, trendlines &amp; 3-month key levels for {symbol}...
+      </div>
+    );
+  }
+
+  if (!report && fetchError) {
+    return (
+      <div
+        style={{
+          background: '#121824',
+          border: '1px solid rgba(245, 158, 11, 0.30)',
+          borderRadius: 16,
+          padding: 22,
+          textAlign: 'center',
+        }}
+      >
+        <AlertTriangle style={{ width: 22, height: 22, color: '#F59E0B', margin: '0 auto 8px' }} />
+        <div style={{ fontSize: 14, fontWeight: 800, color: '#F8FAFC', marginBottom: 6 }}>
+          Unable to Load Technical Edge
+        </div>
+        <div style={{ fontSize: 12.5, color: '#94A3B8', marginBottom: 14 }}>
+          The live Technical Edge request timed out or was interrupted for {symbol}.
+        </div>
+        <button
+          type="button"
+          onClick={() => loadTechnicalEdge(true)}
+          style={{
+            background: 'rgba(56, 189, 248, 0.16)',
+            border: '1px solid rgba(56, 189, 248, 0.40)',
+            color: '#38BDF8',
+            borderRadius: 10,
+            padding: '8px 16px',
+            fontSize: 12.5,
+            fontWeight: 700,
+            cursor: 'pointer',
+          }}
+        >
+          Retry Loading {symbol}
+        </button>
       </div>
     );
   }
