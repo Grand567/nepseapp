@@ -149,7 +149,8 @@ import {
   generateServerLicenseKey,
   redeemServerLicenseKey,
   getServerLicenseStatus,
-  revokeServerLicenseStatus
+  revokeServerLicenseStatus,
+  hydrateProLicensesFromR2
 } from './utils/licenseServerEngine.mjs';
 import { assembleScripDossier, buildAgentAnalysisPrompt } from './agentTools.mjs';
 import { fetchLiveCompanyFundamentals, fetchDeepCompanyQuarterlyReport, mapSqliteFundamentalsRow, buildQuarterlyReportPayload, upsertQuarterlyHistoryRow, getQuarterlyHistoryRows } from './utils/liveFundamentalsFetcher.mjs';
@@ -18046,6 +18047,8 @@ const server = app.listen(PORT, '0.0.0.0', () => {
         });
         const isRenderHost = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL || process.env.ENFORCE_RENDER_MEMORY_GUARD === '1');
         const shouldRunRenderEodJobs = !isRenderHost || process.env.ENABLE_RENDER_EOD_FALLBACK === '1';
+        // Hydrate server-verified Pro licenses immediately so redeploys don't gate active devices
+        hydrateProLicensesFromR2().catch(() => {});
         setTimeout(() => {
           hydrateUserSmartAlertsFromR2().catch(() => {});
           startWorkers();

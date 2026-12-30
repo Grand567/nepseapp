@@ -5,9 +5,11 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { uploadSystemJsonToR2, downloadSystemJsonFromR2 } from './cloudFloorsheetVault.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const R2_LICENSES_KEY = 'system/pro_licenses.json';
 
 const cachedSecretsByDir = new Map();
 
@@ -49,7 +51,7 @@ function loadStore() {
   return { burnedSerials: [], entitlements: {} };
 }
 
-function saveStore(store) {
+function saveStore(store, { skipR2Sync = false } = {}) {
   const dataDir = resolveDataDir();
   if (!fs.existsSync(dataDir)) {
     fs.mkdirSync(dataDir, { recursive: true });
@@ -58,6 +60,85 @@ function saveStore(store) {
   const tmpFile = `${file}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   fs.writeFileSync(tmpFile, JSON.stringify(store, null, 2), 'utf8');
   fs.renameSync(tmpFile, file);
+
+  if (!skipR2Sync) {
+    syncLicensesToR2Async(store);
+  }
+}
+
+function shouldSyncToR2() {
+  if (process.env.NEPSE_DATA_DIR) return false; // Never pollute prod R2 during isolated tests/custom data dirs
+  if (process.env.NODE_ENV === 'test' || process.env.SUPPRESS_TEST_ALERTS === 'true') return false;
+  return true;
+}
+
+function syncLicensesToR2Async(store) {
+  if (!shouldSyncToR2()) return;
+  try {
+    uploadSystemJsonToR2(R2_LICENSES_KEY, {
+      updatedAt: new Date().toISOString(),
+      burnedSerials: Array.isArray(store?.burnedSerials) ? store.burnedSerials : [],
+      entitlements: (store?.entitlements && typeof store.entitlements === 'object') ? store.entitlements : {},
+    }).catch(() => {});
+  } catch (_) {}
+}
+
+/**
+ * Hydrates local pro_licenses.json from Cloudflare R2 (`system/pro_licenses.json`)
+ * so server-verified Pro entitlements and single-use burned serials survive
+ * Render Free container restarts and redeploys.
+ */
+export async function hydrateProLicensesFromR2({
+  downloadFn = downloadSystemJsonFromR2,
+  uploadFn = uploadSystemJsonToR2,
+  skipR2 = false,
+} = {}) {
+  if (skipR2) {
+    const local = loadStore();
+    return { hydrated: false, burnedCount: local.burnedSerials.length, entitlementsCount: Object.keys(local.entitlements).length };
+  }
+  try {
+    const res = await downloadFn(R2_LICENSES_KEY);
+    const local = loadStore();
+    if (!res?.success || !res?.data || typeof res.data !== 'object') {
+      // Seed R2 if remote doesn't exist yet and local already has entitlements/burned serials
+      if ((local.burnedSerials.length > 0 || Object.keys(local.entitlements).length > 0) && shouldSyncToR2()) {
+        try {
+          await uploadFn(R2_LICENSES_KEY, {
+            updatedAt: new Date().toISOString(),
+            burnedSerials: local.burnedSerials,
+            entitlements: local.entitlements,
+          });
+        } catch (_) {}
+      }
+      return { hydrated: false, burnedCount: local.burnedSerials.length, entitlementsCount: Object.keys(local.entitlements).length };
+    }
+
+    const remoteBurned = Array.isArray(res.data.burnedSerials) ? res.data.burnedSerials : [];
+    const remoteEnts = (res.data.entitlements && typeof res.data.entitlements === 'object') ? res.data.entitlements : {};
+
+    const mergedBurned = Array.from(new Set([...remoteBurned, ...local.burnedSerials]));
+    const mergedEnts = { ...remoteEnts };
+    for (const [devId, localEnt] of Object.entries(local.entitlements || {})) {
+      if (!localEnt || typeof localEnt !== 'object') continue;
+      const remoteEnt = mergedEnts[devId];
+      if (!remoteEnt || Number(localEnt.expiresAt || 0) > Number(remoteEnt.expiresAt || 0)) {
+        mergedEnts[devId] = localEnt;
+      }
+    }
+
+    const merged = { burnedSerials: mergedBurned, entitlements: mergedEnts };
+    saveStore(merged, { skipR2Sync: true });
+    console.log(`[LicenseServer] Hydrated ${Object.keys(mergedEnts).length} entitlement(s) and ${mergedBurned.length} burned serial(s) from R2 vault.`);
+    return {
+      hydrated: true,
+      burnedCount: mergedBurned.length,
+      entitlementsCount: Object.keys(mergedEnts).length,
+    };
+  } catch (_) {
+    const local = loadStore();
+    return { hydrated: false, burnedCount: local.burnedSerials.length, entitlementsCount: Object.keys(local.entitlements).length };
+  }
 }
 
 export function cleanDeviceId(raw) {
