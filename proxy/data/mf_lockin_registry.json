@@ -1,0 +1,62 @@
+[
+  {
+    "symbol": "RSML",
+    "name": "Reliance Spinning Mills Limited",
+    "sector": "Manufacturing And Processing",
+    "ipoAllotmentDate": "2026-08-15",
+    "lockinExpiry": "2027-02-15",
+    "lockinType": "MUTUAL_FUND_6M",
+    "quotaPct": 5.0,
+    "lockedKitta": 57798,
+    "source": "SEBON_6M_MF_IPO_QUOTA",
+    "notes": "SEBON 6-month statutory lock-in on 5% Mutual Fund IPO allocation"
+  },
+  {
+    "symbol": "BANDIPUR",
+    "name": "Bandipur Cable Car and Tourism Limited",
+    "sector": "Hotels And Tourism",
+    "ipoAllotmentDate": "2026-09-20",
+    "lockinExpiry": "2027-03-20",
+    "lockinType": "MUTUAL_FUND_6M",
+    "quotaPct": 5.0,
+    "lockedKitta": 293000,
+    "source": "SEBON_6M_MF_IPO_QUOTA",
+    "notes": "SEBON 6-month statutory lock-in on 5% Mutual Fund IPO allocation"
+  },
+  {
+    "symbol": "CREST",
+    "name": "Crest Micro Life Insurance Limited",
+    "sector": "Life Insurance",
+    "ipoAllotmentDate": "2026-07-10",
+    "lockinExpiry": "2027-01-10",
+    "lockinType": "MUTUAL_FUND_6M",
+    "quotaPct": 5.0,
+    "lockedKitta": 112500,
+    "source": "SEBON_6M_MF_IPO_QUOTA",
+    "notes": "SEBON 6-month statutory lock-in on 5% Mutual Fund IPO allocation"
+  },
+  {
+    "symbol": "NMIC",
+    "name": "Nepal Micro Insurance Company Limited",
+    "sector": "Non Life Insurance",
+    "ipoAllotmentDate": "2026-07-22",
+    "lockinExpiry": "2027-01-22",
+    "lockinType": "MUTUAL_FUND_6M",
+    "quotaPct": 5.0,
+    "lockedKitta": 112500,
+    "source": "SEBON_6M_MF_IPO_QUOTA",
+    "notes": "SEBON 6-month statutory lock-in on 5% Mutual Fund IPO allocation"
+  },
+  {
+    "symbol": "OMPL",
+    "name": "Om Megashree Pharmaceuticals Limited",
+    "sector": "Manufacturing And Processing",
+    "ipoAllotmentDate": "2026-08-02",
+    "lockinExpiry": "2027-02-02",
+    "lockinType": "MUTUAL_FUND_6M",
+    "quotaPct": 5.0,
+    "lockedKitta": 90000,
+    "source": "SEBON_6M_MF_IPO_QUOTA",
+    "notes": "SEBON 6-month statutory lock-in on 5% Mutual Fund IPO allocation"
+  }
+]

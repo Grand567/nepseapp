@@ -106,26 +106,27 @@ export function getScripPromoterLockin(symbol, referenceDate = null) {
   
   if (found) return found;
 
-  // Default fallback for unlisted / standard equities
+  // Honest fallback for symbols not tracked in promoter_lockin_registry.json (never fabricate 51%/49% ratios)
   return {
     symbol: sym,
     name: sym,
     sector: 'Equity',
-    promoterRatio: 51.0,
-    publicRatio: 49.0,
-    totalShares: 'N/A',
-    promoterShares: 0,
-    publicShares: 0,
-    lockinExpiry: 'Unlocked',
-    lockinType: 'Standard Free-Float / Historical Listing',
+    promoterRatio: null,
+    publicRatio: null,
+    totalShares: null,
+    promoterShares: null,
+    publicShares: null,
+    lockinExpiry: null,
+    lockinType: 'Unverified / No Active Lock-In Registered',
     daysRemaining: 0,
     isExpired: true,
-    riskCategory: 'UNLOCKED_FREE_FLOAT',
+    isVerifiedRegistry: false,
+    riskCategory: 'UNVERIFIED_OR_UNLOCKED',
     riskLevel: 'Low',
     isThreat: false,
-    unlockSupplyRatio: 1.04,
-    status: 'Fully Unlocked',
-    warningNp: 'प्रमोटर सेयर सम्बन्धी कुनै तत्काल आपूर्ति जोखिम छैन।',
+    unlockSupplyRatio: null,
+    status: 'No Active Lock-In Registered',
+    warningNp: 'रजिस्ट्रीमा सक्रिय प्रमोटर लक-इन अवधि दर्ता छैन (लगानी अघि SEBON/कम्पनी विवरण पुष्टि गर्नुहोस्)।',
     fundamentals: null,
     evaluatedAt: new Date().toISOString()
   };

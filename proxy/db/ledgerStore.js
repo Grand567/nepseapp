@@ -512,6 +512,20 @@ ensureColumns('floorsheet_contracts', {
   calendar_status: "TEXT DEFAULT 'VALID'"
 });
 
+// High-speed composite indexes for Bulk Deals, Unusual Trades, Zero-Sum Audit, Broker Favourites & RS Rating (<5ms queries)
+try {
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_fs_date_amt ON floorsheet_contracts(trade_date, amount DESC);
+    CREATE INDEX IF NOT EXISTS idx_fs_date_sym_amt ON floorsheet_contracts(trade_date, symbol, amount DESC);
+    CREATE INDEX IF NOT EXISTS idx_fs_date_cross ON floorsheet_contracts(trade_date, is_internal_cross, amount DESC);
+    CREATE INDEX IF NOT EXISTS idx_bl_broker_date ON daily_broker_ledger(broker_id, trade_date DESC);
+    CREATE INDEX IF NOT EXISTS idx_bl_sym_date ON daily_broker_ledger(symbol, trade_date DESC);
+    CREATE INDEX IF NOT EXISTS idx_dss_sym_date ON daily_stock_summary(symbol, trade_date DESC);
+  `);
+} catch (idxErr) {
+  console.warn('[Drabyashree Ledger] Index creation warning:', idxErr.message);
+}
+
 // In-Memory Tier-1 Hot Cache for < 1ms API responses
 let stockMap = {};
 try {

@@ -4,6 +4,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import type { FloorsheetHubApiResponse } from "../types/floorsheetHub";
 import { getProxyBase } from "../utils/liveData";
+import { fetchZeroSumAudit } from "../utils/servicesApi";
 import { triggerHaptic } from "../utils/haptics";
 import LoadingShimmerBar from "./LoadingShimmerBar";
 
@@ -47,6 +48,15 @@ export const FloorsheetServiceTab: React.FC<FloorsheetServiceTabProps> = ({
   const [minKittaInput, setMinKittaInput] = useState<string>("");
   const [whaleOnly, setWhaleOnly] = useState<boolean>(false);
   const [excludeCross, setExcludeCross] = useState<boolean>(false);
+  const [zeroSumAudit, setZeroSumAudit] = useState<any>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchZeroSumAudit(selectedDate || "").then((res) => {
+      if (active && res) setZeroSumAudit(res);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [selectedDate]);
 
   const fetchFloorsheetHub = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
@@ -229,6 +239,60 @@ export const FloorsheetServiceTab: React.FC<FloorsheetServiceTabProps> = ({
 
       {/* Main Content Container */}
       <div className="p-4 space-y-4">
+        {/* Exact Zero-Sum Exchange Conservation Proof Bar (Σ Buy === Σ Sell, Δ = 0) */}
+        {zeroSumAudit && zeroSumAudit.sumBuyKitta > 0 && (
+          <div className="p-3 rounded-xl bg-emerald-950/30 border border-emerald-500/30 flex flex-col gap-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className={`px-2 py-0.5 rounded-full font-black text-[10px] border ${
+                  zeroSumAudit.verified
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                    : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                }`}>
+                  {zeroSumAudit.verified ? '✓ ZERO-SUM VERIFIED (Δ = 0)' : '⚠ DELTA AUDIT'}
+                </span>
+                <span className="font-mono text-slate-200">
+                  Σ Buy = Σ Sell = <strong>{Number(zeroSumAudit.sumBuyKitta).toLocaleString()}</strong> kitta (Rs. {(Number(zeroSumAudit.sumBuyAmt) / 1e7).toFixed(2)} Cr)
+                </span>
+              </div>
+              <div className="flex items-center gap-3 font-mono text-[11px]">
+                <span className="text-sky-300">Arm's-Length: <strong>{Number(zeroSumAudit.armsLengthKitta || 0).toLocaleString()}</strong></span>
+                <span className="text-amber-300">Self-Cross: <strong>{zeroSumAudit.selfCrossPct}%</strong></span>
+              </div>
+            </div>
+            {(Array.isArray(zeroSumAudit.topAccumulators) && zeroSumAudit.topAccumulators.length > 0) && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                <span className="text-slate-400 font-bold">Top Net Buyers:</span>
+                {zeroSumAudit.topAccumulators.slice(0, 3).map((b: any) => (
+                  <button
+                    key={`acc_${b.brokerId}`}
+                    type="button"
+                    onClick={() => window.dispatchEvent(new CustomEvent('open_service', { detail: { serviceId: 'broker-favourites', brokerId: b.brokerId } }))}
+                    className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-mono hover:bg-emerald-500/25 cursor-pointer"
+                  >
+                    #{b.brokerId} (+{(Number(b.netAmt || 0) / 1e7).toFixed(2)}Cr)
+                  </button>
+                ))}
+                {Array.isArray(zeroSumAudit.topDistributors) && zeroSumAudit.topDistributors.length > 0 && (
+                  <>
+                    <span className="text-slate-400 font-bold ml-1">Sellers:</span>
+                    {zeroSumAudit.topDistributors.slice(0, 3).map((b: any) => (
+                      <button
+                        key={`dist_${b.brokerId}`}
+                        type="button"
+                        onClick={() => window.dispatchEvent(new CustomEvent('open_service', { detail: { serviceId: 'broker-favourites', brokerId: b.brokerId } }))}
+                        className="px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-300 font-mono hover:bg-rose-500/25 cursor-pointer"
+                      >
+                        #{b.brokerId} ({(Number(b.netAmt || 0) / 1e7).toFixed(2)}Cr)
+                      </button>
+                    ))}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* 4 Summary Telemetry Cards */}
         {summary && (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">

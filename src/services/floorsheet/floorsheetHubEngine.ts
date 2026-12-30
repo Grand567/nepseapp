@@ -251,8 +251,8 @@ export function enrichFloorsheetContracts(
     if (rate > 0) prevRate = rate;
 
     const isInternalCross = buyerBroker > 0 && buyerBroker === sellerBroker;
-    const isWhalePrint = kitta >= 200 || amount >= 100_000;
-    const isMegaBlock = kitta >= 500 || amount >= 500_000;
+    const isWhalePrint = kitta >= 500 || amount >= 500_000;
+    const isMegaBlock = kitta >= 1000 || amount >= 2_500_000;
 
     enriched.push({
       contractNo,

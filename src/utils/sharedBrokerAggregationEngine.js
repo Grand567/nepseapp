@@ -970,12 +970,16 @@ export function aggregateBrokerMicrostructure(params = {}) {
   const rbaData = p.realBrokerAnalysis || stockSummary?.realBrokerAnalysis || stockSummary?.brokerAnalysis;
   if (rawTrades.length === 0 && rbaData?.bcr3BuyPct !== undefined) {
     bcr3BuyPct = Number(Math.min(100.0, Math.max(0, Number(rbaData.bcr3BuyPct))).toFixed(1));
-    const computedBcr5 = bcr5BuyPct >= bcr3BuyPct ? bcr5BuyPct : Number((bcr3BuyPct / 0.77).toFixed(1));
-    bcr5BuyPct = Number(Math.min(100.0, Math.max(bcr3BuyPct, Number(rbaData.bcr5BuyPct || computedBcr5))).toFixed(1));
+    const suppliedBcr5 = rbaData.bcr5BuyPct != null && Number.isFinite(Number(rbaData.bcr5BuyPct))
+      ? Number(rbaData.bcr5BuyPct)
+      : Math.max(bcr5BuyPct, bcr3BuyPct);
+    bcr5BuyPct = Number(Math.min(100.0, Math.max(bcr3BuyPct, suppliedBcr5)).toFixed(1));
   } else if (rawTrades.length === 0 && rbaData?.concentrationPct !== undefined) {
     bcr3BuyPct = Number(Math.min(100.0, Math.max(0, Number(rbaData.concentrationPct))).toFixed(1));
-    const computedBcr5 = bcr5BuyPct >= bcr3BuyPct ? bcr5BuyPct : Number((bcr3BuyPct / 0.77).toFixed(1));
-    bcr5BuyPct = Number(Math.min(100.0, Math.max(bcr3BuyPct, Number(rbaData.bcr5BuyPct || computedBcr5))).toFixed(1));
+    const suppliedBcr5 = rbaData.bcr5BuyPct != null && Number.isFinite(Number(rbaData.bcr5BuyPct))
+      ? Number(rbaData.bcr5BuyPct)
+      : Math.max(bcr5BuyPct, bcr3BuyPct);
+    bcr5BuyPct = Number(Math.min(100.0, Math.max(bcr3BuyPct, suppliedBcr5)).toFixed(1));
   }
 
   // Bilateral Cross-Trade Neutralization (Part D)

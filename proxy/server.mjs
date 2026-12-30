@@ -84,6 +84,7 @@ import {
   db,
 } from './db/ledgerStore.js';
 import { calculateMultiDayDiagnostics } from './utils/microstructureEngine.js';
+import tradersZoneRouter from './routes/tradersZoneRoutes.mjs';
 import { syncLastKnownMarketFromDb } from './utils/marketSnapshotSync.mjs';
 import { getOrFetchBrokerAnalysis, getOrFetchSymbolFloorsheet, fetchShareSansarFloorsheet, fetchChukulDateFloorsheet, getBrokerName, BROKER_NAMES, aggregateMarketFloorsheet, getFullSessionFloorsheet, getOrFetchBrokerDeskAnalysis, fetchSymbolTradingDates, aggregateFloorsheetRows, getMarketWideBrokerSummaryMap, getFastVaultSnapshot, getOrFetchAllTimeBrokerHoldings, getBrokerAllTimeTopHoldings } from './brokerVault.mjs';
 import { 
@@ -470,6 +471,7 @@ app.get(['/api/floorsheet/stream', '/floorsheet/stream'], (req, res, next) => {
 });
 app.use(['/api/stocks', '/api/stock', '/api/stock-telemetry'], stockTelemetryRouter);
 app.use('/api/signals', signalTrackRecordRouter);
+app.use('/api', tradersZoneRouter);
 app.use('/api', radarRouter);
 app.use('/admin', radarRouter);
 
