@@ -1533,7 +1533,16 @@ export default function ServicesHub({
       return '';
     }
   });
-  const [serviceInitialBrokerId, setServiceInitialBrokerId] = useState<string>('');
+  const [serviceInitialBrokerId, setServiceInitialBrokerId] = useState<string>(() => {
+    try {
+      const bId = typeof window !== 'undefined' ? localStorage.getItem('open_service_broker_id') : '';
+      if (bId) {
+        localStorage.removeItem('open_service_broker_id');
+        return bId;
+      }
+    } catch (_) {}
+    return '';
+  });
 
   // Pre-warm the verified market-wide broker summary map so all child services have fresh broker data
   useEffect(() => {
@@ -1544,7 +1553,7 @@ export default function ServicesHub({
     const handleOpenService = (e: any) => {
       const sId = e?.detail?.serviceId || (typeof window !== 'undefined' ? localStorage.getItem('open_service_id') : null);
       const sym = e?.detail?.symbol || (typeof window !== 'undefined' ? localStorage.getItem('selected_entry_exit_symbol') : '');
-      const bId = e?.detail?.brokerId;
+      const bId = e?.detail?.brokerId ?? (typeof window !== 'undefined' ? localStorage.getItem('open_service_broker_id') : '');
       if (sId) {
         const found = resolveServiceDef(sId);
         if (found) {
@@ -1553,6 +1562,7 @@ export default function ServicesHub({
           if (bId != null && String(bId).trim() !== '') setServiceInitialBrokerId(String(bId).trim());
           try {
             localStorage.removeItem('open_service_id');
+            localStorage.removeItem('open_service_broker_id');
           } catch (_) {}
           scrollToTop();
         }
