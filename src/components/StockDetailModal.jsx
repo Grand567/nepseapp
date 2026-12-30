@@ -1700,15 +1700,7 @@ export default function StockDetailModal({
     };
   });
   const [overviewBrokerTapeMode, setOverviewBrokerTapeMode] = useState('1D_LIVE'); // '1D_LIVE' | '5D_SWING' | 'ALL_TIME'
-  const [brokerAnalysisLoading, setBrokerAnalysisLoading] = useState(() => {
-    const cached = getCachedRealBrokerAnalysis(initialSym, 1);
-    if (cached) return false;
-    const parentBa = stock?.brokerAnalysis || stock?.realBrokerAnalysis;
-    if (parentBa && (parentBa.tradingDays === 1 || parentBa.timeframeDays === 1 || parentBa.timeframe === '1D' || parentBa.days === 1)) {
-      return false;
-    }
-    return true;
-  });
+  const [brokerAnalysisLoading, setBrokerAnalysisLoading] = useState(false);
   const [brokerDays, setBrokerDays] = useState(1);
   const [brokerDate, setBrokerDate] = useState(initialEffectiveDate);
   const [realMarketDepth, setRealMarketDepth] = useState(null);
@@ -1905,9 +1897,9 @@ export default function StockDetailModal({
     setBroker15DData(null);
     setBroker30DData(null);
     setDepthHistorySnaps([]);
-    setBrokerAnalysisLoading(true);
+    setBrokerAnalysisLoading(false);
     setRealFloorsheet(null);
-    setFloorsheetLoading(true);
+    setFloorsheetLoading(false);
     setRealMarketDepth(null);
     setMarketDepthLoading(false);
     setAiResult('');
@@ -2589,7 +2581,7 @@ export default function StockDetailModal({
       setRealHistoryLoading(true);
     }
     setRealFloorsheet(null);
-    setFloorsheetLoading(true);
+    setFloorsheetLoading(false);
     setRealMarketDepth(null);
     setMarketDepthLoading(false);
     setAiResult('');
