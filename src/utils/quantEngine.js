@@ -719,7 +719,7 @@ export function calculateFundamentalScore(stock) {
   if (divYield >= 4.0) score += 8;
   else if (divYield >= 2.0) score += 4;
 
-  // Sector-specific adjustments for Banks & Microfinance (strictly when verified non-null)
+  // Sector-specific NRB regulatory adjustments for BFIs (Class A: 11%, Class B/C: 10%, Class D Microfinance: 8%)
   if (sector.includes('bank') || sector.includes('finance') || sector.includes('micro')) {
     if (npl !== null) {
       if (npl <= 2.0) score += 6;
@@ -727,8 +727,9 @@ export function calculateFundamentalScore(stock) {
     }
 
     if (car !== null) {
-      if (car >= 12.0) score += 5;
-      else if (car < 11.0) score -= 10; // Low Capital Adequacy penalty
+      const minCar = sector.includes('micro') ? 8.0 : (sector.includes('development') || sector.includes('finance') ? 10.0 : 11.0);
+      if (car >= minCar + 2.0) score += 5;
+      else if (car < minCar) score -= 10; // Below NRB statutory minimum CAR penalty
     }
   }
 

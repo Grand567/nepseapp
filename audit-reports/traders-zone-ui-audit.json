@@ -1,0 +1,344 @@
+{
+  "desktop": {
+    "name": "desktop",
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "results": [
+      {
+        "id": "bulk-transactions",
+        "elapsedMs": 10409,
+        "rows": 1,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "unusual-trades",
+        "elapsedMs": 5540,
+        "rows": 100,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "rs-rating",
+        "elapsedMs": 286,
+        "rows": 120,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "relative-strength",
+        "elapsedMs": 317,
+        "rows": 120,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "divergence-signals",
+        "elapsedMs": 288,
+        "rows": 100,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "fresh-indicators",
+        "elapsedMs": 304,
+        "rows": 100,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "players-choices",
+        "elapsedMs": 374,
+        "rows": 58,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "broker-favourites",
+        "elapsedMs": 968,
+        "rows": 40,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "circuit-setup",
+        "elapsedMs": 245,
+        "rows": 4,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "dividend-kings",
+        "elapsedMs": 314,
+        "rows": 120,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "mutual-funds-unlock",
+        "elapsedMs": 254,
+        "rows": 5,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "custom-screener",
+        "elapsedMs": 238,
+        "rows": 21,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "stockwise-analysis",
+        "elapsedMs": 309,
+        "rows": 100,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "consolidating-stocks",
+        "elapsedMs": 272,
+        "rows": 100,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "volatile-stocks",
+        "elapsedMs": 265,
+        "rows": 100,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "volume-scanner",
+        "elapsedMs": 313,
+        "rows": 92,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "zero-sum-floorsheet",
+        "elapsedMs": 325,
+        "rows": 1,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      }
+    ],
+    "extras": {
+      "smRows": 21,
+      "expectedBrokerId": "14",
+      "brokerDrillOk": true,
+      "divExpandOk": true,
+      "stockStripOk": true,
+      "stripText": "RS 98\n(+1)\n· MRS +29.48%\nBCR3 19.6%\n· NBAR 1.18×\n#28\nRSI Dropped Below 70 (Overbought Exit)"
+    },
+    "consoleErrors": [],
+    "pageErrors": [],
+    "apiErrors": []
+  },
+  "mobile": {
+    "name": "mobile",
+    "viewport": {
+      "width": 412,
+      "height": 915
+    },
+    "results": [
+      {
+        "id": "bulk-transactions",
+        "elapsedMs": 581,
+        "rows": 97,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "unusual-trades",
+        "elapsedMs": 1146,
+        "rows": 100,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "rs-rating",
+        "elapsedMs": 548,
+        "rows": 120,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "relative-strength",
+        "elapsedMs": 257,
+        "rows": 120,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "divergence-signals",
+        "elapsedMs": 258,
+        "rows": 100,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "fresh-indicators",
+        "elapsedMs": 345,
+        "rows": 100,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "players-choices",
+        "elapsedMs": 426,
+        "rows": 58,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "broker-favourites",
+        "elapsedMs": 407,
+        "rows": 40,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "circuit-setup",
+        "elapsedMs": 249,
+        "rows": 4,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "dividend-kings",
+        "elapsedMs": 283,
+        "rows": 120,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "mutual-funds-unlock",
+        "elapsedMs": 323,
+        "rows": 5,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "custom-screener",
+        "elapsedMs": 337,
+        "rows": 21,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "stockwise-analysis",
+        "elapsedMs": 326,
+        "rows": 100,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "consolidating-stocks",
+        "elapsedMs": 228,
+        "rows": 100,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "volatile-stocks",
+        "elapsedMs": 283,
+        "rows": 100,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "volume-scanner",
+        "elapsedMs": 323,
+        "rows": 92,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      },
+      {
+        "id": "zero-sum-floorsheet",
+        "elapsedMs": 298,
+        "rows": 1,
+        "matchedExpected": true,
+        "hasOverflow": false,
+        "corruptHits": [],
+        "ok": true
+      }
+    ],
+    "extras": null,
+    "consoleErrors": [],
+    "pageErrors": [],
+    "apiErrors": []
+  },
+  "freeGate": {
+    "proGateActive": true
+  }
+}

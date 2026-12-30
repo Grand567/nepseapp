@@ -18,6 +18,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { TrendingUp, Award, Zap, Filter, ChevronRight, Target, BarChart2, RefreshCw } from 'lucide-react';
 import { calculateStealthAccumulationScore } from '../utils/accumulationDistributionEngine';
 import { getCachedRealPriceHistory, getCachedRealBrokerAnalysis, fetchMarketWideBrokerSummaryMap } from '../utils/liveData';
+import { fetchTradersZoneMetrics } from '../utils/servicesApi';
 import { isPureNepseEquity } from '../utils/nepseEquityFilter.js';
 
 interface Props {
@@ -125,12 +126,18 @@ export function MinerviniLeaderboard({ stocks: rawStocks = [], indices, onSelect
   const [sortBy,       setSortBy]       = useState<'score' | 'oami' | 'turnover'>('score');
   const [sectorFilter, setSectorFilter] = useState('ALL');
   const [brokerLoaded, setBrokerLoaded] = useState(false);
+  const [tzMetrics, setTzMetrics] = useState<Record<string, any>>({});
 
   useEffect(() => {
     let isMounted = true;
     fetchMarketWideBrokerSummaryMap(1).then((map: any) => {
       if (isMounted && map && Object.keys(map).length > 0) {
         setBrokerLoaded(true);
+      }
+    }).catch(() => {});
+    fetchTradersZoneMetrics(false).then((res: any) => {
+      if (isMounted && res?.metrics) {
+        setTzMetrics(res.metrics);
       }
     }).catch(() => {});
     return () => { isMounted = false; };
@@ -142,22 +149,31 @@ export function MinerviniLeaderboard({ stocks: rawStocks = [], indices, onSelect
     return stocks
       .filter(s => s && s.symbol && Number(s.ltp || 0) > 0 && isPureNepseEquity(s))
       .map(s => {
-        const { checks, score } = evaluateMinervini(s, nepseChange);
-        const { rsScore } = computeMultiPeriodRS(s, nepseChange);  // P5
-        const oami = computeOAMI(s, rsScore);
-        const isEstimated = (s.rsi == null || s.volumeZScore == null || s.ema50 == null);
         const sym = String(s.symbol || '').toUpperCase().trim();
+        const tz = sym ? tzMetrics[sym] : null;
+        const enriched = tz
+          ? {
+              ...s,
+              rsRating: tz.rsRating ?? s.rsRating,
+              mansfieldRS: tz.mansfieldRsNepse ?? s.mansfieldRS,
+              rsDelta5d: tz.rsDelta5d ?? s.rsDelta5d,
+            }
+          : s;
+        const { checks, score } = evaluateMinervini(enriched, nepseChange);
+        const { rsScore } = computeMultiPeriodRS(enriched, nepseChange);  // P5 + IBD RS
+        const oami = computeOAMI(enriched, tz?.rsRating != null ? tz.rsRating : rsScore);
+        const isEstimated = (s.rsi == null || s.volumeZScore == null || s.ema50 == null);
         const broker = s.brokerAnalysis || s.realBrokerAnalysis || (sym ? getCachedRealBrokerAnalysis(sym) : null);
         return {
-          ...s,
+          ...enriched,
           realBrokerAnalysis: broker || s.realBrokerAnalysis,
-          bcr3BuyPct: s.bcr3BuyPct ?? broker?.bcr3BuyPct,
-          nbar: s.nbar ?? broker?.nbar,
+          bcr3BuyPct: s.bcr3BuyPct ?? tz?.bcr3BuyPct ?? broker?.bcr3BuyPct,
+          nbar: s.nbar ?? tz?.nbar5d ?? broker?.nbar,
           adSignal: s.adSignal || broker?.adSignal,
           mChecks: checks,
           mScore: score,
           oami,
-          rsScore,
+          rsScore: tz?.rsRating != null ? tz.rsRating : rsScore,
           isEstimated
         };
       })
@@ -178,7 +194,7 @@ export function MinerviniLeaderboard({ stocks: rawStocks = [], indices, onSelect
         return 0;
       })
       .slice(0, 60);
-  }, [stocks, minScore, sectorFilter, sortBy, nepseChange, brokerLoaded]);
+  }, [stocks, minScore, sectorFilter, sortBy, nepseChange, brokerLoaded, tzMetrics]);
 
   const oamiLeaders = useMemo(() =>
     [...evaluated].sort((a, b) => b.oami - a.oami).slice(0, 5),

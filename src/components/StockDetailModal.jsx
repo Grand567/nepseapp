@@ -109,6 +109,7 @@ import StockSeasonalityCard from './StockSeasonalityCard';
 import StockReportsAnnouncementsCard from './StockReportsAnnouncementsCard';
 import StockTechnicalGaugeCard from './StockTechnicalGaugeCard';
 import StockYanAnalyticsCard from './StockYanAnalyticsCard';
+import StockTradersZoneStrip from './StockTradersZoneStrip';
 import { BrokerSmartMoneyCard } from './stock/BrokerSmartMoneyCard';
 import MarketDepthDecisionDesk from './stock/MarketDepthDecisionDesk';
 import { isLockInSupplyCliffTrap } from '../utils/scanners';
@@ -4683,6 +4684,24 @@ export default function StockDetailModal({
 
           return (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14, width: '100%', minWidth: 0, boxSizing: 'border-box' }}>
+              <StockTradersZoneStrip
+                symbol={d?.symbol}
+                onJumpService={(serviceId, opts) => {
+                  try {
+                    localStorage.setItem('open_service_id', serviceId);
+                    if (opts?.symbol || d?.symbol) {
+                      localStorage.setItem('selected_entry_exit_symbol', String(opts?.symbol || d?.symbol).toUpperCase());
+                    }
+                  } catch (_) {}
+                  onClose?.();
+                  onNavigateTab?.('services');
+                  setTimeout(() => {
+                    window.dispatchEvent(new CustomEvent('open_service', {
+                      detail: { serviceId, symbol: opts?.symbol || d?.symbol, ...(opts?.brokerId ? { brokerId: opts.brokerId } : {}) }
+                    }));
+                  }, 120);
+                }}
+              />
               {/* ── 1. Hero Quote & Key Badges Card ── */}
               <div style={{
                 background: '#111827',

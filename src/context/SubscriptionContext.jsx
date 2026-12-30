@@ -67,34 +67,48 @@ export function SubscriptionProvider({ children }) {
 
   const metrics = useMemo(() => computeSubscriptionMetrics(subState), [subState]);
 
+  const invalidateProCaches = useCallback(() => {
+    const proPrefixes = [
+      '/api/signals/',
+      '/api/radar/dual-tier',
+      '/api/swing/dual-tier',
+      '/api/pro/',
+      '/api/floorsheet/bulk-transactions',
+      '/api/floorsheet/unusual-trades',
+      '/api/floorsheet/zero-sum-audit',
+      '/api/broker/favourites/',
+      '/api/market/players-choices',
+      '/api/market/rs-ratings',
+      '/api/market/divergences',
+      '/api/market/fresh-signals',
+      '/api/market/circuit-setup',
+      '/api/market/dividend-kings',
+    ];
+    for (const p of proPrefixes) invalidateCache(p);
+  }, []);
+
   // Cancel / Reset local subscription state to free tier
   const cancelPlan = useCallback(async () => {
     mutationVersionRef.current += 1;
     await revokeServerLicenseStatusOnServer(deviceId).catch(() => {});
-    invalidateCache('/api/signals/');
-    invalidateCache('/api/radar/dual-tier');
-    invalidateCache('/api/swing/dual-tier');
-    invalidateCache('/api/pro/');
+    invalidateProCaches();
     const free = getFreeSubscription();
     saveStoredSubscription(free);
     setSubState(free);
-  }, [deviceId]);
+  }, [deviceId, invalidateProCaches]);
 
   // Redeem server-verified device-bound license key
   const redeemCode = useCallback(async (code) => {
     const result = await redeemVoucherKey(code, deviceId);
     if (result.success && result.subscription) {
       mutationVersionRef.current += 1;
-      invalidateCache('/api/signals/');
-      invalidateCache('/api/radar/dual-tier');
-      invalidateCache('/api/swing/dual-tier');
-      invalidateCache('/api/pro/');
+      invalidateProCaches();
       const verified = normalizeSubscription(result.subscription);
       saveStoredSubscription(verified);
       setSubState(verified);
     }
     return result;
-  }, [deviceId]);
+  }, [deviceId, invalidateProCaches]);
 
   // Refresh authoritative Pro entitlement from license server instead of trusting cloud sync blobs
   const syncFromCloud = useCallback((_cloudSub) => {

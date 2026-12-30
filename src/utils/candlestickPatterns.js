@@ -8,7 +8,7 @@
 
 import { evaluateOrderFlowVeto } from './sharedBrokerAggregationEngine.js';
 import { getCachedBrokerData } from './historyCache.js';
-import { calculateEMA, calculateMACD } from './indicators.js';
+import { calculateEMA, calculateMACD, calculateADX } from './indicators.js';
 
 export const CANDLESTICK_PATTERNS_CATALOG = [
   {
@@ -745,7 +745,9 @@ function calculateRsiFromCloses(closes, period = 14) {
     avgGain = (avgGain * (period - 1) + gain) / period;
     avgLoss = (avgLoss * (period - 1) + loss) / period;
   }
+  if (avgGain === 0 && avgLoss === 0) return 50;
   if (avgLoss === 0) return 100;
+  if (avgGain === 0) return 0;
   const rs = avgGain / avgLoss;
   return Number((100 - (100 / (1 + rs))).toFixed(1));
 }
@@ -825,20 +827,20 @@ export function calculateTechnicalSpeedometer(stock = {}, history = [], explicit
   // Authentic Oscillators (6)
   const oscItems = [];
 
-  // 1. RSI (14)
+  // 1. RSI (14) — exact Wilder RSI without artificial [10, 95] clamping
   const rsiVal = (stock.rsi != null && !isNaN(Number(stock.rsi)))
     ? Number(stock.rsi)
     : (closes.length >= 15 ? calculateRsiFromCloses(closes, 14) : null);
   if (rsiVal != null) {
-    const rsiClamped = Math.min(95, Math.max(10, +rsiVal.toFixed(1)));
+    const rsiRounded = +Math.min(100, Math.max(0, rsiVal)).toFixed(1);
     const isHealthyUptrend = pChange >= 0 || (stock.ema50 && ltp >= stock.ema50) || (stock.ema20 && ltp >= stock.ema20);
-    const rsiAction = rsiClamped >= 52 && rsiClamped <= 72 ? 'Buy'
-      : rsiClamped > 72 && isHealthyUptrend && rsiClamped <= 88 ? 'Neutral'
-      : rsiClamped < 32 ? 'Buy'
-      : rsiClamped > 88 ? 'Sell'
-      : rsiClamped < 44 ? 'Sell'
+    const rsiAction = rsiRounded >= 52 && rsiRounded <= 72 ? 'Buy'
+      : rsiRounded > 72 && isHealthyUptrend && rsiRounded <= 88 ? 'Neutral'
+      : rsiRounded < 30 ? 'Buy'
+      : rsiRounded > 88 ? 'Sell'
+      : rsiRounded < 44 ? 'Sell'
       : 'Neutral';
-    oscItems.push({ label: 'RSI (14)', value: `${rsiClamped}`, action: rsiAction });
+    oscItems.push({ label: 'RSI (14)', value: `${rsiRounded}`, action: rsiAction });
   } else {
     oscItems.push({ label: 'RSI (14)', value: '—', action: 'Neutral' });
   }
@@ -854,8 +856,9 @@ export function calculateTechnicalSpeedometer(stock = {}, history = [], explicit
     oscItems.push({ label: 'MACD (12, 26, 9)', value: '—', action: 'Neutral' });
   }
 
-  // 3. Stochastic %K (14-period standard oscillator; falls back to 52W range only when < 14 bars exist)
+  // 3. Stochastic %K (14) — never mislabel 52W range position as 14-period Stochastic
   let stochKVal = null;
+  let stochLabel = 'Stochastic %K (14)';
   if (Array.isArray(history) && history.length >= 14) {
     const win14 = history.slice(-14);
     const highs14 = win14.map(h => Number(h.high || h.close || h.ltp || 0)).filter(v => v > 0);
@@ -871,15 +874,16 @@ export function calculateTechnicalSpeedometer(stock = {}, history = [], explicit
     const high52 = Number(stock.high52w);
     const low52 = Number(stock.low52w);
     stochKVal = +Math.min(100, Math.max(0, ((ltp - low52) / (high52 - low52)) * 100)).toFixed(1);
+    stochLabel = '52W Range Pos';
   }
   if (stochKVal != null) {
     const isStochUptrend = pChange >= 0 || (ema50 > 0 && ltp >= ema50);
     const stochAction = stochKVal >= 50 && stochKVal <= 85 ? 'Buy'
       : stochKVal > 85 && isStochUptrend && stochKVal <= 94 ? 'Neutral'
-      : stochKVal < 22 ? 'Buy'
+      : stochKVal < 20 ? 'Buy'
       : stochKVal < 40 || stochKVal > 94 ? 'Sell'
       : 'Neutral';
-    oscItems.push({ label: 'Stochastic %K (14)', value: `${stochKVal}%`, action: stochAction });
+    oscItems.push({ label: stochLabel, value: `${stochKVal}%`, action: stochAction });
   } else {
     oscItems.push({ label: 'Stochastic %K (14)', value: '—', action: 'Neutral' });
   }
@@ -895,19 +899,26 @@ export function calculateTechnicalSpeedometer(stock = {}, history = [], explicit
     oscItems.push({ label: 'Volume RVOL (20D)', value: '—', action: 'Neutral' });
   }
 
-  // 5. ADX Trend Strength
-  if (stock.adx != null && !isNaN(Number(stock.adx))) {
-    const adxVal = +Number(stock.adx).toFixed(1);
-    const adxAction = adxVal >= 22 && pChange > 0 ? 'Buy' : adxVal >= 22 && pChange < 0 ? 'Sell' : 'Neutral';
-    oscItems.push({ label: 'ADX Trend Strength', value: `${adxVal}`, action: adxAction });
+  // 5. ADX (14) Trend Strength — directional bias strictly from +DI / -DI (never 1D pChange)
+  const computedAdx = (Array.isArray(history) && history.length >= 28) ? calculateADX(history, 14) : null;
+  const adxRaw = computedAdx?.adx ?? ((stock.adx != null && !isNaN(Number(stock.adx))) ? Number(stock.adx) : null);
+  const plusDI = computedAdx?.plusDI ?? (stock.plusDI != null ? Number(stock.plusDI) : null);
+  const minusDI = computedAdx?.minusDI ?? (stock.minusDI != null ? Number(stock.minusDI) : null);
+  if (adxRaw != null && Number.isFinite(adxRaw)) {
+    const adxVal = +Number(adxRaw).toFixed(1);
+    let adxAction = 'Neutral';
+    if (adxVal >= 25 && plusDI != null && minusDI != null) {
+      adxAction = plusDI > minusDI ? 'Buy' : minusDI > plusDI ? 'Sell' : 'Neutral';
+    }
+    oscItems.push({ label: 'ADX (14)', value: `${adxVal}`, action: adxAction });
   } else {
-    oscItems.push({ label: 'ADX Trend Strength', value: '—', action: 'Neutral' });
+    oscItems.push({ label: 'ADX (14)', value: '—', action: 'Neutral' });
   }
 
-  // 6. CCI (20)
+  // 6. CCI (20) — Lambert canonical ±100 thresholds
   if (stock.cci != null && !isNaN(Number(stock.cci))) {
     const cciVal = +Number(stock.cci).toFixed(0);
-    const cciAction = cciVal > 25 ? 'Buy' : cciVal < -25 ? 'Sell' : 'Neutral';
+    const cciAction = cciVal > 100 ? 'Buy' : cciVal < -100 ? 'Sell' : 'Neutral';
     oscItems.push({ label: 'CCI (20)', value: `${cciVal}`, action: cciAction });
   } else {
     oscItems.push({ label: 'CCI (20)', value: '—', action: 'Neutral' });

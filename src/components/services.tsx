@@ -178,7 +178,17 @@ function computeStockTimeframeMetrics(stock: any, activeDate = '') {
 
       const closes = candles.slice(Math.max(0, n - k - 14)).map((c: any) => Number(c.close || 0)).filter((v: number) => v > 0);
       const rsi = closes.length >= 15 ? calcWilderRsi(closes) : baseRsi;
-      const sliceZScore = avgVolInSlice > 0 ? Number(((dailyVol - avgVolInSlice) / Math.max(1, avgVolInSlice * 0.5)).toFixed(2)) : dailyZScore;
+      // True sample standard deviation across prior baseline bars (excluding current bar to avoid self-dilution)
+      const baselineVols = candles.slice(Math.max(0, n - Math.max(20, k) - 1), Math.max(0, n - 1))
+        .map((c: any) => Number(c.volume || 0))
+        .filter((v: number) => Number.isFinite(v) && v > 0);
+      let sliceZScore: number | null = dailyZScore;
+      if (baselineVols.length >= 5) {
+        const bMean = baselineVols.reduce((a: number, b: number) => a + b, 0) / baselineVols.length;
+        const bVar = baselineVols.reduce((acc: number, v: number) => acc + Math.pow(v - bMean, 2), 0) / Math.max(1, baselineVols.length - 1);
+        const bStd = Math.sqrt(Math.max(0, bVar));
+        sliceZScore = bStd > 1e-6 ? Number(((dailyVol - bMean) / bStd).toFixed(2)) : 0;
+      }
       const sliceProxy = {
         ...stock,
         ltp: latestClose,
@@ -243,10 +253,12 @@ function computeStockTimeframeMetrics(stock: any, activeDate = '') {
     return result;
   }
 
-  // Exchange-calibrated metrics when candles are pending fetch (DO NOT cache pending results in WeakMap!)
+  // Exchange-calibrated metrics when candles are pending fetch (DO NOT fabricate synthetic Z-scores)
   const fallbackSurge = Number(stock.volumeSurgeRatio) || 1.0;
-  const fallbackZScore = Number(stock.volumeZScore) || (fallbackSurge >= 1.4 ? Number(((fallbackSurge - 1.0) * 2.0).toFixed(2)) : 0);
-  const fallbackShocker = fallbackZScore >= 1.5 || fallbackSurge >= 1.8;
+  const fallbackZScore = (stock.volumeZScore != null && Number.isFinite(Number(stock.volumeZScore)))
+    ? Number(stock.volumeZScore)
+    : null;
+  const fallbackShocker = (fallbackZScore != null && fallbackZScore >= 1.5) || fallbackSurge >= 1.8;
 
   const makePendingTf = (mult: number) => ({
     pChange: dailyP,
@@ -2649,13 +2661,13 @@ export function LiveFloorsheetService({
 
   const daysMap: Record<string, number | string> = {
     '1D': 1,
-    '1W': 7,
+    '1W': 5,
     '15D': 15,
-    '1M': 30,
-    '2M': 60,
-    '3M': 90,
-    '6M': 180,
-    '1Y': 260,
+    '1M': 22,
+    '2M': 44,
+    '3M': 66,
+    '6M': 132,
+    '1Y': 250,
     'ALL': 'all',
   };
 
@@ -3120,13 +3132,13 @@ export function BrokerHeatmapService({
 
   const daysMap: Record<string, number | string> = {
     '1D': 1,
-    '1W': 7,
+    '1W': 5,
     '15D': 15,
-    '1M': 30,
-    '2M': 60,
-    '3M': 90,
-    '6M': 180,
-    '1Y': 260,
+    '1M': 22,
+    '2M': 44,
+    '3M': 66,
+    '6M': 132,
+    '1Y': 250,
     'ALL': 'all',
   };
 
@@ -4016,13 +4028,13 @@ export function BrokerFavouritesService({
 
       const daysMap: Record<string, number> = {
         '1D': 1,
-        '1W': 7,
+        '1W': 5,
         '15D': 15,
-        '1M': 30,
-        '2M': 60,
-        '3M': 90,
-        '6M': 180,
-        '1Y': 260,
+        '1M': 22,
+        '2M': 44,
+        '3M': 66,
+        '6M': 132,
+        '1Y': 250,
         'ALL': 500,
       };
       const tfDays = daysMap[tf] || 1;
@@ -4119,8 +4131,6 @@ export function BrokerFavouritesService({
 
         const isStockChurn = Boolean(
           stock.isChurnDistribution ||
-          (pChg > 6 && vSurge > 2.2) ||
-          pChg > 12 ||
           (stealth < 35 && vSurge >= 1.5) ||
           (Number(realBroker?.bcr3SellPct || 0) >= 42 && Number(realBroker?.bcr3SellPct || 0) > bcr3Buy * 1.2) ||
           (adRatioVal <= -0.10)
@@ -4136,7 +4146,7 @@ export function BrokerFavouritesService({
         } else if (realBroker?.concentrationPct != null && Number(realBroker.concentrationPct) > 0) {
           netDominancePct = Math.round(Number(realBroker.concentrationPct));
         } else if (totalBuy > 0 && maxBuy > 0) {
-          netDominancePct = Math.min(95, Math.max(20, Math.round((maxBuy / totalBuy) * 100)));
+          netDominancePct = Math.min(100, Math.max(0, Math.round((maxBuy / totalBuy) * 100)));
         } else {
           netDominancePct = 0;
         }
@@ -4380,13 +4390,13 @@ export function BrokerAnalysisService({
 
   const daysMap: Record<string, number | string> = {
     '1D': 1,
-    '1W': 7,
+    '1W': 5,
     '15D': 15,
-    '1M': 30,
-    '2M': 60,
-    '3M': 90,
-    '6M': 180,
-    '1Y': 260,
+    '1M': 22,
+    '2M': 44,
+    '3M': 66,
+    '6M': 132,
+    '1Y': 250,
     'ALL': 'all',
   };
 
@@ -5906,11 +5916,11 @@ export function MarketDepthService({ initialSymbol = 'NABIL', stocks = [] }: { i
     '1D': 1,
     '5D': 5,
     '15D': 15,
-    '1M': 30,
-    '2M': 60,
-    '3M': 90,
-    '6M': 180,
-    '1Y': 260,
+    '1M': 22,
+    '2M': 44,
+    '3M': 66,
+    '6M': 132,
+    '1Y': 250,
     '2Y/All': 500,
   };
 
