@@ -213,25 +213,43 @@ export function setAppFakeNow(isoStringOrNull) {
   }
 }
 
+const NPT_OFFSET_MS = (5 * 60 + 45) * 60 * 1000; // Nepal Standard Time is fixed UTC+05:45 (no DST)
+
+function _toNptDateParts(date) {
+  const ms = date instanceof Date ? date.getTime() : (typeof date === 'number' ? date : new Date(date).getTime());
+  if (!Number.isFinite(ms)) {
+    const now = new Date(Date.now() + NPT_OFFSET_MS);
+    return {
+      year: now.getUTCFullYear(),
+      month: now.getUTCMonth() + 1,
+      day: now.getUTCDate(),
+      hour: now.getUTCHours(),
+      minute: now.getUTCMinutes(),
+      dayOfWeek: now.getUTCDay(),
+      iso: `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-${String(now.getUTCDate()).padStart(2, '0')}`
+    };
+  }
+  const npt = new Date(ms + NPT_OFFSET_MS);
+  const year = npt.getUTCFullYear();
+  const month = npt.getUTCMonth() + 1;
+  const day = npt.getUTCDate();
+  return {
+    year,
+    month,
+    day,
+    hour: npt.getUTCHours(),
+    minute: npt.getUTCMinutes(),
+    dayOfWeek: npt.getUTCDay(),
+    iso: `${year}-${month < 10 ? '0' : ''}${month}-${day < 10 ? '0' : ''}${day}`
+  };
+}
+
 /**
  * Returns YYYY-MM-DD string for any Date object in Nepal Standard Time
  */
 export function getIsoDateInNPT(date = getAppNow()) {
-  const d = new Date(date);
-  // Format in Asia/Kathmandu time zone
-  try {
-    const formatter = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Kathmandu',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit'
-    });
-    return formatter.format(d);
-  } catch (_) {
-    // Fallback: UTC + 5:45
-    const nptTime = new Date(d.getTime() + (5 * 60 + 45) * 60000);
-    return nptTime.toISOString().split('T')[0];
-  }
+  if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)) return date;
+  return _toNptDateParts(date).iso;
 }
 
 let dynamicHaltMemory = null;
@@ -365,25 +383,9 @@ export function isNepsePublicHoliday(date = getAppNow()) {
 export const NEPSE_SCHEDULE_SHIFT_DATE = '2026-04-06';
 
 export function isNepseWeekend(date = getAppNow()) {
-  const d = new Date(date);
-  // Get Day of Week in Asia/Kathmandu
-  let dayOfWeek = d.getDay();
-  try {
-    const formatter = new Intl.DateTimeFormat('en-US', {
-      timeZone: 'Asia/Kathmandu',
-      weekday: 'short'
-    });
-    const dayStr = formatter.format(d);
-    if (dayStr === 'Sun') dayOfWeek = 0;
-    else if (dayStr === 'Mon') dayOfWeek = 1;
-    else if (dayStr === 'Tue') dayOfWeek = 2;
-    else if (dayStr === 'Wed') dayOfWeek = 3;
-    else if (dayStr === 'Thu') dayOfWeek = 4;
-    else if (dayStr === 'Fri') dayOfWeek = 5;
-    else if (dayStr === 'Sat') dayOfWeek = 6;
-  } catch (_) {}
-
-  const dateIso = formatNptDateIso(d);
+  const parts = _toNptDateParts(date);
+  const dayOfWeek = parts.dayOfWeek;
+  const dateIso = parts.iso;
   const isPostShift = dateIso >= NEPSE_SCHEDULE_SHIFT_DATE;
   // Statutory NEPSE weekend holidays:
   // Pre-shift (prior to April 6, 2026): Friday (5) and Saturday (6) were statutory weekends (Sun-Thu trading).
@@ -484,13 +486,7 @@ export function getLastValidTradingDay(fromDate = getAppNow(), requireCompleted 
 
   // A6: If caller needs a *completed* session, step back past the current partial day
   if (requireCompleted) {
-    let nptHours = 15; // default safe value: assume market has closed
-    try {
-      const fmt = new Intl.DateTimeFormat('en-US', {
-        timeZone: 'Asia/Kathmandu', hour12: false, hour: 'numeric'
-      });
-      nptHours = parseInt(fmt.formatToParts(ref).find(p => p.type === 'hour').value, 10) % 24;
-    } catch (_) {}
+    const nptHours = _toNptDateParts(ref).hour;
 
     // If market may still be open today (before 15:00 NPT on a trading day), go back one day
     if (nptHours < 15 && isNepseTradingDay(cursor)) {
@@ -515,23 +511,8 @@ export function getLastValidTradingDay(fromDate = getAppNow(), requireCompleted 
  * Returns the minutes elapsed from midnight in Asia/Kathmandu time (0 - 1439).
  */
 export function getNptMinutesOfDay(date = getAppNow()) {
-  const d = new Date(date);
-  try {
-    const formatter = new Intl.DateTimeFormat('en-US', {
-      timeZone: 'Asia/Kathmandu',
-      hour12: false,
-      hour: 'numeric',
-      minute: 'numeric'
-    });
-    const parts = formatter.formatToParts(d);
-    const h = parseInt(parts.find(p => p.type === 'hour').value, 10) % 24;
-    const m = parseInt(parts.find(p => p.type === 'minute').value, 10);
-    return h * 60 + m;
-  } catch (_) {
-    const nptOffset = 5 * 60 + 45;
-    const utcMins = d.getUTCHours() * 60 + d.getUTCMinutes();
-    return (utcMins + nptOffset) % 1440;
-  }
+  const parts = _toNptDateParts(date);
+  return parts.hour * 60 + parts.minute;
 }
 
 /**
@@ -635,17 +616,8 @@ export function tradingDayWindow(n = 5, endSession = null, options = {}) {
  * Formats a Date object into YYYY-MM-DD in Asia/Kathmandu time zone.
  */
 export function formatNptDateIso(date = getAppNow()) {
-  try {
-    const formatter = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Kathmandu',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit'
-    });
-    return formatter.format(new Date(date));
-  } catch (_) {
-    return new Date(date).toISOString().slice(0, 10);
-  }
+  if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)) return date;
+  return _toNptDateParts(date).iso;
 }
 
 /**
@@ -676,30 +648,12 @@ export function getNextValidTradingDay(fromDate = getAppNow()) {
  */
 export function getTargetTradingSessionDate(now = getAppNow()) {
   const d = new Date(now);
-  let nptHours = 0;
-  let nptMinutes = 0;
-  try {
-    const formatter = new Intl.DateTimeFormat('en-US', {
-      timeZone: 'Asia/Kathmandu',
-      hour12: false,
-      hour: 'numeric',
-      minute: 'numeric'
-    });
-    const parts = formatter.formatToParts(d);
-    nptHours = parseInt(parts.find(p => p.type === 'hour').value, 10) % 24;
-    nptMinutes = parseInt(parts.find(p => p.type === 'minute').value, 10);
-  } catch (_) {
-    const nptOffset = 5 * 60 + 45;
-    const utcMins = d.getUTCHours() * 60 + d.getUTCMinutes();
-    const totalMins = (utcMins + nptOffset) % (24 * 60);
-    nptHours = Math.floor(totalMins / 60);
-    nptMinutes = totalMins % 60;
-  }
-  const nptTotalMinutes = nptHours * 60 + nptMinutes;
+  const parts = _toNptDateParts(d);
+  const nptTotalMinutes = parts.hour * 60 + parts.minute;
   const isTrading = isNepseTradingDay(d);
 
   if (isTrading && nptTotalMinutes < 15 * 60) {
-    return formatNptDateIso(d);
+    return parts.iso;
   }
   const nextDay = getNextValidTradingDay(d);
   return formatNptDateIso(nextDay);
@@ -895,29 +849,10 @@ export function getDetailedMarketStatus(now = getAppNow()) {
   const weekend = isNepseWeekend(now);
 
   // Format current NPT time
-  let nptHours = 0;
-  let nptMinutes = 0;
-  let nptTimeStr = '';
-
-  try {
-    const formatter = new Intl.DateTimeFormat('en-US', {
-      timeZone: 'Asia/Kathmandu',
-      hour12: false,
-      hour: 'numeric',
-      minute: 'numeric'
-    });
-    const parts = formatter.formatToParts(now);
-    nptHours = parseInt(parts.find(p => p.type === 'hour').value, 10) % 24;
-    nptMinutes = parseInt(parts.find(p => p.type === 'minute').value, 10);
-    nptTimeStr = `${String(nptHours).padStart(2, '0')}:${String(nptMinutes).padStart(2, '0')}`;
-  } catch (_) {
-    const nptOffset = 5 * 60 + 45;
-    const utcMins = now.getUTCHours() * 60 + now.getUTCMinutes();
-    const totalMins = (utcMins + nptOffset) % (24 * 60);
-    nptHours = Math.floor(totalMins / 60);
-    nptMinutes = totalMins % 60;
-    nptTimeStr = `${String(nptHours).padStart(2, '0')}:${String(nptMinutes).padStart(2, '0')}`;
-  }
+  const _nptParts = _toNptDateParts(now);
+  const nptHours = _nptParts.hour;
+  const nptMinutes = _nptParts.minute;
+  const nptTimeStr = `${String(nptHours).padStart(2, '0')}:${String(nptMinutes).padStart(2, '0')}`;
 
   const nptTotalMinutes = nptHours * 60 + nptMinutes;
   const isWithinHours = (nptTotalMinutes >= 11 * 60 && nptTotalMinutes < 15 * 60); // 11:00 to 15:00

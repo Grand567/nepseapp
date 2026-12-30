@@ -77,10 +77,20 @@ function populateCumulativeBrokerCache(ledger) {
  * @param {string} symbol - Stock ticker symbol
  * @returns {Object|null} Multi-session broker summary (cost basis, top accumulators, cumulative volume)
  */
+let _cumDeferredScheduled = false;
 export function getCumulativeBrokerData(symbol) {
   if (!symbol) return null;
   if (!cumulativeBrokerLedger) {
-    ensureCumulativeBrokerLoaded().then((loaded) => populateCumulativeBrokerCache(loaded)).catch(() => {});
+    // Defer heavy multi-MB archive hydration to idle time so initial render & tab switches never stall
+    if (!_cumDeferredScheduled && typeof window !== 'undefined') {
+      _cumDeferredScheduled = true;
+      const run = () => ensureCumulativeBrokerLoaded().then((loaded) => populateCumulativeBrokerCache(loaded)).catch(() => {});
+      if ('requestIdleCallback' in window) {
+        window.requestIdleCallback(run, { timeout: 10000 });
+      } else {
+        setTimeout(run, 4000);
+      }
+    }
   } else if (memCumulativeBrokerCache.size === 0) {
     populateCumulativeBrokerCache(cumulativeBrokerLedger);
   }
@@ -493,15 +503,40 @@ export function getCachedStockFundamentals(sym) {
  * @param {string} sym - Stock ticker symbol
  * @param {Object} data - Fundamentals data object
  */
+// Deferred non-blocking localStorage queue to prevent main-thread stalls during bulk hydration
+const _pendingLsWrites = new Map();
+let _lsFlushTimer = null;
+function _scheduleLsWrite(storageKey, value) {
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return;
+  _pendingLsWrites.set(storageKey, value);
+  if (_lsFlushTimer) return;
+  _lsFlushTimer = setTimeout(() => {
+    _lsFlushTimer = null;
+    const entries = Array.from(_pendingLsWrites.entries());
+    _pendingLsWrites.clear();
+    for (const [k, v] of entries) {
+      try {
+        localStorage.setItem(k, JSON.stringify(v));
+      } catch (_) {}
+    }
+  }, 50);
+}
+
 export function setCachedStockFundamentals(sym, data) {
   if (!sym || !data) return;
   const key = String(sym).toUpperCase().trim();
   if (!key) return;
 
-  memFundCache.set(key, data);
-  try {
-    localStorage.setItem(FUND_LS_PREFIX + key, JSON.stringify(data));
-  } catch (_) {}
+  // Strip circular self-reference (`obj.data === obj`) before caching or serializing
+  // Previously caused JSON.stringify to throw TypeError silently on every single call (~10.6% CPU freeze!)
+  let clean = data;
+  if (data && typeof data === 'object' && data.data === data) {
+    const { data: _self, ...rest } = data;
+    clean = rest;
+  }
+
+  memFundCache.set(key, clean);
+  _scheduleLsWrite(FUND_LS_PREFIX + key, clean);
 }
 
 /**
@@ -618,12 +653,9 @@ export function setCachedRealBrokerAnalysis(sym, data, days = 1, options = {}) {
     memBrokerCache.set(rawSym, data);
     brokerDataCache.set(rawSym, data);
   }
-  try {
-    localStorage.setItem(key, JSON.stringify(data));
-    if (!isAll && numDays === 1 && !options?.date && !fromKey && !toKey) {
-      localStorage.setItem(BROKER_LS_PREFIX + rawSym, JSON.stringify(data));
-    }
-  } catch (_) {}
+  // Persist broker caches asynchronously to IndexedDB instead of flooding the 5MB synchronous localStorage quota
+  // (bulk 350-scrip hydration previously wrote 3-4MB into localStorage and froze the main thread for ~900ms+)
+  idbSet(key, data, 24 * 60 * 60 * 1000).catch(() => {});
 }
 
 /**

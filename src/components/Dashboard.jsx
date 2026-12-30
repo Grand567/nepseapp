@@ -1109,18 +1109,44 @@ const TopSearchBar = React.memo(function TopSearchBar({
 
   useEffect(() => {
     const handleOutsideClick = (e) => {
-      if (searchContainerRef.current && !searchContainerRef.current.contains(e.target)) {
+      const target = e.target;
+      if (searchContainerRef.current && target instanceof Node && !searchContainerRef.current.contains(target)) {
         setIsSearching(false);
       }
     };
     document.addEventListener('mousedown', handleOutsideClick);
-    document.addEventListener('touchstart', handleOutsideClick);
+    document.addEventListener('touchstart', handleOutsideClick, { passive: true });
     return () => {
       document.removeEventListener('mousedown', handleOutsideClick);
       document.removeEventListener('touchstart', handleOutsideClick);
       if (debounceTimer.current) clearTimeout(debounceTimer.current);
     };
   }, [setIsSearching]);
+
+  // Instant 0ms local filtering from inputValue so dropdown never lags or disappears behind startTransition/debounce
+  const activeQuery = inputValue.trim();
+  const displayResults = useMemo(() => {
+    if (!activeQuery) return [];
+    const q = activeQuery.toLowerCase();
+    const exact = [];
+    const startsWithSym = [];
+    const containsSym = [];
+    const startsWithName = [];
+    const containsName = [];
+
+    for (let i = 0; i < unifiedSearchUniverse.length; i++) {
+      const s = unifiedSearchUniverse[i];
+      if (!s) continue;
+      const sym = String(s.symbol || '').trim().toLowerCase();
+      const name = String(s.name || s.companyName || '').toLowerCase();
+      if (sym === q) exact.push(s);
+      else if (sym.startsWith(q)) startsWithSym.push(s);
+      else if (sym.includes(q)) containsSym.push(s);
+      else if (name.startsWith(q)) startsWithName.push(s);
+      else if (name.includes(q)) containsName.push(s);
+    }
+    return [...exact, ...startsWithSym, ...containsSym, ...startsWithName, ...containsName].slice(0, 20);
+  }, [unifiedSearchUniverse, activeQuery]);
 
   const onChange = (e) => {
     const val = e.target.value;
@@ -1131,7 +1157,7 @@ const TopSearchBar = React.memo(function TopSearchBar({
       React.startTransition(() => {
         onSearchChange(val);
       });
-    }, 120);
+    }, 180);
   };
 
   const handleClear = () => {
@@ -1141,10 +1167,10 @@ const TopSearchBar = React.memo(function TopSearchBar({
   };
 
   const handleSubmit = (e) => {
-    e.preventDefault();
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
     const q = (inputValue || topSearch).trim().toLowerCase();
     if (!q) return;
-    let match = unifiedSearchUniverse.find(s => s.symbol && s.symbol.toLowerCase() === q);
+    let match = displayResults[0] || unifiedSearchUniverse.find(s => s.symbol && s.symbol.toLowerCase() === q);
     if (!match && topSearchResults.length > 0) match = topSearchResults[0];
     if (!match) {
       match = unifiedSearchUniverse.find(s =>
@@ -1162,23 +1188,24 @@ const TopSearchBar = React.memo(function TopSearchBar({
   };
 
   return (
-    <div ref={searchContainerRef} style={{ position: 'relative', marginBottom: 10, zIndex: 100 }}>
-      <form onSubmit={handleSubmit} style={{ width: '100%', margin: 0, padding: 0 }}>
+    <div ref={searchContainerRef} style={{ position: 'relative', marginBottom: 10, zIndex: 1000 }}>
+      <form onSubmit={handleSubmit} action="#" style={{ width: '100%', margin: 0, padding: 0 }}>
         <div style={{
-          display: 'flex', alignItems: 'center', background: 'rgba(255,255,255,0.05)',
+          display: 'flex', alignItems: 'center', background: '#0f172a',
           border: '1px solid var(--border)', borderRadius: 14, padding: '2px 12px',
           boxShadow: '0 4px 20px rgba(0,0,0,0.25)'
         }}>
-          <Search style={{ width: 16, height: 16, color: 'var(--text-muted)', marginRight: 8 }} />
+          <Search style={{ width: 16, height: 16, color: 'var(--text-muted)', marginRight: 8, flexShrink: 0 }} />
           <input
+            type="search"
             className="input"
             style={{
               border: 'none', background: 'transparent', padding: '10px 0',
-              fontSize: 14, fontWeight: 600, color: 'var(--text-primary)', flex: 1, minWidth: 0, outline: 'none'
+              fontSize: 15, fontWeight: 600, color: 'var(--text-primary)', flex: 1, minWidth: 0, outline: 'none'
             }}
             autoComplete="off"
             autoCorrect="off"
-            autoCapitalize="none"
+            autoCapitalize="characters"
             spellCheck={false}
             enterKeyHint="search"
             data-form-type="other"
@@ -1187,7 +1214,9 @@ const TopSearchBar = React.memo(function TopSearchBar({
             onChange={onChange}
             onFocus={() => setIsSearching(true)}
             onKeyDown={e => {
-              if (e.key === 'Escape') {
+              if (e.key === 'Enter') {
+                handleSubmit(e);
+              } else if (e.key === 'Escape') {
                 setIsSearching(false);
                 e.currentTarget.blur();
               }
@@ -1221,19 +1250,19 @@ const TopSearchBar = React.memo(function TopSearchBar({
       </form>
 
       {/* Instant Search Results Dropdown Overlay */}
-      {isSearching && topSearch.trim() && (
+      {isSearching && activeQuery && (
         <div style={{
           position: 'absolute', top: 'calc(100% + 6px)', left: 0, right: 0,
           background: 'var(--bg-elevated)', border: '1px solid var(--border)',
-          borderRadius: 14, zIndex: 10000, overflow: 'hidden', boxShadow: '0 20px 60px rgba(0,0,0,0.95)',
-          maxHeight: 360, overflowY: 'auto'
+          borderRadius: 14, zIndex: 10000, overflowX: 'hidden', boxShadow: '0 20px 60px rgba(0,0,0,0.95)',
+          maxHeight: 360, overflowY: 'auto', WebkitOverflowScrolling: 'touch'
         }}>
           <div style={{ padding: '8px 12px', fontSize: 12, fontWeight: 800, color: 'var(--text-muted)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span>MATCHING SECURITIES ({topSearchResults.length})</span>
+            <span>MATCHING SECURITIES ({displayResults.length})</span>
             <span onClick={() => setIsSearching(false)} style={{ cursor: 'pointer', color: 'var(--primary-light)', fontWeight: 800 }}>Close ✕</span>
           </div>
 
-          {topSearchResults.map(s => {
+          {displayResults.map(s => {
             const isBull = (s.pChange || 0) >= 0;
             return (
               <div
@@ -1254,7 +1283,7 @@ const TopSearchBar = React.memo(function TopSearchBar({
                 <div style={{ flex: 1, minWidth: 0, marginRight: 10 }}>
                   <div style={{ fontSize: 14, fontWeight: 900, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: 6 }}>
                     {s.symbol}
-                    {String(s.symbol || '').trim().toLowerCase() === topSearch.trim().toLowerCase() && (
+                    {String(s.symbol || '').trim().toLowerCase() === activeQuery.toLowerCase() && (
                       <span style={{ fontSize: 12, fontWeight: 900, padding: '1px 6px', borderRadius: 4, background: 'rgba(16, 185, 129, 0.2)', color: '#34d399', border: '1px solid rgba(16, 185, 129, 0.4)' }}>
                         EXACT MATCH
                       </span>
@@ -1322,9 +1351,9 @@ const TopSearchBar = React.memo(function TopSearchBar({
             );
           })}
 
-          {topSearchResults.length === 0 && (
+          {displayResults.length === 0 && (
             <div style={{ padding: '24px 14px', textAlign: 'center', color: 'var(--text-muted)', fontSize: 12 }}>
-              No stock found matching "{topSearch}".
+              No stock found matching "{activeQuery}".
             </div>
           )}
         </div>
@@ -1784,24 +1813,37 @@ function Dashboard({
         if (activeHeroIndex.val?.reconciledWithIntraday && !indices.nepse.reconciledWithIntraday && !indices.isClosing && Math.abs(Number(indices.nepse.value) - Number(activeHeroIndex.val.value)) > 0.01) {
           return;
         }
-        setActiveHeroIndex(prev => ({
-          ...prev,
-          name: "NEPSE Index",
-          key: "nepse",
-          val: indices.nepse
-        }));
+        setActiveHeroIndex(prev => {
+          if (prev.key === 'nepse' && prev.name === 'NEPSE Index' &&
+              prev.val?.value === indices.nepse.value &&
+              prev.val?.change === indices.nepse.change &&
+              prev.val?.turnover === indices.nepse.turnover) {
+            return prev;
+          }
+          return {
+            ...prev,
+            name: "NEPSE Index",
+            key: "nepse",
+            val: indices.nepse
+          };
+        });
       } else if (indices[activeHeroIndex.key]) {
-        setActiveHeroIndex(prev => ({
-          ...prev,
-          val: indices[activeHeroIndex.key]
-        }));
+        const nextVal = indices[activeHeroIndex.key];
+        setActiveHeroIndex(prev => {
+          if (prev.val?.value === nextVal?.value && prev.val?.change === nextVal?.change && prev.val?.turnover === nextVal?.turnover) {
+            return prev;
+          }
+          return { ...prev, val: nextVal };
+        });
       } else if (Array.isArray(indices.subIndices)) {
         const found = indices.subIndices.find(s => (s.index || s.name) === activeHeroIndex.name || (s.index || s.name) === activeHeroIndex.key);
         if (found) {
-          setActiveHeroIndex(prev => ({
-            ...prev,
-            val: found
-          }));
+          setActiveHeroIndex(prev => {
+            if (prev.val?.value === found?.value && prev.val?.change === found?.change && prev.val?.turnover === found?.turnover) {
+              return prev;
+            }
+            return { ...prev, val: found };
+          });
         }
       }
     }

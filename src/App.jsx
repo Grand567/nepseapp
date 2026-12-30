@@ -70,6 +70,21 @@ export default function App() {
 }
 
 
+const sameMarketStatus = (a, b) => {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.isOpen === b.isOpen &&
+    a.isPreOpen === b.isPreOpen &&
+    a.isHoliday === b.isHoliday &&
+    a.isWeekend === b.isWeekend &&
+    a.isEmergencyHalt === b.isEmergencyHalt &&
+    a.statusLabel === b.statusLabel &&
+    a.targetSessionDate === b.targetSessionDate &&
+    a.bsFormattedNp === b.bsFormattedNp
+  );
+};
+
 function AppInner() {
   const { activeTab, setActiveTab, selectedStock, closeStockDetail, openStockDetail, exitToast } = useNavigation();
   const { isPro, daysRemaining, isLifetime, planDuration, deviceId, openSubscriptionModal, syncFromCloud } = useSubscription();
@@ -113,6 +128,8 @@ function AppInner() {
   const [aiTargetStock, setAiTargetStock] = useState(null);
   const liveStocksRef = useRef(initialStocks);
   const triggerTickRef = useRef(null);
+  const refreshInFlightRef = useRef(false);
+  const [isPullRefreshing, setIsPullRefreshing] = useState(false);
 
   // ── Proxy Cold-Start & Cache Warm-Up Status ──
   const [serverWarmup, setServerWarmup] = useState(() => getServerWarmupInfo());
@@ -864,7 +881,7 @@ function AppInner() {
         // Immediate synchronous calendar status so data polling starts at millisecond 0
         const status = currentCalStatus;
         if (isMounted && status) {
-          setMarketStatus(status);
+          setMarketStatus(prev => sameMarketStatus(prev, status) ? prev : status);
           isMarketOpen = Boolean(status.isOpen);
           isPreOpen = Boolean(status.isPreOpen);
         }
@@ -879,7 +896,7 @@ function AppInner() {
         if (resolvedStatus && resolvedStatus.isOpen !== undefined) {
           if (resolvedStatus.isOpen) setLiveMarketOverride({ isOpen: true, status: 'OPEN' });
           else clearLiveMarketOverride();
-          setMarketStatus(resolvedStatus);
+          setMarketStatus(prev => sameMarketStatus(prev, resolvedStatus) ? prev : resolvedStatus);
         }
 
         const pLiveMarket = fetchLiveMarketData().then(res => {
@@ -968,7 +985,7 @@ function AppInner() {
           } else {
             clearLiveMarketOverride();
           }
-          setMarketStatus(rawStatus);
+          setMarketStatus(prev => sameMarketStatus(prev, rawStatus) ? prev : rawStatus);
         }
 
         const calStatusNow = getDetailedMarketStatus();
@@ -1000,9 +1017,10 @@ function AppInner() {
         if (hasFreshData) {
           clearDynamicMarketHalt();
           const freshStatus = (rawStatus && rawStatus.isOpen !== undefined) ? rawStatus : getDetailedMarketStatus();
-          setMarketStatus(freshStatus);
+          setMarketStatus(prev => sameMarketStatus(prev, freshStatus) ? prev : freshStatus);
           const isFresh = response?.isFreshFeed === true || response?.source === 'live' || response?.source === 'closing';
-          setApiStatus(freshStatus.isOpen ? (isFresh ? 'live' : 'yesterday') : (response?.source === 'closing' ? 'closing' : 'yesterday'));
+          const nextApiStatus = freshStatus.isOpen ? (isFresh ? 'live' : 'yesterday') : (response?.source === 'closing' ? 'closing' : 'yesterday');
+          setApiStatus(prev => prev === nextApiStatus ? prev : nextApiStatus);
           setLastSyncTime(new Date());
           consecutiveErrors = 0;
         }
@@ -1062,6 +1080,7 @@ function AppInner() {
       try {
         const liveIdx = await fetchMarketIndices();
         if (isMounted && liveIdx && liveIdx.nepse && Number(liveIdx.nepse.value) > 1000 && !liveIdx.isPlaceholder) {
+          let didChange = false;
           setIndices(prev => {
             if (
               prev?.nepse?.value === liveIdx.nepse.value &&
@@ -1070,10 +1089,13 @@ function AppInner() {
             ) {
               return prev;
             }
+            didChange = true;
             return { ...prev, ...liveIdx };
           });
-          saveCachedIndices(liveIdx);
-          setLastSyncTime(new Date());
+          if (didChange) {
+            saveCachedIndices(liveIdx);
+            setLastSyncTime(new Date());
+          }
           consecutiveErrors = 0;
         }
       } catch (_) {
@@ -1096,7 +1118,8 @@ function AppInner() {
       tickerTimer = setTimeout(tickFastIndex, interval);
     };
 
-    tickerTimer = setTimeout(tickFastIndex, 100);
+    // Delay first micro-tick so it doesn't race with initial mount fetchMarket()
+    tickerTimer = setTimeout(tickFastIndex, 15000);
 
     let lastVisTick = 0;
     const handleVisibilityChange = () => {
@@ -1132,10 +1155,20 @@ function AppInner() {
     } catch (_) {}
   }, [activeTab]);
 
-  const triggerTick = async () => {
+  const triggerTick = async (options = {}) => {
+    if (refreshInFlightRef.current) return;
+    refreshInFlightRef.current = true;
+    const isPull = Boolean(options?.fromPull);
     setIsRefreshing(true);
-    try {
-      let currentStocks = stocks;
+    if (isPull) setIsPullRefreshing(true);
+
+    let deadlineTimer = null;
+    const deadlinePromise = new Promise((resolve) => {
+      deadlineTimer = setTimeout(() => resolve('DEADLINE'), 10000);
+    });
+
+    const runRefresh = (async () => {
+      let currentStocks = liveStocksRef.current && liveStocksRef.current.length > 0 ? liveStocksRef.current : stocks;
       let hasFreshData = false;
 
       const pStatus = fetchMarketStatus().catch(() => null);
@@ -1155,13 +1188,14 @@ function AppInner() {
           liveStocksRef.current = currentStocks;
           setStocks(currentStocks);
           const isLive = Boolean(marketStatus?.isOpen);
-          setApiStatus(isLive ? (isFresh ? 'live' : (hasExistingReal ? 'live' : 'yesterday')) : (res.source === 'closing' ? 'closing' : 'yesterday'));
+          const nextApi = isLive ? (isFresh ? 'live' : (hasExistingReal ? 'live' : 'yesterday')) : (res.source === 'closing' ? 'closing' : 'yesterday');
+          setApiStatus(prev => prev === nextApi ? prev : nextApi);
           if (isFresh) {
             saveCachedStocks(currentStocks);
             hasFreshData = true;
           }
         } else if (hasExistingReal && isMarketOpenNow) {
-          setApiStatus('live');
+          setApiStatus(prev => prev === 'live' ? prev : 'live');
         }
         return res;
       }).catch(err => {
@@ -1200,7 +1234,7 @@ function AppInner() {
       ]);
 
       const status = (rawStatus?.isOpen !== undefined) ? rawStatus : (rawStatus?.data || rawStatus || getDetailedMarketStatus());
-      if (status) setMarketStatus(status);
+      if (status) setMarketStatus(prev => sameMarketStatus(prev, status) ? prev : status);
 
       const hasFreshIndices = liveIndices && liveIndices.nepse && Number(liveIndices.nepse.value) > 1000 && !liveIndices.isPlaceholder;
 
@@ -1251,15 +1285,23 @@ function AppInner() {
       if (hasFreshData) {
         clearDynamicMarketHalt();
         const freshStatus = getDetailedMarketStatus();
-        setMarketStatus(freshStatus);
+        setMarketStatus(prev => sameMarketStatus(prev, freshStatus) ? prev : freshStatus);
         const isFresh = response?.isFreshFeed === true || response?.source === 'live' || response?.source === 'closing';
-        setApiStatus(freshStatus.isOpen ? (isFresh ? 'live' : 'yesterday') : (response?.source === 'closing' ? 'closing' : 'yesterday'));
+        const nextApi = freshStatus.isOpen ? (isFresh ? 'live' : 'yesterday') : (response?.source === 'closing' ? 'closing' : 'yesterday');
+        setApiStatus(prev => prev === nextApi ? prev : nextApi);
         setLastSyncTime(new Date());
       }
+    })();
+
+    try {
+      await Promise.race([runRefresh, deadlinePromise]);
     } catch (err) {
       console.warn('Manual market refresh failed:', err);
     } finally {
+      if (deadlineTimer) clearTimeout(deadlineTimer);
+      refreshInFlightRef.current = false;
       setIsRefreshing(false);
+      if (isPull) setIsPullRefreshing(false);
     }
   };
   triggerTickRef.current = triggerTick;
@@ -2198,7 +2240,7 @@ function AppInner() {
                     {(!coldBootSettled && (!stocks || stocks.length === 0 || !(indices?.nepse?.value > 1000))) ? (
                       <DashboardSkeleton />
                     ) : (
-                      <PullToRefresh onRefresh={triggerTick} isRefreshing={isRefreshing}>
+                      <PullToRefresh onRefresh={() => triggerTick({ fromPull: true })} isRefreshing={isPullRefreshing}>
                         <Dashboard
                           stocks={stocks}
                           indices={indices}

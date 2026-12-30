@@ -13,10 +13,13 @@
  *   - `plattA`, `plattB` (L2-regularized fitted calibration coefficients)
  */
 
+const SIG_HIGH = 1 / (1 + Math.exp(-20));
+const SIG_LOW = 1 / (1 + Math.exp(20));
+
 export function sigmoid(x) {
   if (!Number.isFinite(x)) return 0.5;
-  if (x > 20) return 1 / (1 + Math.exp(-20));
-  if (x < -20) return 1 / (1 + Math.exp(20));
+  if (x > 20) return SIG_HIGH;
+  if (x < -20) return SIG_LOW;
   return 1 / (1 + Math.exp(-x));
 }
 

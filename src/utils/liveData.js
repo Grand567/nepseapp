@@ -283,6 +283,13 @@ function persistStocks(s) {
     ? String(s[0]?.businessDate || s[0]?.date || '').slice(0, 10)
     : '';
   const sessionDateStr = /^\d{4}-\d{2}-\d{2}$/.test(payloadDate) ? payloadDate : getExpectedSessionDate();
+  // Also drop nested `brokerConcentration` duplicate when normalizing live array to halve RAM/storage pressure
+  const lsPayload = s.map(item => {
+    if (!item || typeof item !== 'object') return item;
+    if (!item.brokerAnalysis && !item.brokerConcentration) return item;
+    const { brokerAnalysis: _ba, brokerConcentration: _bc, topBuyers: _tb, topSellers: _ts, ...slim } = item;
+    return slim;
+  });
   try {
     localStorage.setItem('nepse_stocks_saved_at', nowIso);
     // C4: Human-readable NPT timestamp — shown in "Last updated" UI labels
@@ -290,7 +297,9 @@ function persistStocks(s) {
     localStorage.setItem('nepse_stocks_session_date', sessionDateStr);
     if (now - _lastLocalStorageSave >= LS_THROTTLE_MS) {
       _lastLocalStorageSave = now;
-      localStorage.setItem(LS_STOCKS, JSON.stringify(s));
+      setTimeout(() => {
+        try { localStorage.setItem(LS_STOCKS, JSON.stringify(lsPayload)); } catch (_) {}
+      }, 0);
     }
   } catch { /* quota */ }
   idbSet(LS_STOCKS, s).catch(() => {});
@@ -878,11 +887,11 @@ export async function fetchStockFundamentals(symbol, forceRefresh = false) {
           isOfflinePrecomputed: true
         };
         fastDetail.data = fastDetail;
-        // Only short-circuit live /api/stock-detail/:symbol when local precomputed fundamentals also hold complete capital structure & promoter split
-        if (totalShares > 0 && promPct !== null && pubPct !== null && fyLabel) {
-          setCachedStockFundamentals(sym, fastDetail);
-          return fastDetail;
-        }
+    // Only short-circuit with local cache if NOT already refreshing; store clean copy (no circular `.data`)
+    if (totalShares > 0 && promPct !== null && pubPct !== null && fyLabel) {
+      setCachedStockFundamentals(sym, fastDetail);
+      return fastDetail;
+    }
         detail = fastDetail;
       }
       }
@@ -1019,15 +1028,18 @@ export async function fetchFromBackend(path, timeoutMs = 35000) {
     return null;
   }
 
-  // Automatic retry with exponential backoff on transient network errors and Render cold starts (up to 75s timeout)
+  // Automatic retry with bounded backoff on transient network errors (no 200s UI hangs!)
   const renderBase = 'https://drabyashree-nepse-hub.onrender.com';
+  const warm = isServerWarm();
+  const maxRetries = warm ? 1 : 2;
   let retries = 0;
-  const maxRetries = 3;
-  let backoffDelay = 1500;
+  let backoffDelay = 800;
 
   while (retries <= maxRetries) {
     try {
-      const renderTimeout = isServerWarm() ? Math.max(timeoutMs, 6000) : Math.min(Math.max(timeoutMs, 25000) + (retries * 15000), 75000);
+      const renderTimeout = warm
+        ? Math.min(Math.max(timeoutMs, 5000), 12000)
+        : Math.min(Math.max(timeoutMs, 10000) + (retries * 5000), 20000);
       const res = await tryFetchJSON(`${renderBase}${path}`, renderTimeout);
       if (res && res.success !== false) {
         _serverWarmTs = Date.now();
@@ -1549,10 +1561,16 @@ function normalizeLiveArray(arr) {
 // After a fresh live market fetch, silently enrich the top-80 stocks with real
 // EPS, PE, and Book Value so screener filters work without manual modal opens.
 let _fundPrefetchRunning = false;
+let _lastFundPrefetchTs = 0;
+const FUND_PREFETCH_COOLDOWN_MS = 10 * 60 * 1000; // Run at most once per 10 minutes
 export async function prefetchFundamentalsForUniverse() {
   if (_fundPrefetchRunning) return;
+  if (Date.now() - _lastFundPrefetchTs < FUND_PREFETCH_COOLDOWN_MS) return;
   _fundPrefetchRunning = true;
+  _lastFundPrefetchTs = Date.now();
   try {
+    // Wait briefly so initial paint / user refresh stays instantaneous
+    await new Promise(r => setTimeout(r, 3500));
     ensureSnapshot();
     if (!MEM_STOCKS || MEM_STOCKS.length === 0) return;
     // Pick top 50 by turnover — these are the stocks screener users care about most
@@ -1566,11 +1584,11 @@ export async function prefetchFundamentalsForUniverse() {
     const neededStocks = topStocks.filter(sym => {
       const c = getCachedStockFundamentals(sym);
       return !c || (c.eps === undefined && !c.bookValue);
-    }).slice(0, 15);
+    }).slice(0, 12);
 
     if (neededStocks.length === 0) return;
 
-    const CONCURRENCY = 3;
+    const CONCURRENCY = 2;
     for (let i = 0; i < neededStocks.length; i += CONCURRENCY) {
       const batch = neededStocks.slice(i, i + CONCURRENCY);
       await Promise.allSettled(batch.map(async (sym) => {
@@ -1592,7 +1610,7 @@ export async function prefetchFundamentalsForUniverse() {
         } catch (_) {}
       }));
       // Small delay between batches to avoid hammering the proxy
-      await new Promise(r => setTimeout(r, 800));
+      await new Promise(r => setTimeout(r, 1000));
     }
     // Persist enriched snapshot with real fundamentals
     if (MEM_STOCKS && MEM_STOCKS.length > 0) persistStocks(MEM_STOCKS);
@@ -2469,7 +2487,15 @@ export function saveCachedStocks(stocks) {
       localStorage.setItem('nepse_stocks_session_date', sessionDateStr);
       if (now - _lastLocalStorageSave >= LS_THROTTLE_MS) {
         _lastLocalStorageSave = now;
-        localStorage.setItem(LS_STOCKS, JSON.stringify(stocks));
+        const lsPayload = stocks.map(item => {
+          if (!item || typeof item !== 'object') return item;
+          if (!item.brokerAnalysis && !item.brokerConcentration) return item;
+          const { brokerAnalysis: _ba, brokerConcentration: _bc, topBuyers: _tb, topSellers: _ts, ...slim } = item;
+          return slim;
+        });
+        setTimeout(() => {
+          try { localStorage.setItem(LS_STOCKS, JSON.stringify(lsPayload)); } catch (_) {}
+        }, 0);
       }
     } catch (e) {} 
     idbSet(LS_STOCKS, stocks).catch(() => {});
