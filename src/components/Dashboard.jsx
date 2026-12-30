@@ -1668,7 +1668,7 @@ function Dashboard({
     if (showSubIndicesModal) { setShowSubIndicesModal(false); return true; }
     if (showTVModal) { setShowTVModal(false); return true; }
     return false;
-  }, Boolean(isHeroFullscreen || showSignalTrackerModal || breadthModalTab || showSubIndicesModal || showTVModal), 30);
+  }, Boolean(isVisible && (isHeroFullscreen || showSignalTrackerModal || breadthModalTab || showSubIndicesModal || showTVModal)), 30);
 
   // Ensure fullscreen & landscape lock are always released on unmount
   useEffect(() => {
@@ -1730,9 +1730,9 @@ function Dashboard({
   const handleOpenSwingScreener = useCallback(() => {
     try {
       localStorage.setItem('open_service_id', 'swing-trade-selector');
-      window.dispatchEvent(new CustomEvent('open_service', { detail: { serviceId: 'swing-trade-selector' } }));
+      window.dispatchEvent(new CustomEvent('open_service', { detail: { serviceId: 'swing-trade-selector', directJump: true, fromOtherTab: true } }));
     } catch (_) {}
-    setActiveTab('services');
+    setActiveTab('services', { directServiceJump: true });
   }, [setActiveTab]);
 
   const handleToggleHeroFullscreen = () => {
@@ -4870,9 +4870,9 @@ function Dashboard({
               onClick={() => {
                 try {
                   localStorage.setItem('open_service_id', 'alpha-playbook');
-                  window.dispatchEvent(new CustomEvent('open_service', { detail: { serviceId: 'alpha-playbook' } }));
+                  window.dispatchEvent(new CustomEvent('open_service', { detail: { serviceId: 'alpha-playbook', directJump: true, fromOtherTab: true } }));
                 } catch (_) {}
-                setActiveTab('services');
+                setActiveTab('services', { directServiceJump: true });
               }}
               style={{
                 background: 'rgba(244, 63, 94, 0.15)',

@@ -561,17 +561,17 @@ function AppInner() {
   useBackHandler(() => {
     setShowNotificationCenter(false);
     return true;
-  }, showNotificationCenter, 58);
+  }, showNotificationCenter, 75);
 
   useBackHandler(() => {
     setSmartAlertModal({ isOpen: false, alert: null });
     return true;
-  }, smartAlertModal.isOpen, 60);
+  }, smartAlertModal.isOpen, 80);
 
   useBackHandler(() => {
     setActiveNewsArticle({ isOpen: false, article: null });
     return true;
-  }, activeNewsArticle.isOpen, 65);
+  }, activeNewsArticle.isOpen, 85);
 
   // Memoized user portfolio and watchlist symbols for notification filtering
   const userPortfolioSymbols = useMemo(() => {
@@ -606,26 +606,26 @@ function AppInner() {
     } catch (_) {}
   };
 
-  // Register Back handlers for modals
+  // Register Back handlers for modals (above page-level ServicesHub=60 & Dashboard=30)
   useBackHandler(() => {
     setShowDiagnostics(false);
     return true;
-  }, showDiagnostics, 50);
+  }, showDiagnostics, 72);
 
   useBackHandler(() => {
     setShowCalendarModal(false);
     return true;
-  }, showCalendarModal, 45);
+  }, showCalendarModal, 70);
 
   useBackHandler(() => {
     setShowFontModal(false);
     return true;
-  }, showFontModal, 40);
+  }, showFontModal, 68);
 
   useBackHandler(() => {
     setShowUserMenu(false);
     return true;
-  }, showUserMenu, 30);
+  }, showUserMenu, 66);
 
   // Load upcoming holidays when calendar modal is opened
   useEffect(() => {
@@ -2303,6 +2303,7 @@ function AppInner() {
                         indices={indices}
                         apiStatus={apiStatus}
                         userId={user?.uid}
+                        isVisible={activeTab === 'services'}
                         onNavigateTab={setActiveTab}
                         onSelectStock={openStockDetail}
                         onAskGuruAi={(stockOrSymbol) => {

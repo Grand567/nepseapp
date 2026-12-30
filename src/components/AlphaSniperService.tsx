@@ -66,7 +66,7 @@ export default function AlphaSniperService({ onSelectStock, stocks = [] }: Props
           <div>
             <h2 className="text-base sm:text-lg font-black text-white flex items-center gap-2">
               <Crosshair className="w-4 h-4 text-emerald-400" />
-              Dual-Track Alpha Sniper (@Drabyashreebot Sync)
+              Triple-Track Alpha Sniper (@Drabyashreebot Sync)
               {data?.asOfDate && (
                 <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                   {data.asOfDate}
@@ -74,7 +74,7 @@ export default function AlphaSniperService({ onSelectStock, stocks = [] }: Props
               )}
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Track 1: Graham Value Fortress (76.2% WR · 70% OOS) &amp; Track 2: Quiet Alpha Momentum (81.5% WR · 95% Hit +5%) — identical to daily Telegram alerts.
+              T1: Graham Fortress (81.3% 20D WR) · T2: Quiet Alpha (62.8% 20D WR) · T3: 15D Value Fortress SM13 (93.3% 20D WR) — all guarded by <strong>Broker Churn &lt;35%</strong>.
             </p>
           </div>
           <button
@@ -152,15 +152,22 @@ export default function AlphaSniperService({ onSelectStock, stocks = [] }: Props
               <div className="text-[10px] text-slate-400">+1.5R / +2.0R</div>
             </div>
             <div className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800">
-              <div className="text-[10px] text-slate-400 uppercase">5D Smart Money</div>
+              <div className="text-[10px] text-slate-400 uppercase">Smart Money &amp; Churn</div>
               <div className="font-bold text-sky-300 mt-0.5">BCR3 {primary.bcr3BuyPct}% · {primary.nbar5d}×</div>
-              <button
-                type="button"
-                onClick={(e) => openBroker(e, primary.leadBrokerId)}
-                className="text-[10px] text-amber-300 hover:underline cursor-pointer"
-              >
-                Lead #{primary.leadBrokerId} ({primary.leadPersistenceDays}/5d)
-              </button>
+              <div className="flex items-center justify-between gap-1 text-[10px] mt-0.5">
+                <button
+                  type="button"
+                  onClick={(e) => openBroker(e, primary.leadBrokerId)}
+                  className="text-amber-300 hover:underline cursor-pointer"
+                >
+                  Lead #{primary.leadBrokerId} ({primary.leadPersistenceDays}/5d)
+                </button>
+                {primary.brokerChurnPct != null && (
+                  <span className={primary.brokerChurnPct < 35 ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                    Ch {primary.brokerChurnPct}%
+                  </span>
+                )}
+              </div>
             </div>
           </div>
 
@@ -181,7 +188,7 @@ export default function AlphaSniperService({ onSelectStock, stocks = [] }: Props
               : '0 A+ Alpha Sniper Setups Qualified Today — Cash Discipline Protected'}
           </div>
           <p className="text-xs text-slate-400">
-            All 8 hard red-flag vetoes (Liquidity ≥ 25L, Lock-In &gt; 30d, RVOL &lt; 1.5×, RSI ≤ 70, Non-Cornered BCR3 28–58%, NBAR ≥ 1.3×, Lead ≥ 3/5d, VWAP [-4%, +2.5%]) are strictly enforced.
+            All 9 hard red-flag vetoes (Liquidity ≥ 25L, Lock-In &gt; 30d, RVOL &lt; 1.5×, RSI ≤ 70, Non-Cornered BCR3 28–58%, NBAR ≥ 1.3×, Lead ≥ 3/5d, VWAP [-4%, +2.5%], and Broker Churn &lt; 35%) are strictly enforced.
           </p>
           {watches.length > 0 && (
             <div className="pt-1 space-y-1.5">
@@ -275,10 +282,12 @@ export default function AlphaSniperService({ onSelectStock, stocks = [] }: Props
                   </div>
                   <div className="font-mono text-white font-bold">Rs. {scanResult.ltp} · RS {scanResult.rsRating ?? '—'} · Score {scanResult.score}</div>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-[11px]">
-                  <div>Track 1 (Graham): <strong className={scanResult.qualifiesTrack1 ? 'text-emerald-400' : 'text-slate-400'}>{scanResult.qualifiesTrack1 ? 'PASS' : 'NO'}</strong></div>
-                  <div>Track 2 (Quiet): <strong className={scanResult.qualifiesTrack2 ? 'text-emerald-400' : 'text-slate-400'}>{scanResult.qualifiesTrack2 ? 'PASS' : 'NO'}</strong></div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 font-mono text-[11px]">
+                  <div>T1 (Graham): <strong className={scanResult.qualifiesTrack1 ? 'text-emerald-400' : 'text-slate-400'}>{scanResult.qualifiesTrack1 ? 'PASS' : 'NO'}</strong></div>
+                  <div>T2 (Quiet): <strong className={scanResult.qualifiesTrack2 ? 'text-emerald-400' : 'text-slate-400'}>{scanResult.qualifiesTrack2 ? 'PASS' : 'NO'}</strong></div>
+                  <div>T3 (15D SM13): <strong className={scanResult.qualifiesTrack3 ? 'text-emerald-400' : 'text-slate-400'}>{scanResult.qualifiesTrack3 ? 'PASS' : 'NO'}</strong></div>
                   <div>5D BCR3 / NBAR: <strong className="text-sky-300">{scanResult.bcr3BuyPct ?? '—'}% / {scanResult.nbar5d ?? '—'}×</strong></div>
+                  <div>Churn (5D / 15D): <strong className={(scanResult.brokerChurn5dPct ?? 0) < 35 ? 'text-emerald-400' : 'text-rose-400'}>{scanResult.brokerChurn5dPct ?? '—'}% / {scanResult.brokerChurn15dPct ?? '—'}%</strong></div>
                   <div>Graham / EPS: <strong className="text-amber-300">{scanResult.grahamIntrinsic ? `Rs. ${scanResult.grahamIntrinsic}` : '—'} / {scanResult.eps ?? '—'}</strong></div>
                 </div>
                 {scanResult.failedVetoes?.length > 0 ? (
@@ -289,7 +298,7 @@ export default function AlphaSniperService({ onSelectStock, stocks = [] }: Props
                   </div>
                 ) : (
                   <div className="flex items-center gap-1.5 text-[11px] text-emerald-400 font-semibold">
-                    <CheckCircle2 className="w-3.5 h-3.5" /> Passed all 8 Hard Risk Vetoes
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Passed all 9 Hard Risk Vetoes (incl. Broker Churn &lt;35%)
                   </div>
                 )}
               </>
@@ -312,6 +321,7 @@ export default function AlphaSniperService({ onSelectStock, stocks = [] }: Props
               <th className="px-3 py-2">Date</th>
               <th className="px-3 py-2">Symbol</th>
               <th className="px-3 py-2">Track</th>
+              <th className="px-3 py-2 text-right">Churn</th>
               <th className="px-3 py-2 text-right">Entry</th>
               <th className="px-3 py-2 text-right">10D Net</th>
             </tr>
@@ -322,6 +332,9 @@ export default function AlphaSniperService({ onSelectStock, stocks = [] }: Props
                 <td className="px-3 py-2 font-mono text-slate-400">{r.dispatchDate}</td>
                 <td className="px-3 py-2 font-black text-white">{r.symbol}</td>
                 <td className="px-3 py-2 text-slate-300">{r.track}</td>
+                <td className={`px-3 py-2 text-right font-mono ${r.churnPct != null && r.churnPct >= 35 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                  {r.churnPct != null ? `${r.churnPct}%` : '—'}
+                </td>
                 <td className="px-3 py-2 text-right font-mono text-slate-200">Rs. {r.entryPrice}</td>
                 <td className={`px-3 py-2 text-right font-mono font-bold ${(r.net10d ?? r.liveNet ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                   {r.net10d != null ? `${r.net10d >= 0 ? '+' : ''}${r.net10d}%` : (r.liveNet != null ? `${r.liveNet >= 0 ? '+' : ''}${r.liveNet}% (${r.sessionsElapsed}d)` : '—')}
@@ -329,7 +342,7 @@ export default function AlphaSniperService({ onSelectStock, stocks = [] }: Props
               </tr>
             )) : (
               <tr>
-                <td colSpan={5} className="px-4 py-6 text-center text-slate-400">
+                <td colSpan={6} className="px-4 py-6 text-center text-slate-400">
                   Live EOD picks are automatically logged here after 3:45 PM NPT settlement (use Telegram <code>/best</code> or <code>/trackrecord</code>).
                 </td>
               </tr>

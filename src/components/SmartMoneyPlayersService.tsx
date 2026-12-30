@@ -248,7 +248,7 @@ export default function SmartMoneyPlayersService({ initialMode = 'players-choice
                 <th className="px-3 py-2.5">Symbol</th>
                 <th className="px-3 py-2.5">Lead Broker &amp; Persistence</th>
                 <th className="px-3 py-2.5 text-right">Net Buy / VWAP</th>
-                <th className="px-3 py-2.5 text-right">BCR3 / NBAR</th>
+                <th className="px-3 py-2.5 text-right">BCR3 / NBAR / Churn</th>
                 <th className="px-3 py-2.5 text-center">Cornering Guard</th>
                 <th className="px-3 py-2.5 text-center">Score</th>
               </tr>
@@ -287,6 +287,15 @@ export default function SmartMoneyPlayersService({ initialMode = 'players-choice
                   <td className="px-3 py-2.5 text-right font-mono">
                     <div className="text-sky-300 font-bold">{c.bcr3BuyPct}%</div>
                     <div className="text-[10px] text-slate-400">NBAR {c.nbar}×</div>
+                    {c.brokerChurnPct != null && (
+                      <div className={`text-[10px] font-bold ${
+                        c.brokerChurnPct >= 45 ? 'text-rose-400' :
+                        c.brokerChurnPct >= 35 ? 'text-amber-300' :
+                        'text-emerald-400'
+                      }`}>
+                        Churn {c.brokerChurnPct}%{c.brokerChurnPct >= 45 ? ' ⚠️' : ''}
+                      </div>
+                    )}
                   </td>
                   <td className="px-3 py-2.5 text-center">
                     {c.corneringRisk === 'HIGH_CORNERING_RISK' ? (
