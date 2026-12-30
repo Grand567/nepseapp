@@ -1,0 +1,107 @@
+{
+  "timestamp": "2026-12-30T13:24:26.238Z",
+  "passed": 20,
+  "failed": 0,
+  "checks": [
+    {
+      "name": "Flow 1a: navigated dashboard->portfolio->services",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Flow 1b: back from services returns to portfolio",
+      "pass": true,
+      "detail": "tab=portfolio, stored=portfolio"
+    },
+    {
+      "name": "Flow 1c: back from portfolio returns to dashboard",
+      "pass": true,
+      "detail": "tab=dashboard, stored=dashboard"
+    },
+    {
+      "name": "Flow 2a: opened Players Choices",
+      "pass": true,
+      "detail": "heading=Smart Money / Big Players Choices"
+    },
+    {
+      "name": "Flow 2b: jumped to Broker Favourites",
+      "pass": true,
+      "detail": "heading=Broker Historical Favourites"
+    },
+    {
+      "name": "Flow 2c: back from Broker Favourites returns to Players Choices",
+      "pass": true,
+      "detail": "heading=Smart Money / Big Players Choices"
+    },
+    {
+      "name": "Flow 3: back on portfolio ignores hidden ServicesHub and returns to services with Players Choices intact",
+      "pass": true,
+      "detail": "tab=services, heading=Smart Money / Big Players Choices"
+    },
+    {
+      "name": "Flow 3b: back on Players Choices returns to Services Hub grid",
+      "pass": true,
+      "detail": "tab=services, detailCount=0"
+    },
+    {
+      "name": "Flow 3c: back from Services Hub grid returns to dashboard",
+      "pass": true,
+      "detail": "tab=dashboard"
+    },
+    {
+      "name": "Flow 4a: opened NMB StockDetailModal on dashboard",
+      "pass": true,
+      "detail": "symbol=NMB"
+    },
+    {
+      "name": "Flow 4b: direct jump opened RS Rating",
+      "pass": true,
+      "detail": "heading=🏆 IBD Relative Strength Rating (1–99 Ranking)"
+    },
+    {
+      "name": "Flow 4c: hopped RS Rating -> Broker Favourites",
+      "pass": true,
+      "detail": "heading=Broker Historical Favourites"
+    },
+    {
+      "name": "Flow 4d: back #1 restores RS Rating",
+      "pass": true,
+      "detail": "heading=🏆 IBD Relative Strength Rating (1–99 Ranking)"
+    },
+    {
+      "name": "Flow 4e: back #2 returns directly to dashboard with NMB StockDetailModal reopened",
+      "pass": true,
+      "detail": "tab=dashboard, restoredSym=NMB"
+    },
+    {
+      "name": "Flow 4f: back #3 closes reopened NMB modal on dashboard",
+      "pass": true,
+      "detail": "tab=dashboard, sym=null"
+    },
+    {
+      "name": "Flow 5a: popstate swipe-back from calculator returns to portfolio",
+      "pass": true,
+      "detail": "tab=portfolio"
+    },
+    {
+      "name": "Flow 5b: popstate swipe-back from portfolio returns to dashboard",
+      "pass": true,
+      "detail": "tab=dashboard"
+    },
+    {
+      "name": "Flow 6: back on root dashboard shows exit toast",
+      "pass": true,
+      "detail": "toastFound=true"
+    },
+    {
+      "name": "Zero console errors",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Zero uncaught page errors",
+      "pass": true,
+      "detail": ""
+    }
+  ]
+}

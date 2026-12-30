@@ -1,19 +1,24 @@
 // proxy/utils/alphaSniperEngine.mjs
 /**
- * Drabyashree NEPSE — Dual-Track Alpha Sniper Engine (Option A Single Source of Truth)
+ * Drabyashree NEPSE — Triple-Track Alpha Sniper Engine (Option A Single Source of Truth)
  * ────────────────────────────────────────────────────────────────────────────────────
- * Empirically validated on 40,609 full-year + 12,635 full-stack Smart Money zero-lookahead
- * NEPSE observations (net of 0.95% friction, T+2 settlement compliant):
+ * Empirically validated on 6Y (2020–2026), 1Y SQLite, and 71-session full-stack Smart Money
+ * zero-lookahead NEPSE observations (net of 0.95% friction + 7.5% CGT, T+2 settlement compliant):
  *
- *   Track 1 — GRAHAM VALUE FORTRESS:
+ *   Track 1 — GRAHAM VALUE FORTRESS (5D Smart Money + Low Churn < 35%):
  *     LTP <= 1.15 * sqrt(22.5 * EPS * BVPS), EPS >= 10, RS >= 75, (VDU || BBW <= 9.5%),
- *     5D Smart Money (BCR3 28%..58%, NBAR >= 1.3x, Lead >= 3/5d, VWAP [-4%, +2.5%])
- *     -> Backtest: 76.2% WR, +3.29% 10D / +3.85% 15D net, PF 8.25, 9.3% MDD, 70.0% OOS WR
+ *     5D Smart Money (BCR3 28%..58%, NBAR >= 1.3x, Lead >= 3/5d, VWAP [-4%, +2.5%], Churn < 35%)
+ *     -> 20D Backtest: 81.3% WR, +3.13% avg net, PF 16.70 | 10D: 77.3% WR (PF 10.70)
  *
- *   Track 2 — QUIET ALPHA MOMENTUM:
- *     RS >= 80, Strict Volume Dry-Up (VDU), 5D Smart Money (same cross-stripped gates),
- *     Confluence-ranked by Top-3 Sector, Hidden Bull Div, Minervini Stage 2, 15D Inst, NR7
- *     -> Backtest: 81.5% WR, +3.03% 10D net, 95.0% Hit +5% vs -5%, PF 4.07, 69.2% OOS WR
+ *   Track 2 — QUIET ALPHA MOMENTUM (5D Smart Money + Low Churn < 35%, zero fundamentals):
+ *     RS >= 80, Strict Volume Dry-Up (VDU), 5D Smart Money (same cross-stripped & churn < 35% gates)
+ *     -> 20D Backtest: 62.8% WR (+11.9% lift vs no churn cap), +0.70% avg net, 59.1% OOS WR
+ *
+ *   Track 3 — 15D POSITIONAL VALUE FORTRESS (SM13):
+ *     LTP <= 1.20 * sqrt(22.5 * EPS * BVPS), EPS >= 10,
+ *     15D Smart Money (BCR3 25%..58%, NBAR >= 1.25x, VWAP [-5%, +3%], Churn < 35%)
+ *     -> 20D Backtest: 93.3% WR (N=15, 10 syms), +4.42% avg net, PF 47.99, 85.7% OOS WR
+ *     -> Combined Triple-Track (T1|T2|T3, Churn < 35%): 71.4% WR, +1.69% avg, 65.5% OOS WR, PF 2.20
  *
  *   Universal Hard Guards:
  *     1. Market Overheat Cap: Breadth (% liquid > EMA20) <= 50%
@@ -22,8 +27,9 @@
  *     4. No Loud T+2 Retail Spike: RVOL < 1.5x
  *     5. No Overbought Exhaustion: RSI(14) <= 70
  *     6. No Cornered / Circuit / Ex-CA Traps: BCR3 < 58%, posCircuitStreak < 2, !exCaDetectedOnLatest
- *     7. Cost-Basis Discipline: LTP vs 5D Lead Broker VWAP in [-4.0%, +2.5%]
- *     8. Zero-Sum Conservation Proof (Delta = 0) & 5-Session Per-Symbol Cooldown
+ *     7. Cost-Basis Discipline: LTP vs Lead Broker VWAP in [-4%, +2.5%] (5D) / [-5%, +3%] (15D)
+ *     8. Broker Churn Guard: Cross-stripped broker churn < 35% (cuts 18.8% WR wash/flip traps)
+ *     9. Zero-Sum Conservation Proof (Delta = 0) & 5-Session Per-Symbol Cooldown
  */
 
 import fs from 'fs';
@@ -124,12 +130,18 @@ export function ensureAlphaSniperLogTable(db) {
         rs_rating INTEGER,
         bcr3_pct REAL,
         nbar5d REAL,
+        churn_pct REAL,
         lead_broker_id INTEGER,
         created_at TEXT DEFAULT CURRENT_TIMESTAMP,
         UNIQUE(dispatch_date, symbol)
       );
       CREATE INDEX IF NOT EXISTS idx_alpha_sniper_date ON alpha_sniper_dispatch_log(dispatch_date DESC);
     `);
+    // Safe migration for existing production SQLite DBs created before churn_pct was added
+    const cols = db.prepare(`PRAGMA table_info(alpha_sniper_dispatch_log)`).all().map((c) => c.name);
+    if (!cols.includes('churn_pct')) {
+      db.exec(`ALTER TABLE alpha_sniper_dispatch_log ADD COLUMN churn_pct REAL;`);
+    }
   } catch (err) {
     console.warn('[AlphaSniper] Table init warning:', err.message);
   }
@@ -240,21 +252,35 @@ function evaluateCandidateContext(db, sym, s, ctx) {
 
   const bcr3 = pc5?.bcr3BuyPct ?? s.bcr3BuyPct ?? null;
   const nbar5 = pc5?.nbar ?? s.nbar5d ?? null;
+  const churn5 = pc5?.brokerChurnPct ?? s.brokerChurn5dPct ?? null;
   const leadDays5 = pc5?.leadPersistenceDays ?? 0;
   const leadBrokerId = pc5?.leadBrokerId ?? s.leadBrokerId ?? null;
   const leadBrokerName = pc5?.leadBrokerName ?? s.leadBrokerName ?? '';
   const leadBuyVwap = pc5?.leadBuyVwap ?? null;
   const vwapDiffPct = pc5?.ltpVsVwapPct ?? null;
 
+  const bcr3_15 = pc15?.bcr3BuyPct ?? null;
+  const nbar15 = pc15?.nbar ?? null;
+  const churn15 = pc15?.brokerChurnPct ?? null;
+  const leadDays15 = pc15?.leadPersistenceDays ?? 0;
+  const leadBrokerId15 = pc15?.leadBrokerId ?? null;
+  const leadBrokerName15 = pc15?.leadBrokerName ?? '';
+  const leadBuyVwap15 = pc15?.leadBuyVwap ?? null;
+  const vwapDiff15 = pc15?.ltpVsVwapPct ?? null;
+
+  const MAX_BROKER_CHURN_PCT = 35.0;
+
   const hasInst15 = Boolean(
     pc15 &&
     pc15.bcr3BuyPct < 58 &&
     pc15.nbar >= 1.25 &&
     pc15.leadPersistenceDays >= 8 &&
+    (churn15 == null || churn15 < MAX_BROKER_CHURN_PCT) &&
     (pc15.ltpVsVwapPct == null || pc15.ltpVsVwapPct <= 3.0)
   );
 
   const isGraham = Boolean(fund?.graham && s.ltp > 0 && s.ltp <= fund.graham * 1.15 && (fund.eps ?? 0) >= 10);
+  const isGraham120 = Boolean(fund?.graham && s.ltp > 0 && s.ltp <= fund.graham * 1.20 && (fund.eps ?? 0) >= 10);
   const pe = (fund?.eps && fund.eps > 0 && s.ltp > 0) ? +(s.ltp / fund.eps).toFixed(1) : null;
   const isQualityFund = Boolean(fund && (fund.eps ?? 0) >= 12 && pe != null && pe <= 28 && (fund.roe == null || fund.roe >= 10));
   const isDivKing = Boolean(divInfo && divInfo.streak >= 4 && divInfo.avg5 >= 12);
@@ -263,38 +289,55 @@ function evaluateCandidateContext(db, sym, s, ctx) {
   const hasFreshBull = (s.freshSignals || []).some((f) => f.direction === 'BULL');
   const hasTapeCatalyst = bulkSyms.has(sym) || closingSurgeSyms.has(sym);
 
-  // 8 Hard Red-Flag Vetoes
-  const failedVetoes = [];
-  if ((s.avgTurnover20 || 0) < 2_500_000) failedVetoes.push(`Low liquidity (20D avg Rs. ${((s.avgTurnover20 || 0) / 1e5).toFixed(1)}L < 25L)`);
-  if (lockItem) failedVetoes.push(`Lock-in cliff in ${lockItem.daysRemaining}d (${lockItem.lockinCategory === 'MUTUAL_FUND_6M' ? 'MF 6M' : 'Promoter 3Y'})`);
-  if (s.rvol20 != null && s.rvol20 >= 1.5) failedVetoes.push(`Loud volume spike (RVOL ${s.rvol20}x >= 1.5x T+2 chase trap)`);
-  if (s.rsi14 != null && s.rsi14 > 70) failedVetoes.push(`Overbought RSI (${s.rsi14} > 70)`);
+  // Common price/liquidity/supply hard vetoes shared by all 3 tracks
+  const commonVetoes = [];
+  if ((s.avgTurnover20 || 0) < 2_500_000) commonVetoes.push(`Low liquidity (20D avg Rs. ${((s.avgTurnover20 || 0) / 1e5).toFixed(1)}L < 25L)`);
+  if (lockItem) commonVetoes.push(`Lock-in cliff in ${lockItem.daysRemaining}d (${lockItem.lockinCategory === 'MUTUAL_FUND_6M' ? 'MF 6M' : 'Promoter 3Y'})`);
+  if (s.rvol20 != null && s.rvol20 >= 1.5) commonVetoes.push(`Loud volume spike (RVOL ${s.rvol20}x >= 1.5x T+2 chase trap)`);
+  if (s.rsi14 != null && s.rsi14 > 70) commonVetoes.push(`Overbought RSI (${s.rsi14} > 70)`);
+  if (s.posCircuitStreak >= 2) commonVetoes.push(`T+2 circuit lock streak (${s.posCircuitStreak}d)`);
+  if (s.exCaDetectedOnLatest) commonVetoes.push('Ex-book-closure / corporate-action price adjustment today');
+
+  // 9 Hard Red-Flag Vetoes (includes Broker Churn >= 35%)
+  const failedVetoes = [...commonVetoes];
   if (bcr3 != null && bcr3 >= 58) failedVetoes.push(`Cornering risk (BCR3 ${bcr3}% >= 58%)`);
-  if (s.posCircuitStreak >= 2) failedVetoes.push(`T+2 circuit lock streak (${s.posCircuitStreak}d)`);
-  if (s.exCaDetectedOnLatest) failedVetoes.push('Ex-book-closure / corporate-action price adjustment today');
+  if (churn5 != null && churn5 >= MAX_BROKER_CHURN_PCT) failedVetoes.push(`High broker churn (5D ${churn5}% >= 35% wash/flip trap)`);
   if (vwapDiffPct != null && vwapDiffPct > 2.5) failedVetoes.push(`Chasing above smart money VWAP (+${vwapDiffPct}% > +2.5%)`);
   if (vwapDiffPct != null && vwapDiffPct < -4.0) failedVetoes.push(`Falling below broker VWAP (${vwapDiffPct}% < -4.0%)`);
 
-  // Smart money 5D institutional gate
+  // Smart money 5D institutional gate (with Broker Churn < 35%)
   const inst5Reasons = [];
   if (bcr3 == null || bcr3 < 28 || bcr3 >= 58) inst5Reasons.push(`BCR3 ${bcr3 ?? '—'}% outside 28–58%`);
   if (nbar5 == null || nbar5 < 1.3) inst5Reasons.push(`NBAR ${nbar5 ?? '—'}x < 1.3x`);
   if (leadDays5 < 3) inst5Reasons.push(`Lead persistence ${leadDays5}/5d < 3/5d`);
+  if (churn5 == null || churn5 >= MAX_BROKER_CHURN_PCT) inst5Reasons.push(`Broker churn ${churn5 ?? '—'}% >= 35%`);
   if (vwapDiffPct == null || vwapDiffPct < -4.0 || vwapDiffPct > 2.5) inst5Reasons.push(`VWAP diff ${vwapDiffPct ?? '—'}% outside [-4%, +2.5%]`);
   const passesInst5 = inst5Reasons.length === 0;
+
+  // Smart money 15D positional gate for Track 3 (SM13)
+  const inst15Reasons = [];
+  if (bcr3_15 == null || bcr3_15 < 25 || bcr3_15 >= 58) inst15Reasons.push(`15D BCR3 ${bcr3_15 ?? '—'}% outside 25–58%`);
+  if (nbar15 == null || nbar15 < 1.25) inst15Reasons.push(`15D NBAR ${nbar15 ?? '—'}x < 1.25x`);
+  if (churn15 == null || churn15 >= MAX_BROKER_CHURN_PCT) inst15Reasons.push(`15D churn ${churn15 ?? '—'}% >= 35%`);
+  if (vwapDiff15 == null || vwapDiff15 < -5.0 || vwapDiff15 > 3.0) inst15Reasons.push(`15D VWAP diff ${vwapDiff15 ?? '—'}% outside [-5%, +3%]`);
+  const passesInst15Sm13 = inst15Reasons.length === 0;
 
   const passesQuiet = Boolean(s.isVolumeDryUp || (s.bbw20Pct != null && s.bbw20Pct <= 9.5));
   const qualifiesTrack1 = failedVetoes.length === 0 && passesInst5 && isGraham && (s.rsRating ?? 0) >= 75 && passesQuiet;
   const qualifiesTrack2 = failedVetoes.length === 0 && passesInst5 && (s.rsRating ?? 0) >= 80 && Boolean(s.isVolumeDryUp);
+  const qualifiesTrack3 = commonVetoes.length === 0 && passesInst15Sm13 && isGraham120;
 
-  const isMinervini = (qualifiesTrack1 || qualifiesTrack2 || ctx.forceMinerviniCheck)
+  const isMinervini = (qualifiesTrack1 || qualifiesTrack2 || qualifiesTrack3 || ctx.forceMinerviniCheck)
     ? computeMinerviniFlag(db, sym, s)
     : false;
 
-  // Multi-Feature Confluence Score (0-100+)
+  // Multi-Feature Confluence Score (0-99)
   const confluences = [];
   if (qualifiesTrack1) confluences.push('Graham Value Fortress');
   if (qualifiesTrack2) confluences.push('Quiet Alpha VDU');
+  if (qualifiesTrack3) confluences.push('15D Value Fortress (SM13)');
+  if (churn5 != null && churn5 < 25) confluences.push(`Ultra-Clean Flow (${churn5}% churn)`);
+  else if (qualifiesTrack3 && churn15 != null && churn15 < 25) confluences.push(`Ultra-Clean 15D Flow (${churn15}% churn)`);
   if (inTopSector) confluences.push(`Top-3 Sector (${s.sector})`);
   if (hasHiddenBull) confluences.push('Hidden Bullish Div');
   if (isMinervini) confluences.push('Minervini Stage 2');
@@ -307,24 +350,35 @@ function evaluateCandidateContext(db, sym, s, ctx) {
     (s.rsRating || 0) * 0.40 +
     (qualifiesTrack1 ? 25 : 0) +
     (qualifiesTrack2 ? 20 : 0) +
+    (qualifiesTrack3 ? 22 : 0) +
     (inTopSector ? 15 : 0) +
     (hasHiddenBull ? 12 : 0) +
     (isMinervini ? 10 : 0) +
     (hasInst15 ? 10 : 0) +
     (s.isNr7 ? 6 : 0) +
     (hasTapeCatalyst ? 5 : 0) +
-    Math.min(15, (nbar5 || 0) * 5);
+    Math.min(15, ((qualifiesTrack3 && !qualifiesTrack1 && !qualifiesTrack2 ? nbar15 : nbar5) || 0) * 5);
 
   const score = Math.min(99, Math.round(rawScore));
-  const track = (qualifiesTrack1 && qualifiesTrack2)
-    ? 'DUAL_TRACK_FORTRESS_ALPHA'
-    : (qualifiesTrack1 ? 'GRAHAM_FORTRESS' : (qualifiesTrack2 ? 'QUIET_ALPHA' : 'NONE'));
+  const track =
+    (qualifiesTrack1 && qualifiesTrack2) ? 'DUAL_TRACK_FORTRESS_ALPHA' :
+    (qualifiesTrack1 && qualifiesTrack3) ? 'FORTRESS_SM13_COMBO' :
+    qualifiesTrack1 ? 'GRAHAM_FORTRESS' :
+    qualifiesTrack3 ? 'POSITIONAL_FORTRESS_SM13' :
+    qualifiesTrack2 ? 'QUIET_ALPHA' :
+    'NONE';
 
   const trackLabel =
     track === 'DUAL_TRACK_FORTRESS_ALPHA' ? 'Track 1+2 · Graham Fortress + Quiet Alpha' :
-    track === 'GRAHAM_FORTRESS' ? 'Track 1 · Graham Value Fortress (76.2% WR · 70% OOS)' :
-    track === 'QUIET_ALPHA' ? 'Track 2 · Quiet Alpha Momentum (81.5% WR · 69% OOS)' :
+    track === 'FORTRESS_SM13_COMBO' ? 'Track 1+3 · Graham Fortress + 15D SM13' :
+    track === 'GRAHAM_FORTRESS' ? 'Track 1 · Graham Value Fortress (81.3% 20D WR · Churn <35%)' :
+    track === 'POSITIONAL_FORTRESS_SM13' ? 'Track 3 · 15D Value Fortress SM13 (93.3% 20D WR · Churn <35%)' :
+    track === 'QUIET_ALPHA' ? 'Track 2 · Quiet Alpha Momentum (62.8% 20D WR · Churn <35%)' :
     'Did Not Qualify';
+
+  const use15dRef = qualifiesTrack3 && !qualifiesTrack1 && !qualifiesTrack2;
+  const effVwapRef = use15dRef ? (leadBuyVwap15 ?? leadBuyVwap) : (leadBuyVwap ?? leadBuyVwap15);
+  const effChurn = use15dRef ? churn15 : churn5;
 
   return {
     symbol: sym,
@@ -333,6 +387,7 @@ function evaluateCandidateContext(db, sym, s, ctx) {
     trackLabel,
     qualifiesTrack1,
     qualifiesTrack2,
+    qualifiesTrack3,
     score,
     ltp: s.ltp,
     pChange: s.pChange,
@@ -349,11 +404,19 @@ function evaluateCandidateContext(db, sym, s, ctx) {
     trendContext: s.trendContext,
     bcr3BuyPct: bcr3,
     nbar5d: nbar5,
+    brokerChurn5dPct: churn5,
+    brokerChurn15dPct: churn15,
+    brokerChurnPct: effChurn,
+    bcr3_15d: bcr3_15,
+    nbar15d: nbar15,
     leadPersistenceDays: leadDays5,
-    leadBrokerId,
-    leadBrokerName,
-    leadBuyVwap,
-    ltpVsVwapPct: vwapDiffPct,
+    leadPersistenceDays15: leadDays15,
+    leadBrokerId: use15dRef ? (leadBrokerId15 ?? leadBrokerId) : leadBrokerId,
+    leadBrokerName: use15dRef ? (leadBrokerName15 || leadBrokerName) : leadBrokerName,
+    leadBuyVwap: effVwapRef,
+    ltpVsVwapPct: use15dRef ? vwapDiff15 : vwapDiffPct,
+    ltpVsVwap5dPct: vwapDiffPct,
+    ltpVsVwap15dPct: vwapDiff15,
     hasInst15,
     inTopSector,
     isMinervini,
@@ -361,6 +424,7 @@ function evaluateCandidateContext(db, sym, s, ctx) {
     hasFreshBull,
     hasTapeCatalyst,
     isGraham,
+    isGraham120,
     grahamIntrinsic: fund?.graham ?? null,
     eps: fund?.eps ?? null,
     bvps: fund?.bvps ?? null,
@@ -374,8 +438,10 @@ function evaluateCandidateContext(db, sym, s, ctx) {
     confluences,
     failedVetoes,
     inst5Reasons,
+    inst15Reasons,
     passesInst5,
-    executionPlan: buildExecutionPlan(s, leadBuyVwap),
+    passesInst15Sm13,
+    executionPlan: buildExecutionPlan(s, effVwapRef),
   };
 }
 
@@ -463,7 +529,7 @@ export function selectAlphaSniperPicks(db, opts = {}) {
     'ACTIVE_SNIPER';
 
   const cooldownSyms = ignoreCooldown ? new Set() : getRecentCooldownSymbols(db, asOfDate, 5);
-  const vetoStats = { totalEvaluated: 0, liquidityFail: 0, lockinFail: 0, spikeFail: 0, rsiFail: 0, cornerFail: 0, vwapFail: 0, cooldownSkipped: 0 };
+  const vetoStats = { totalEvaluated: 0, liquidityFail: 0, lockinFail: 0, spikeFail: 0, rsiFail: 0, cornerFail: 0, churnFail: 0, vwapFail: 0, cooldownSkipped: 0 };
 
   const qualified = [];
   const nearMissWatches = [];
@@ -477,10 +543,11 @@ export function selectAlphaSniperPicks(db, opts = {}) {
       else if (v.startsWith('Loud volume')) vetoStats.spikeFail++;
       else if (v.startsWith('Overbought')) vetoStats.rsiFail++;
       else if (v.startsWith('Cornering')) vetoStats.cornerFail++;
+      else if (v.startsWith('High broker churn')) vetoStats.churnFail++;
       else if (v.includes('VWAP')) vetoStats.vwapFail++;
     }
 
-    if (ev.qualifiesTrack1 || ev.qualifiesTrack2) {
+    if (ev.qualifiesTrack1 || ev.qualifiesTrack2 || ev.qualifiesTrack3) {
       if (cooldownSyms.has(sym)) {
         vetoStats.cooldownSkipped++;
         continue;
@@ -497,8 +564,15 @@ export function selectAlphaSniperPicks(db, opts = {}) {
     }
   }
 
-  // Priority ordering: Track 1+2 dual match > Track 1 Graham Fortress > Track 2 Quiet Alpha, then Confluence Score
-  const priorityOrder = { DUAL_TRACK_FORTRESS_ALPHA: 3, GRAHAM_FORTRESS: 2, QUIET_ALPHA: 1, NONE: 0 };
+  // Priority ordering: Multi-track combos > Track 1 Graham Fortress > Track 3 15D SM13 > Track 2 Quiet Alpha
+  const priorityOrder = {
+    DUAL_TRACK_FORTRESS_ALPHA: 5,
+    FORTRESS_SM13_COMBO: 4,
+    GRAHAM_FORTRESS: 3,
+    POSITIONAL_FORTRESS_SM13: 2,
+    QUIET_ALPHA: 1,
+    NONE: 0,
+  };
   qualified.sort((a, b) =>
     (priorityOrder[b.track] - priorityOrder[a.track]) ||
     (b.score - a.score) ||
@@ -550,8 +624,8 @@ export function auditSingleSymbol22Features(db, rawSymbol) {
   }
   const ev = evaluateCandidateContext(db, sym, s, { ...ctx, forceMinerviniCheck: true });
   const verdict =
-    ctx.breadthPct > 50 && (ev.qualifiesTrack1 || ev.qualifiesTrack2) ? 'WAIT_MARKET_OVERHEATED' :
-    (ev.qualifiesTrack1 || ev.qualifiesTrack2) ? 'QUALIFIED_SNIPER' :
+    ctx.breadthPct > 50 && (ev.qualifiesTrack1 || ev.qualifiesTrack2 || ev.qualifiesTrack3) ? 'WAIT_MARKET_OVERHEATED' :
+    (ev.qualifiesTrack1 || ev.qualifiesTrack2 || ev.qualifiesTrack3) ? 'QUALIFIED_SNIPER' :
     ev.failedVetoes.length > 0 ? 'VETOED_RED_FLAG' :
     'WATCHLIST_INCOMPLETE_CONFLUENCE';
 
@@ -577,8 +651,8 @@ export function recordAlphaSniperDispatch(db, result) {
       INSERT OR REPLACE INTO alpha_sniper_dispatch_log (
         dispatch_date, symbol, track, score, ltp, broker_vwap, entry_low, entry_high,
         gap_abort_price, sl_price, t1_price, t2_price, breadth_pct, regime,
-        rs_rating, bcr3_pct, nbar5d, lead_broker_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        rs_rating, bcr3_pct, nbar5d, churn_pct, lead_broker_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       result.asOfDate,
       p.symbol,
@@ -597,6 +671,7 @@ export function recordAlphaSniperDispatch(db, result) {
       p.rsRating ?? null,
       p.bcr3BuyPct ?? null,
       p.nbar5d ?? null,
+      p.brokerChurnPct ?? p.brokerChurn5dPct ?? p.brokerChurn15dPct ?? null,
       p.leadBrokerId ?? null,
     );
     return { recorded: true, symbol: p.symbol, dispatchDate: result.asOfDate };
@@ -663,6 +738,7 @@ export function evaluateAlphaSniperTrackRecord(db, limit = 30) {
       net10d,
       net15d,
       liveNet,
+      churnPct: row.churn_pct ?? null,
     });
   }
 
@@ -681,10 +757,11 @@ function formatPickCompactLines(p, badge = '#1 PRIMARY PICK') {
   const plan = p.executionPlan || {};
   const confText = (p.confluences || []).slice(0, 4).join(' • ');
   const vwapBit = p.ltpVsVwapPct != null ? `${p.ltpVsVwapPct >= 0 ? '+' : ''}${p.ltpVsVwapPct}% vs #${p.leadBrokerId} VWAP` : 'Near VWAP';
+  const churnBit = p.brokerChurnPct != null ? ` | Churn <b>${p.brokerChurnPct}%</b>` : '';
   return [
     `<b>${escapeHtml(badge)}: <code>${escapeHtml(p.symbol)}</code></b> (${escapeHtml(p.sector)}) · <b>Score ${p.score}/99</b>`,
     `• <b>Track:</b> ${escapeHtml(p.trackLabel)}`,
-    `• <b>Metrics:</b> LTP Rs. ${p.ltp} | RS <b>${p.rsRating}</b> | BCR3 ${p.bcr3BuyPct}% | NBAR <b>${p.nbar5d}×</b> (${p.leadPersistenceDays}/5d #${p.leadBrokerId})`,
+    `• <b>Metrics:</b> LTP Rs. ${p.ltp} | RS <b>${p.rsRating}</b> | BCR3 ${p.bcr3BuyPct}% | NBAR <b>${p.nbar5d}×</b> (${p.leadPersistenceDays}/5d #${p.leadBrokerId})${churnBit}`,
     `• <b>Cost &amp; Base:</b> ${escapeHtml(vwapBit)} | ${p.isVolumeDryUp ? 'VDU Quiet Coil' : `BBW ${p.bbw20Pct}%`}${p.grahamIntrinsic ? ` | Graham Rs. ${p.grahamIntrinsic}` : ''}`,
     confText ? `• <b>Confluence:</b> ${escapeHtml(confText)}` : null,
     `• 🎯 <b>Entry:</b> Rs. ${plan.entryLow}–${plan.entryHigh} | 🚫 <b>Gap Abort:</b> &gt; Rs. ${plan.gapAbortPrice} (+4%)`,
@@ -705,9 +782,16 @@ export function formatAlphaSniperTelegramHtml(result, { mode = 'standalone' } = 
     if (!result.primaryPick) return '';
     const p = result.primaryPick;
     const plan = p.executionPlan || {};
+    const shortTrack =
+      p.track === 'GRAHAM_FORTRESS' ? 'Graham Fortress' :
+      p.track === 'POSITIONAL_FORTRESS_SM13' ? '15D SM13 Fortress' :
+      p.track === 'FORTRESS_SM13_COMBO' ? 'Graham + SM13' :
+      p.track === 'DUAL_TRACK_FORTRESS_ALPHA' ? 'Graham + Quiet Alpha' :
+      'Quiet Alpha';
+    const churnTag = p.brokerChurnPct != null ? `, Churn ${p.brokerChurnPct}%` : '';
     return [
       `🎯 <b>ALPHA SNIPER PRE-OPEN CHECK (${escapeHtml(result.asOfDate)}):</b>`,
-      `• <b>Primary:</b> <code>${escapeHtml(p.symbol)}</code> (${escapeHtml(p.track === 'GRAHAM_FORTRESS' ? 'Graham Fortress' : 'Quiet Alpha')}, Score <b>${p.score}</b>, RS ${p.rsRating})`,
+      `• <b>Primary:</b> <code>${escapeHtml(p.symbol)}</code> (${escapeHtml(shortTrack)}, Score <b>${p.score}</b>, RS ${p.rsRating}${churnTag})`,
       `• 📍 <b>Limit Entry:</b> Rs. ${plan.entryLow}–${plan.entryHigh} | 🚫 <b>ABORT if Open &gt; Rs. ${plan.gapAbortPrice} (+4%)</b>`,
       `• 🛡️ <b>T+2 Stop:</b> Rs. ${plan.slPrice} (-${plan.slPct}%) | 🎯 <b>T1:</b> Rs. ${plan.t1Price} | 🚀 <b>T2:</b> Rs. ${plan.t2Price}`,
       `──────────────────────────`,
@@ -717,12 +801,12 @@ export function formatAlphaSniperTelegramHtml(result, { mode = 'standalone' } = 
   const lines = [];
   if (mode === 'eod_headline') {
     lines.push(
-      `🎯 <b>PRIORITY 0 — DUAL-TRACK ALPHA SNIPER</b>`,
+      `🎯 <b>PRIORITY 0 — TRIPLE-TRACK ALPHA SNIPER</b>`,
       `📊 <b>Breadth:</b> ${result.breadthPct}% &gt; EMA20 · ${zsBadge}`,
     );
   } else {
     lines.push(
-      `🎯 <b>DRABYASHREE DUAL-TRACK ALPHA SNIPER</b>`,
+      `🎯 <b>DRABYASHREE TRIPLE-TRACK ALPHA SNIPER</b>`,
       `📅 <b>Session:</b> <code>${escapeHtml(result.asOfDate || 'Latest')}</code> | 📊 <b>Breadth:</b> ${result.breadthPct}% &gt; EMA20`,
       `🚦 <b>Regime:</b> ${escapeHtml(result.regimeLabel)}`,
       `${zsBadge}`,
@@ -780,9 +864,10 @@ export function formatSingleSymbolScanHtml(audit) {
     `──────────────────────────`,
     `• <b>Price &amp; Trend:</b> Rs. ${audit.ltp} (${audit.pChange >= 0 ? '+' : ''}${audit.pChange}%) · ${escapeHtml(audit.trendContext)} | RS <b>${audit.rsRating ?? '—'}</b> (MRS ${audit.mansfieldRsNepse != null ? `${audit.mansfieldRsNepse >= 0 ? '+' : ''}${audit.mansfieldRsNepse}%` : '—'})`,
     `• <b>Base &amp; Vol:</b> ${audit.isVolumeDryUp ? '✅ VDU Quiet' : 'No VDU'} | BBW ${audit.bbw20Pct ?? '—'}% | RVOL ${audit.rvol20 ?? '—'}× | RSI ${audit.rsi14 ?? '—'} | ATR ${audit.atr14Pct ?? '—'}%`,
-    `• <b>Smart Money (5D):</b> BCR3 ${audit.bcr3BuyPct ?? '—'}% | NBAR ${audit.nbar5d ?? '—'}× | Lead #${audit.leadBrokerId ?? '—'} (${audit.leadPersistenceDays}/5d) | VWAP ${audit.ltpVsVwapPct != null ? `${audit.ltpVsVwapPct >= 0 ? '+' : ''}${audit.ltpVsVwapPct}%` : '—'}`,
+    `• <b>Smart Money (5D):</b> BCR3 ${audit.bcr3BuyPct ?? '—'}% | NBAR ${audit.nbar5d ?? '—'}× | Churn ${audit.brokerChurn5dPct ?? '—'}% | Lead #${audit.leadBrokerId ?? '—'} (${audit.leadPersistenceDays}/5d) | VWAP ${audit.ltpVsVwap5dPct != null ? `${audit.ltpVsVwap5dPct >= 0 ? '+' : ''}${audit.ltpVsVwap5dPct}%` : '—'}`,
+    `• <b>Smart Money (15D SM13):</b> BCR3 ${audit.bcr3_15d ?? '—'}% | NBAR ${audit.nbar15d ?? '—'}× | Churn ${audit.brokerChurn15dPct ?? '—'}% | VWAP ${audit.ltpVsVwap15dPct != null ? `${audit.ltpVsVwap15dPct >= 0 ? '+' : ''}${audit.ltpVsVwap15dPct}%` : '—'}`,
     `• <b>Valuation &amp; Div:</b> Graham ${audit.grahamIntrinsic ? `Rs. ${audit.grahamIntrinsic}` : '—'} | EPS ${audit.eps ?? '—'} | P/E ${audit.pe ?? '—'} | Div Streak ${audit.divStreak}Y`,
-    `• <b>Track 1 (Graham Fortress):</b> ${audit.qualifiesTrack1 ? '✅ PASS' : '❌ NO'} | <b>Track 2 (Quiet Alpha):</b> ${audit.qualifiesTrack2 ? '✅ PASS' : '❌ NO'}`,
+    `• <b>T1 (Graham):</b> ${audit.qualifiesTrack1 ? '✅ PASS' : '❌ NO'} | <b>T2 (Quiet):</b> ${audit.qualifiesTrack2 ? '✅ PASS' : '❌ NO'} | <b>T3 (15D SM13):</b> ${audit.qualifiesTrack3 ? '✅ PASS' : '❌ NO'}`,
   ];
 
   if (audit.confluences?.length > 0) {
@@ -791,7 +876,7 @@ export function formatSingleSymbolScanHtml(audit) {
   if (audit.failedVetoes?.length > 0) {
     lines.push(`• 🚫 <b>Hard Vetoes Triggered:</b>\n  - ${audit.failedVetoes.map(escapeHtml).join('\n  - ')}`);
   } else {
-    lines.push(`• ✅ <b>All 8 Hard Risk Vetoes Passed</b>`);
+    lines.push(`• ✅ <b>All 9 Hard Risk Vetoes Passed (incl. Churn &lt;35%)</b>`);
   }
   if (!audit.passesInst5 && audit.inst5Reasons?.length > 0) {
     lines.push(`• ℹ️ <b>5D Smart Money Gaps:</b> ${escapeHtml(audit.inst5Reasons.join('; '))}`);

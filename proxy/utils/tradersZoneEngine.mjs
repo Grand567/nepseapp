@@ -523,13 +523,16 @@ export function computeCrossSectionalAnalytics(db) {
       }
       for (const [sym, list] of perSym.entries()) {
         let extBuyTotal = 0;
+        let churnTotal = 0;
         const netBuyers = [];
         const netSellers = [];
         const byExtBuy = [];
         for (const r of list) {
           const extBuy = Math.max(0, Number(r.buy_vol || 0) - Number(r.cross_vol || 0));
+          const extSell = Math.max(0, Number(r.sell_vol || 0) - Number(r.cross_vol || 0));
           const netVol = Number(r.buy_vol || 0) - Number(r.sell_vol || 0);
           extBuyTotal += extBuy;
+          churnTotal += Math.min(extBuy, extSell);
           byExtBuy.push({ brokerId: r.broker_id, extBuy });
           if (netVol > 0) netBuyers.push({ brokerId: r.broker_id, netVol, netAmt: Number(r.net_amt || 0) });
           else if (netVol < 0) netSellers.push({ brokerId: r.broker_id, netVol: Math.abs(netVol) });
@@ -545,6 +548,7 @@ export function computeCrossSectionalAnalytics(db) {
         brokerFlow5dMap.set(sym, {
           bcr3BuyPct: +Math.min(100, (top3ExtBuy / extBuyTotal) * 100).toFixed(1),
           nbar5d: top3NetSell > 0 ? +(top3NetBuy / top3NetSell).toFixed(2) : (top3NetBuy > 0 ? 3.0 : 1.0),
+          brokerChurn5dPct: +Math.min(100, (churnTotal / extBuyTotal) * 100).toFixed(1),
           leadBrokerId: lead.brokerId,
           leadBrokerName: getBrokerName(lead.brokerId),
           leadNetAmt5d: Math.round(lead.netAmt),
@@ -812,6 +816,7 @@ export function computeCrossSectionalAnalytics(db) {
       exCaDetectedOnLatest,
       bcr3BuyPct: bf5?.bcr3BuyPct ?? null,
       nbar5d: bf5?.nbar5d ?? null,
+      brokerChurn5dPct: bf5?.brokerChurn5dPct ?? null,
       leadBrokerId: bf5?.leadBrokerId ?? null,
       leadBrokerName: bf5?.leadBrokerName ?? null,
       leadNetAmt5d: bf5?.leadNetAmt5d ?? null,
@@ -1392,6 +1397,17 @@ export function queryPlayersChoices(db, opts = {}) {
     const extSellTotal = brokers.reduce((s, b) => s + Math.max(0, b.sell_vol - b.cross_vol), 0);
     if (extBuyTotal < 5000) continue;
 
+    // Cross-stripped broker churn %: high churn (>=35%) indicates two-way broker flipping/wash noise
+    const totalChurnVol = brokers.reduce((s, b) => {
+      const eb = Math.max(0, b.buy_vol - b.cross_vol);
+      const es = Math.max(0, b.sell_vol - b.cross_vol);
+      return s + Math.min(eb, es);
+    }, 0);
+    const brokerChurnPct = extBuyTotal > 0 ? +Math.min(100, (totalChurnVol / extBuyTotal) * 100).toFixed(1) : null;
+    const churnRisk = brokerChurnPct != null && brokerChurnPct >= 45
+      ? 'HIGH_CHURN_TRAP'
+      : (brokerChurnPct != null && brokerChurnPct >= 35 ? 'ELEVATED_CHURN' : 'CLEAN_ACCUMULATION');
+
     const sortedNetBuyers = brokers
       .map(b => ({
         brokerId: b.broker_id,
@@ -1452,6 +1468,8 @@ export function queryPlayersChoices(db, opts = {}) {
       bcr3BuyPct,
       scr3SellPct,
       nbar,
+      brokerChurnPct,
+      churnRisk,
       corneringRisk,
       playerScore,
       top3Brokers: sortedNetBuyers.slice(0, 3).map(b => ({ id: b.brokerId, name: b.brokerName, netAmt: Math.round(b.netAmt), buyDays: b.buyDays })),

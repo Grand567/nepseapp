@@ -38,7 +38,7 @@ import {
   BrokerHeatmapService, BrokerFavouritesService, MarketDepthService, PrimePickService,
 } from './services';
 import IPOList from './IPOList';
-import { useBackHandler } from '../context/NavigationContext';
+import { useBackHandler, useNavigation } from '../context/NavigationContext';
 import {
   SNIPER_KIT_SERVICE_IDS,
   getSniperFocusMode,
@@ -294,7 +294,7 @@ interface ServiceDef { id: string; name: string; icon: LucideIcon; color: string
 const ALL_SERVICES: ServiceDef[] = [
   // ── 1. Flagship Analytical Suites (15 Tools) ──
   { id: 'swing-trade-selector',       name: '🎯 Short-Term Swing Selector & Edge Validator', icon: Target,             color: 'rose',    cat: 'flagship', star: true },
-  { id: 'alpha-sniper',               name: '🎯 Dual-Track Alpha Sniper (@Drabyashreebot)', icon: Crosshair,          color: 'emerald', cat: 'flagship', star: true },
+  { id: 'alpha-sniper',               name: '🎯 Triple-Track Alpha Sniper (@Drabyashreebot)', icon: Crosshair,          color: 'emerald', cat: 'flagship', star: true },
   { id: 'master-100-profit',          name: '👑 Master Quantitative Alpha Engine',          icon: Crown,              color: 'emerald', cat: 'flagship', star: true },
   { id: 'multibagger-hunter',         name: '🎯 8-Gate Multibagger Hunter Screener',        icon: Target,             color: 'rose',    cat: 'flagship', star: true },
   { id: 'minervini-leaderboard',      name: '🏆 Minervini Stage 2 Leader Board + OAMI',     icon: Award,              color: 'purple',  cat: 'flagship', star: true },
@@ -1196,9 +1196,17 @@ interface ServicesHubProps {
   indices?: any;
   apiStatus?: string;
   userId?: string;
+  isVisible?: boolean;
   onNavigateTab?: (tab: string) => void;
   onSelectStock?: (stock: any) => void;
   onAskGuruAi?: (stock: any) => void;
+}
+
+interface ServiceHistoryEntry {
+  service: ServiceDef;
+  symbol: string;
+  brokerId: string;
+  restoreStock: any | null;
 }
 
 function SessionDateDropdown({
@@ -1379,10 +1387,12 @@ export default function ServicesHub({
   indices,
   apiStatus,
   userId,
+  isVisible = true,
   onNavigateTab,
   onSelectStock,
   onAskGuruAi,
 }: ServicesHubProps = {}) {
+  const { pushHistoryState, consumeDirectServiceJump, openStockDetail, goBack } = useNavigation();
   const [activeFilter, setActiveFilter] = useState(() => (getSniperFocusMode() ? 'sniper-kit' : 'all'));
   const [search, setSearch] = useState('');
 
@@ -1526,6 +1536,14 @@ export default function ServicesHub({
     } catch (_) {}
     return null;
   });
+  const [serviceHistory, setServiceHistory] = useState<ServiceHistoryEntry[]>([]);
+  const [isDirectJump, setIsDirectJump] = useState<boolean>(() => {
+    try {
+      return Boolean(consumeDirectServiceJump && consumeDirectServiceJump());
+    } catch (_) {
+      return false;
+    }
+  });
   const [serviceInitialSymbol, setServiceInitialSymbol] = useState<string>(() => {
     try {
       return (typeof window !== 'undefined' ? localStorage.getItem('selected_entry_exit_symbol') : '') || '';
@@ -1544,6 +1562,30 @@ export default function ServicesHub({
     return '';
   });
 
+  const selectedServiceRef = useRef<ServiceDef | null>(selectedService);
+  const serviceHistoryRef = useRef<ServiceHistoryEntry[]>(serviceHistory);
+  const isDirectJumpRef = useRef<boolean>(isDirectJump);
+  const serviceInitialSymbolRef = useRef<string>(serviceInitialSymbol);
+  const serviceInitialBrokerIdRef = useRef<string>(serviceInitialBrokerId);
+
+  useEffect(() => { selectedServiceRef.current = selectedService; }, [selectedService]);
+  useEffect(() => { serviceHistoryRef.current = serviceHistory; }, [serviceHistory]);
+  useEffect(() => { isDirectJumpRef.current = isDirectJump; }, [isDirectJump]);
+  useEffect(() => { serviceInitialSymbolRef.current = serviceInitialSymbol; }, [serviceInitialSymbol]);
+  useEffect(() => { serviceInitialBrokerIdRef.current = serviceInitialBrokerId; }, [serviceInitialBrokerId]);
+
+  const openServiceFromHub = (svc: ServiceDef) => {
+    serviceHistoryRef.current = [];
+    setServiceHistory([]);
+    isDirectJumpRef.current = false;
+    setIsDirectJump(false);
+    serviceInitialBrokerIdRef.current = '';
+    setServiceInitialBrokerId('');
+    selectedServiceRef.current = svc;
+    setSelectedService(svc);
+    scrollToTop();
+  };
+
   // Pre-warm the verified market-wide broker summary map so all child services have fresh broker data
   useEffect(() => {
     fetchMarketWideBrokerSummaryMap(1).catch(() => {});
@@ -1554,12 +1596,54 @@ export default function ServicesHub({
       const sId = e?.detail?.serviceId || (typeof window !== 'undefined' ? localStorage.getItem('open_service_id') : null);
       const sym = e?.detail?.symbol || (typeof window !== 'undefined' ? localStorage.getItem('selected_entry_exit_symbol') : '');
       const bId = e?.detail?.brokerId ?? (typeof window !== 'undefined' ? localStorage.getItem('open_service_broker_id') : '');
+      const directJumpFlag = Boolean(
+        e?.detail?.directJump ||
+        e?.detail?.fromOtherTab ||
+        (consumeDirectServiceJump && consumeDirectServiceJump())
+      );
       if (sId) {
         const found = resolveServiceDef(sId);
         if (found) {
+          const prev = selectedServiceRef.current;
+          if (e?.detail?.fromOtherTab) {
+            serviceHistoryRef.current = [];
+            setServiceHistory([]);
+            isDirectJumpRef.current = true;
+            setIsDirectJump(true);
+          } else if (prev && prev.id !== found.id) {
+            const nextHist: ServiceHistoryEntry[] = [
+              ...serviceHistoryRef.current.slice(-14),
+              {
+                service: prev,
+                symbol: serviceInitialSymbolRef.current || '',
+                brokerId: serviceInitialBrokerIdRef.current || '',
+                restoreStock: e?.detail?.restoreStock || null,
+              },
+            ];
+            serviceHistoryRef.current = nextHist;
+            setServiceHistory(nextHist);
+            if (typeof pushHistoryState === 'function') {
+              pushHistoryState(`service:${found.id}`);
+            }
+          } else if (directJumpFlag) {
+            isDirectJumpRef.current = true;
+            setIsDirectJump(true);
+          }
+
+          selectedServiceRef.current = found;
           setSelectedService(found);
-          if (sym) setServiceInitialSymbol(sym);
-          if (bId != null && String(bId).trim() !== '') setServiceInitialBrokerId(String(bId).trim());
+          if (sym) {
+            serviceInitialSymbolRef.current = sym;
+            setServiceInitialSymbol(sym);
+          }
+          if (bId != null && String(bId).trim() !== '') {
+            const cleanBid = String(bId).trim();
+            serviceInitialBrokerIdRef.current = cleanBid;
+            setServiceInitialBrokerId(cleanBid);
+          } else if (prev && prev.id !== found.id) {
+            serviceInitialBrokerIdRef.current = '';
+            setServiceInitialBrokerId('');
+          }
           try {
             localStorage.removeItem('open_service_id');
             localStorage.removeItem('open_service_broker_id');
@@ -1572,7 +1656,9 @@ export default function ServicesHub({
     const handleSetSymbol = (e: any) => {
       const sym = e?.detail?.symbol;
       if (sym && typeof sym === 'string') {
-        setServiceInitialSymbol(sym.trim().toUpperCase());
+        const cleanSym = sym.trim().toUpperCase();
+        serviceInitialSymbolRef.current = cleanSym;
+        setServiceInitialSymbol(cleanSym);
       }
     };
 
@@ -1582,16 +1668,55 @@ export default function ServicesHub({
       window.removeEventListener('open_service', handleOpenService);
       window.removeEventListener('set_entry_exit_symbol', handleSetSymbol);
     };
-  }, []);
+  }, [consumeDirectServiceJump, pushHistoryState]);
 
-  useBackHandler(() => {
-    if (selectedService) {
-      setSelectedService(null);
+  const handleServiceBack = (fromHeaderClick = false): boolean => {
+    if (!selectedServiceRef.current) return false;
+
+    if (serviceHistoryRef.current.length > 0) {
+      const nextHist = serviceHistoryRef.current.slice(0, -1);
+      const prevEntry = serviceHistoryRef.current[serviceHistoryRef.current.length - 1];
+      serviceHistoryRef.current = nextHist;
+      setServiceHistory(nextHist);
+
+      selectedServiceRef.current = prevEntry.service;
+      setSelectedService(prevEntry.service);
+      serviceInitialSymbolRef.current = prevEntry.symbol || '';
+      setServiceInitialSymbol(prevEntry.symbol || '');
+      serviceInitialBrokerIdRef.current = prevEntry.brokerId || '';
+      setServiceInitialBrokerId(prevEntry.brokerId || '');
+
+      if (prevEntry.restoreStock && typeof openStockDetail === 'function') {
+        openStockDetail(prevEntry.restoreStock);
+      }
       scrollToTop();
       return true;
     }
-    return false;
-  }, !!selectedService, 60);
+
+    if (isDirectJumpRef.current) {
+      isDirectJumpRef.current = false;
+      setIsDirectJump(false);
+      selectedServiceRef.current = null;
+      setSelectedService(null);
+      serviceInitialBrokerIdRef.current = '';
+      setServiceInitialBrokerId('');
+      if (fromHeaderClick && typeof goBack === 'function') {
+        goBack();
+        return true;
+      }
+      // Return false so NavigationContext.goBack() immediately returns to the previous tab (& modal)
+      return false;
+    }
+
+    selectedServiceRef.current = null;
+    setSelectedService(null);
+    serviceInitialBrokerIdRef.current = '';
+    setServiceInitialBrokerId('');
+    scrollToTop();
+    return true;
+  };
+
+  useBackHandler(() => handleServiceBack(false), Boolean(isVisible && selectedService), 60);
 
   useEffect(() => {
     scrollToTop();
@@ -1713,10 +1838,22 @@ export default function ServicesHub({
       <div style={{ minHeight: '100%', flex: '1 0 auto', display: 'flex', flexDirection: 'column', background: 'var(--bg-base, #0B0E14)', color: '#ffffff' }}>
         <div className="services-detail-header">
           <button
-            onClick={() => { setSelectedService(null); scrollToTop(); }}
+            onClick={() => handleServiceBack(true)}
             className="services-back-btn"
-            aria-label="Back to Services"
-            title="Back to Services"
+            aria-label={
+              serviceHistory.length > 0
+                ? `Back to ${serviceHistory[serviceHistory.length - 1].service.name}`
+                : isDirectJump
+                  ? 'Back to previous screen'
+                  : 'Back to Services'
+            }
+            title={
+              serviceHistory.length > 0
+                ? `Back to ${serviceHistory[serviceHistory.length - 1].service.name}`
+                : isDirectJump
+                  ? 'Back to previous screen'
+                  : 'Back to Services'
+            }
           >
             <ChevronLeft size={22} color="white" />
           </button>
@@ -1873,8 +2010,7 @@ export default function ServicesHub({
               if (e.key === 'Enter') {
                 if (matchingTools.length > 0) {
                   e.preventDefault();
-                  setSelectedService(matchingTools[0]);
-                  scrollToTop();
+                  openServiceFromHub(matchingTools[0]);
                   e.currentTarget.blur();
                 } else if (matchingStocks.length > 0) {
                   e.preventDefault();
@@ -1882,7 +2018,7 @@ export default function ServicesHub({
                     onSelectStock(matchingStocks[0]);
                   } else {
                     const svc = ALL_SERVICES.find((s) => s.id === 'stock-momentum');
-                    if (svc) setSelectedService(svc);
+                    if (svc) openServiceFromHub(svc);
                   }
                   e.currentTarget.blur();
                 }
@@ -1973,7 +2109,7 @@ export default function ServicesHub({
                           onSelectStock(stk);
                         } else {
                           const svc = ALL_SERVICES.find((s) => s.id === 'stock-momentum');
-                          if (svc) setSelectedService(svc);
+                          if (svc) openServiceFromHub(svc);
                         }
                       }}
                       className="services-stock-result-row"
@@ -2042,7 +2178,7 @@ export default function ServicesHub({
                   return (
                     <div
                       key={s.id}
-                      onClick={() => { setSelectedService(s); scrollToTop(); }}
+                      onClick={() => openServiceFromHub(s)}
                       className="services-graceful-card"
                     >
                       <div
@@ -2110,8 +2246,7 @@ export default function ServicesHub({
                       key={qs.id}
                       onClick={() => {
                         triggerHaptic(25);
-                        setSelectedService(qs);
-                        scrollToTop();
+                        openServiceFromHub(qs);
                       }}
                       className="services-featured-card"
                     >
@@ -2197,8 +2332,7 @@ export default function ServicesHub({
                           key={s.id}
                           onClick={() => {
                             triggerHaptic(25);
-                            setSelectedService(s);
-                            scrollToTop();
+                            openServiceFromHub(s);
                           }}
                           className="services-graceful-card"
                         >

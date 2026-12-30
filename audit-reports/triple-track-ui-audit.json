@@ -1,0 +1,47 @@
+{
+  "timestamp": "2026-12-30T14:15:22.036Z",
+  "passed": 8,
+  "failed": 0,
+  "checks": [
+    {
+      "name": "AlphaSniper renders Triple-Track + Churn <35%",
+      "pass": true,
+      "detail": "len=599"
+    },
+    {
+      "name": "AlphaSniper free of NaN/undefined",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "AlphaSniper /scan shows T1, T2, T3 (15D SM13) & Churn (5D/15D)",
+      "pass": true,
+      "detail": "GBIME Commercial Banks VETOED_RED_FLAG Rs. 295 · RS 98 · Score 75 T1 (Graham): NO T2 (Quiet): NO T3 (15D SM13): NO 5D BCR3 / NBAR: 19.6% / 1"
+    },
+    {
+      "name": "Players Choices displays Churn % column & values",
+      "pass": true,
+      "detail": "sample=Players Choices (Multi-Day Institutional Desk) 2026-12-29 Multi-session (5D/15D) top-broker net-buy persistence, cross-stripped BCR3, operator VWAP cushion & low-float cornering ri | hasChurnTd=true"
+    },
+    {
+      "name": "Players Choices free of NaN/undefined",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Custom Screener shows SM8 & SM13 low-churn presets",
+      "pass": true,
+      "detail": "sample=Custom Multi-Factor Technical Screener2026-12-29 Refresh🎛️ Rule Builder📊 Stockwise Matrix🗜️ Consolidation (NR7/BBW)📈 Volatility (ATR%/HV20)🔊 Volume ScanLow-Churn Smart Money +"
+    },
+    {
+      "name": "Zero console errors",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Zero uncaught page errors",
+      "pass": true,
+      "detail": ""
+    }
+  ]
+}

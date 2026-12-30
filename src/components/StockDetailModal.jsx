@@ -1500,7 +1500,7 @@ export default function StockDetailModal({
     ? (propSelectedDate || propSessionDate || propDate || stock?.sessionDate || stock?.businessDate || stock?.date || '')
     : (propSelectedDate && propSelectedDate !== getLatestTradingDateStr() && propSelectedDate !== 'latest' && propSelectedDate !== '' ? propSelectedDate : '');
   const initialEffectiveDate = (rawPropDate && rawPropDate > maxAllowedSessionDate) ? '' : rawPropDate;
-  const { setActiveTab: setGlobalActiveTab } = useNavigation();
+  const { activeTab: globalActiveTab, setActiveTab: setGlobalActiveTab } = useNavigation();
   const normalizeModalTab = (tabName) => {
     if (!tabName) return '';
     return tabName === 'broker' ? 'broker_analysis' : tabName;
@@ -2514,11 +2514,19 @@ export default function StockDetailModal({
   const handleOpenInEntryExitAnalyzer = useCallback(() => {
     if (!d?.symbol) return;
     const sym = String(d.symbol).toUpperCase().trim();
+    const restoreSnapshot = {
+      symbol: sym,
+      name: d?.name || sym,
+      ltp: d?.ltp,
+      pChange: d?.pChange,
+      sector: d?.sector,
+      initialTab: activeTab,
+    };
     try {
       localStorage.setItem('open_service_id', 'entry-exit-analyzer');
       localStorage.setItem('selected_entry_exit_symbol', sym);
       window.dispatchEvent(new CustomEvent('open_service', {
-        detail: { serviceId: 'entry-exit-analyzer', symbol: sym }
+        detail: { serviceId: 'entry-exit-analyzer', symbol: sym, restoreStock: restoreSnapshot }
       }));
       window.dispatchEvent(new CustomEvent('set_entry_exit_symbol', {
         detail: { symbol: sym }
@@ -2528,12 +2536,20 @@ export default function StockDetailModal({
       }));
     } catch (_) {}
     if (typeof onClose === 'function') onClose();
-    if (typeof setGlobalActiveTab === 'function') setGlobalActiveTab('entry_exit');
-  }, [d?.symbol, onClose, setGlobalActiveTab]);
+    if (typeof setGlobalActiveTab === 'function') setGlobalActiveTab('entry_exit', { restoreStock: restoreSnapshot });
+  }, [d?.symbol, d?.name, d?.ltp, d?.pChange, d?.sector, activeTab, onClose, setGlobalActiveTab]);
 
   const handleOpenInNepseAgent = useCallback(() => {
     if (!d?.symbol) return;
     const sym = String(d.symbol).toUpperCase().trim();
+    const restoreSnapshot = {
+      symbol: sym,
+      name: d?.name || sym,
+      ltp: d?.ltp,
+      pChange: d?.pChange,
+      sector: d?.sector,
+      initialTab: activeTab,
+    };
     try {
       localStorage.setItem('selected_entry_exit_symbol', sym);
       window.dispatchEvent(new CustomEvent('switch_predictor_tab', {
@@ -2541,8 +2557,8 @@ export default function StockDetailModal({
       }));
     } catch (_) {}
     if (typeof onClose === 'function') onClose();
-    if (typeof setGlobalActiveTab === 'function') setGlobalActiveTab('predictor');
-  }, [d?.symbol, onClose, setGlobalActiveTab]);
+    if (typeof setGlobalActiveTab === 'function') setGlobalActiveTab('predictor', { restoreStock: restoreSnapshot });
+  }, [d?.symbol, d?.name, d?.ltp, d?.pChange, d?.sector, activeTab, onClose, setGlobalActiveTab]);
 
   // Helper: compute performance return for N trading sessions using corporate-action-adjusted history
   const computePerformance = useCallback((sessions) => {
@@ -4691,6 +4707,16 @@ export default function StockDetailModal({
                   const brokerId = opts?.brokerId != null && String(opts.brokerId).trim() !== ''
                     ? String(opts.brokerId).trim()
                     : '';
+                  const fromOtherTab = globalActiveTab !== 'services';
+                  const targetSym = sym || d?.symbol;
+                  const restoreSnapshot = {
+                    symbol: targetSym,
+                    name: d?.name || targetSym,
+                    ltp: d?.ltp,
+                    pChange: d?.pChange,
+                    sector: d?.sector,
+                    initialTab: activeTab,
+                  };
                   try {
                     localStorage.setItem('open_service_id', serviceId);
                     if (sym) localStorage.setItem('selected_entry_exit_symbol', sym);
@@ -4698,14 +4724,23 @@ export default function StockDetailModal({
                     else localStorage.removeItem('open_service_broker_id');
                   } catch (_) {}
                   onClose?.();
-                  if (typeof setGlobalActiveTab === 'function') {
-                    setGlobalActiveTab('services');
-                  } else if (typeof window !== 'undefined' && typeof window.__setActiveTab === 'function') {
-                    window.__setActiveTab('services');
+                  if (fromOtherTab) {
+                    if (typeof setGlobalActiveTab === 'function') {
+                      setGlobalActiveTab('services', { restoreStock: restoreSnapshot, directServiceJump: true });
+                    } else if (typeof window !== 'undefined' && typeof window.__setActiveTab === 'function') {
+                      window.__setActiveTab('services', { restoreStock: restoreSnapshot, directServiceJump: true });
+                    }
                   }
                   setTimeout(() => {
                     window.dispatchEvent(new CustomEvent('open_service', {
-                      detail: { serviceId, symbol: sym, ...(brokerId ? { brokerId } : {}) }
+                      detail: {
+                        serviceId,
+                        symbol: sym,
+                        fromOtherTab,
+                        directJump: fromOtherTab,
+                        restoreStock: restoreSnapshot,
+                        ...(brokerId ? { brokerId } : {})
+                      }
                     }));
                   }, 120);
                 }}

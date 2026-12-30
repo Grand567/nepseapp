@@ -34,9 +34,32 @@ const FIELDS = [
   { key: 'eps', label: 'EPS (TTM)' },
   { key: 'bcr3BuyPct', label: 'Broker BCR3 Buy %' },
   { key: 'nbar5d', label: 'Broker NBAR (5D)' },
+  { key: 'brokerChurn5dPct', label: 'Broker Churn 5D % (<35 clean)' },
 ];
 
 const STARTER_PRESETS: Array<{ name: string; combinator: 'AND' | 'OR'; rules: FilterRule[] }> = [
+  {
+    name: 'Low-Churn Smart Money + RS Leader (SM8: Churn < 35%)',
+    combinator: 'AND',
+    rules: [
+      { id: 'r1', field: 'rsRating', op: '>=', value: 70 },
+      { id: 'r2', field: 'bcr3BuyPct', op: '>=', value: 28 },
+      { id: 'r3', field: 'nbar5d', op: '>=', value: 1.3 },
+      { id: 'r4', field: 'brokerChurn5dPct', op: '<', value: 35 },
+    ],
+  },
+  {
+    name: '15D Value Fortress (SM13 proxy: EPS≥10, P/E≤22, Churn<35%)',
+    combinator: 'AND',
+    rules: [
+      { id: 'r1', field: 'eps', op: '>=', value: 10 },
+      { id: 'r2', field: 'pe', op: '<=', value: 22 },
+      { id: 'r3', field: 'pe', op: '>', value: 0 },
+      { id: 'r4', field: 'brokerChurn5dPct', op: '<', value: 35 },
+      { id: 'r5', field: 'nbar5d', op: '>=', value: 1.25 },
+      { id: 'r6', field: 'rsi14', op: '<=', value: 70 },
+    ],
+  },
   {
     name: 'Smart Money + RS Leader (RS ≥ 70 + BCR3 ≥ 35% + NBAR ≥ 1.3)',
     combinator: 'AND',
@@ -155,6 +178,7 @@ export default function CustomTechnicalScreener({ initialMode = 'screener', stoc
         avgTurnover20: m.avgTurnover20 ?? s.turnover ?? 0,
         bcr3BuyPct: m.bcr3BuyPct ?? null,
         nbar5d: m.nbar5d ?? null,
+        brokerChurn5dPct: m.brokerChurn5dPct ?? null,
         leadBrokerId: m.leadBrokerId ?? null,
         leadBrokerName: m.leadBrokerName ?? null,
       });
