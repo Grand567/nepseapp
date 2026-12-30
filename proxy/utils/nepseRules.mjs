@@ -45,22 +45,34 @@ export const NEPSE_RULES = Object.freeze({
 // Backwards-compatible named exports
 export const NEPSE_CIRCUIT_BAND_PCT = NEPSE_RULES.DAILY_CIRCUIT_LIMIT_PCT;
 export const NEPSE_CIRCUIT_PCT = NEPSE_RULES.DAILY_CIRCUIT_LIMIT_PCT;
+export const NEPSE_CIRCUIT_SHIFT_DATE = '2026-04-20';
 export const PRE_OPEN_LIMIT_PCT = NEPSE_RULES.PRE_OPEN_LIMIT_PCT;
 export const INDEX_CIRCUIT_LEVEL_1_PCT = NEPSE_RULES.INDEX_CIRCUIT_LEVEL_1_PCT;
 export const INDEX_CIRCUIT_LEVEL_2_PCT = NEPSE_RULES.INDEX_CIRCUIT_LEVEL_2_PCT;
 
 /**
+ * Resolves the statutory daily circuit band: ±10% prior to April 20, 2026; ±15% from April 20, 2026 onward.
+ */
+function resolveEffectiveCircuitPct(circuitPct, tradeDate = null) {
+  if (circuitPct != null && Number.isFinite(Number(circuitPct))) return Number(circuitPct);
+  if (tradeDate && String(tradeDate).slice(0, 10) < NEPSE_CIRCUIT_SHIFT_DATE) return 10.0;
+  return NEPSE_RULES.DAILY_CIRCUIT_LIMIT_PCT;
+}
+
+/**
  * Calculates absolute floor and ceiling bounded strictly by the daily circuit limit.
  * @param {number} prevClose
- * @param {number} [circuitPct=15.0]
+ * @param {number|undefined} [circuitPct] - Defaults to 10% for tradeDate < '2026-04-20', else 15%
+ * @param {string|null} [tradeDate=null] - Optional YYYY-MM-DD session date for regime-aware limits
  * @returns {{ floor: number|null, ceiling: number|null, circuitPct: number }}
  */
-export function getCircuitLimits(prevClose, circuitPct = NEPSE_RULES.DAILY_CIRCUIT_LIMIT_PCT) {
+export function getCircuitLimits(prevClose, circuitPct = undefined, tradeDate = null) {
+  const effectivePct = resolveEffectiveCircuitPct(circuitPct, tradeDate);
   const p = Number(prevClose);
-  if (!p || p <= 0) return { floor: null, ceiling: null, circuitPct };
-  const ceiling = +(p * (1 + circuitPct / 100)).toFixed(1);
-  const floor = +(p * (1 - circuitPct / 100)).toFixed(1);
-  return { floor, ceiling, circuitPct };
+  if (!p || p <= 0) return { floor: null, ceiling: null, circuitPct: effectivePct };
+  const ceiling = +(p * (1 + effectivePct / 100)).toFixed(1);
+  const floor = +(p * (1 - effectivePct / 100)).toFixed(1);
+  return { floor, ceiling, circuitPct: effectivePct };
 }
 
 /**
@@ -116,23 +128,27 @@ export function clampReturnIntervalToCircuit(lowerPct, upperPct, circuitPct = NE
  * @param {number} ltp
  * @param {number} prevClose
  * @param {number|null} [pChange=null]
- * @returns {{ isLocked: boolean, isCeilingLocked: boolean, isFloorLocked: boolean, isNearCircuit: boolean }}
+ * @param {string|null} [tradeDate=null] - Optional YYYY-MM-DD session date for regime-aware limits
+ * @returns {{ isLocked: boolean, isCeilingLocked: boolean, isFloorLocked: boolean, isNearCircuit: boolean, circuitPct: number }}
  */
-export function checkCircuitStatus(ltp, prevClose, pChange = null) {
+export function checkCircuitStatus(ltp, prevClose, pChange = null, tradeDate = null) {
   const p = Number(ltp) || 0;
   const prev = Number(prevClose) || p;
   const chg = pChange !== null ? Number(pChange) : (prev > 0 ? ((p - prev) / prev) * 100 : 0);
-  const { floor, ceiling } = getCircuitLimits(prev);
+  const { floor, ceiling, circuitPct } = getCircuitLimits(prev, undefined, tradeDate);
+  const lockedThreshold = circuitPct <= 10.0 ? 9.8 : NEPSE_RULES.CIRCUIT_LOCKED_THRESHOLD_PCT;
+  const nearThreshold = circuitPct <= 10.0 ? 8.5 : NEPSE_RULES.CIRCUIT_NEAR_THRESHOLD_PCT;
 
-  const isCeilingLocked = chg >= NEPSE_RULES.CIRCUIT_LOCKED_THRESHOLD_PCT || (ceiling !== null && p >= ceiling);
-  const isFloorLocked = chg <= -NEPSE_RULES.CIRCUIT_LOCKED_THRESHOLD_PCT || (floor !== null && p <= floor);
-  const isNearCircuit = Math.abs(chg) >= NEPSE_RULES.CIRCUIT_NEAR_THRESHOLD_PCT;
+  const isCeilingLocked = chg >= lockedThreshold || (ceiling !== null && p >= ceiling);
+  const isFloorLocked = chg <= -lockedThreshold || (floor !== null && p <= floor);
+  const isNearCircuit = Math.abs(chg) >= nearThreshold;
 
   return {
     isLocked: isCeilingLocked || isFloorLocked,
     isCeilingLocked,
     isFloorLocked,
-    isNearCircuit
+    isNearCircuit,
+    circuitPct
   };
 }
 

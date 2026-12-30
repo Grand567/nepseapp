@@ -1227,6 +1227,38 @@ function BrokerSmartMoneyCardInner({
         </div>
       </div>
 
+      {/* 3b. CORNERED-FLOAT + 20% MONTHLY RALLY DUMP-RISK WARNING */}
+      {rawPayload?.corneredFloatRisk && rawPayload.corneredFloatRisk.tier !== 'UNKNOWN_FLOAT' && rawPayload.corneredFloatRisk.tier !== 'NORMAL' && (
+        <div
+          className={`rounded-xl border px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
+            rawPayload.corneredFloatRisk.isHighDumpRisk
+              ? 'bg-rose-950/35 border-rose-500/45 text-rose-200'
+              : rawPayload.corneredFloatRisk.tier === 'ELEVATED_CONCENTRATION'
+              ? 'bg-amber-950/30 border-amber-500/40 text-amber-200'
+              : 'bg-emerald-950/25 border-emerald-500/35 text-emerald-200'
+          }`}
+        >
+          <div className="space-y-0.5">
+            <div className="font-bold">
+              {rawPayload.corneredFloatRisk.isHighDumpRisk
+                ? '🚨 Cornered-Float Dump Risk (≥16% Float + ≥20% Monthly Run-Up)'
+                : rawPayload.corneredFloatRisk.tier === 'ELEVATED_CONCENTRATION'
+                ? '⚠️ Elevated Free-Float Concentration'
+                : '🟢 Quiet Free-Float Accumulation (Flat Price)'}
+            </div>
+            {rawPayload.corneredFloatRisk.warning && (
+              <div className="text-[11px] opacity-90">{rawPayload.corneredFloatRisk.warning}</div>
+            )}
+          </div>
+          <span className="font-mono text-[11px] opacity-90 whitespace-nowrap">
+            Float Held: {rawPayload.corneredFloatRisk.topBrokerFloatPct ?? '—'}%
+            {rawPayload.corneredFloatRisk.monthlyReturnPct != null
+              ? ` • 1M: ${rawPayload.corneredFloatRisk.monthlyReturnPct >= 0 ? '+' : ''}${rawPayload.corneredFloatRisk.monthlyReturnPct}%`
+              : ''}
+          </span>
+        </div>
+      )}
+
       {/* 4. SPLIT VIEW: TOP 5 ACCUMULATORS VS TOP 5 DISTRIBUTORS */}
       {loading ? (
         <div className="py-12 text-center text-xs text-slate-400 animate-pulse">
@@ -1362,6 +1394,19 @@ function BrokerSmartMoneyCardInner({
           </div>
         </div>
       )}
+
+      {/* 5. FLOORSHEET INTERPRETATION CAVEATS */}
+      <div className="rounded-xl border border-slate-800/80 bg-slate-950/50 px-3.5 py-2 text-[11px] text-slate-400 space-y-0.5">
+        {(Array.isArray(rawPayload?.floorsheetCaveats) && rawPayload.floorsheetCaveats.length > 0
+          ? rawPayload.floorsheetCaveats
+          : [
+              'BO-to-BO off-market transfers do not appear on the public NEPSE floorsheet.',
+              'A single broker ID aggregates hundreds of distinct retail and institutional client accounts.',
+            ]
+        ).map((caveat: string, idx: number) => (
+          <div key={`cav-${idx}`}>• {caveat}</div>
+        ))}
+      </div>
     </div>
   );
 }

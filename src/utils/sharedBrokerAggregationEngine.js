@@ -442,6 +442,101 @@ export function isOddLotContract(t) {
   return (qty > 0 && qty < 10) || board.includes('ODD');
 }
 
+/**
+ * Evaluates NEPSE "Cornered Float + 20% Monthly Run-Up" dump risk (MacroLens NP framework).
+ * Distinguishes quiet accumulation on flat prices from post-markup cornered-float distribution hazard.
+ */
+export function evaluateCorneredFloatRisk({
+  top3NetBuyQty = 0,
+  freeFloatShares = null,
+  topBrokerFloatPct = null,
+  monthlyReturnPct = null,
+} = {}) {
+  const explicitPct = (topBrokerFloatPct === null || topBrokerFloatPct === undefined || topBrokerFloatPct === '')
+    ? NaN
+    : Number(topBrokerFloatPct);
+  const floatNum = (freeFloatShares === null || freeFloatShares === undefined || freeFloatShares === '')
+    ? NaN
+    : Number(freeFloatShares);
+  const derivedPct = Number.isFinite(explicitPct) && explicitPct >= 0
+    ? +explicitPct.toFixed(2)
+    : (Number.isFinite(floatNum) && floatNum > 0
+      ? +((Math.max(0, Number(top3NetBuyQty) || 0) / floatNum) * 100).toFixed(2)
+      : null);
+
+  const mRetRaw = monthlyReturnPct === null || monthlyReturnPct === undefined || monthlyReturnPct === ''
+    ? NaN
+    : Number(monthlyReturnPct);
+  const mRet = Number.isFinite(mRetRaw) ? +mRetRaw.toFixed(2) : null;
+
+  if (derivedPct === null) {
+    return {
+      tier: 'UNKNOWN_FLOAT',
+      isHighDumpRisk: false,
+      topBrokerFloatPct: null,
+      monthlyReturnPct: mRet,
+      historicalDropRatePct: null,
+      warning: null,
+    };
+  }
+
+  if (derivedPct >= 16 && mRet !== null && mRet >= 20) {
+    return {
+      tier: 'HIGH_DUMP_RISK',
+      isHighDumpRisk: true,
+      topBrokerFloatPct: derivedPct,
+      monthlyReturnPct: mRet,
+      historicalDropRatePct: 50.0,
+      warning: `Cornered-float warning: top brokers hold ~${derivedPct}% of free float after a +${mRet}% monthly move (high historical 25%+ pullback risk). Avoid chasing.`,
+    };
+  }
+
+  if (derivedPct >= 16 && (mRet === null || mRet < 5)) {
+    return {
+      tier: 'QUIET_ACCUMULATION',
+      isHighDumpRisk: false,
+      topBrokerFloatPct: derivedPct,
+      monthlyReturnPct: mRet,
+      historicalDropRatePct: mRet !== null ? 6.2 : null,
+      warning: null,
+    };
+  }
+
+  if (derivedPct >= 16) {
+    return {
+      tier: 'ELEVATED_CONCENTRATION',
+      isHighDumpRisk: false,
+      topBrokerFloatPct: derivedPct,
+      monthlyReturnPct: mRet,
+      historicalDropRatePct: 24.3,
+      warning: `Top brokers hold ~${derivedPct}% of free float. Monitor for distribution if price extends >= +20% in a month.`,
+    };
+  }
+
+  return {
+    tier: 'NORMAL',
+    isHighDumpRisk: false,
+    topBrokerFloatPct: derivedPct,
+    monthlyReturnPct: mRet,
+    historicalDropRatePct: 4.5,
+    warning: null,
+  };
+}
+
+/**
+ * Standard NEPSE floorsheet interpretation caveats (always surfaced to prevent false cornering reads).
+ */
+export function buildFloorsheetCaveats({ oddLotTradesCount = 0, excludeOddLot = false } = {}) {
+  const caveats = [
+    'BO-to-BO off-market transfers do not appear on the public NEPSE floorsheet.',
+    'A single broker ID aggregates hundreds of distinct retail and institutional client accounts.',
+  ];
+  if (oddLotTradesCount > 0 && !excludeOddLot) {
+    caveats.push(`${oddLotTradesCount} odd-lot trade(s) are included in raw totals; verify volume excludes odd-lot noise.`);
+  }
+  return caveats;
+}
+
 export function aggregateBrokerMicrostructure(params = {}) {
   const p = params || {};
   const normSym = String(p.symbol || p.targetSymbol || '').toUpperCase().trim();
@@ -1109,6 +1204,17 @@ export function aggregateBrokerMicrostructure(params = {}) {
   const top3GrossBuy = sortedBuyers.slice(0, 3).reduce((sum, b) => sum + b.buyVol, 0);
   const netAbsorptionRatio = top3GrossBuy > 0 ? Number((top3NetBuy / top3GrossBuy).toFixed(2)) : 1.0;
 
+  const corneredFloatRisk = evaluateCorneredFloatRisk({
+    top3NetBuyQty: top3NetBuy,
+    freeFloatShares: p.freeFloatShares ?? p.publicFloatShares ?? stockSummary?.freeFloatShares ?? stockSummary?.publicFloatShares ?? null,
+    topBrokerFloatPct: p.topBrokerFloatPct ?? stockSummary?.topBrokerFloatPct ?? null,
+    monthlyReturnPct: p.monthlyReturnPct ?? stockSummary?.monthlyReturnPct ?? stockSummary?.ret30dPct ?? stockSummary?.change1M ?? null,
+  });
+  const floorsheetCaveats = buildFloorsheetCaveats({
+    oddLotTradesCount,
+    excludeOddLot: Boolean(p.excludeOddLot),
+  });
+
   const distinctTradeDates = new Set(
     rawTrades.map(t => t.tradeDate || t.trade_date || t.date).filter(Boolean)
   );
@@ -1176,6 +1282,8 @@ export function aggregateBrokerMicrostructure(params = {}) {
     smartMoneyScore,
     orderFlowVeto,
     isVetoed: Boolean(orderFlowVeto?.isVetoed),
+    corneredFloatRisk,
+    floorsheetCaveats,
     operatorOffloadWarning: typeof operatorOffloadWarning !== 'undefined' ? operatorOffloadWarning : null,
     isOperatorOffloading: typeof operatorOffloadWarning !== 'undefined' ? Boolean(operatorOffloadWarning?.isOffloading) : false,
     vetoReason: orderFlowVeto?.reason || null,
