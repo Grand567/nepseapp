@@ -302,30 +302,42 @@ describe('Dual-Tier Unbiased Engine & Flowchart v3.0 Bug Fixes', () => {
     assert.ok(!notifierSrc.includes('88.7% Floor-Turn'), 'Must remove misleading 88.7% Floor-Turn string');
     assert.ok(notifierSrc.includes('/sniper'), 'Telegram bot must expose /sniper command');
 
-    // Express router includes /radar/dual-tier and returns valid payload
-    const dtLayer = radarRouter.stack.find((l) => l.route && Array.isArray(l.route.path) && l.route.path.includes('/radar/dual-tier'));
-    assert.ok(dtLayer, 'radarRoutes must expose /radar/dual-tier');
-    const dtHandler = dtLayer.route.stack[0].handle;
-    let dtStatus = 200;
-    let dtPayload = null;
-    await dtHandler(
-      { query: { maxPrice: '650', minTurnover: '2500000' } },
-      { headers: {}, set(k, v) { this.headers[k] = v; }, status(c) { dtStatus = c; return this; }, json(b) { dtPayload = b; return this; } }
-    );
-    assert.equal(dtStatus, 200);
-    assert.equal(dtPayload?.success, true);
-    assert.ok(Array.isArray(dtPayload?.candidates), '/radar/dual-tier must return candidates array');
+    // Express router includes /radar/dual-tier and returns valid payload (Pro via admin key)
+    const origAdminKey = process.env.ADMIN_API_KEY;
+    const testAdminKey = 'dual_tier_test_admin_key_2026';
+    process.env.ADMIN_API_KEY = testAdminKey;
+    try {
+      const dtLayer = radarRouter.stack.find((l) => l.route && Array.isArray(l.route.path) && l.route.path.includes('/radar/dual-tier'));
+      assert.ok(dtLayer, 'radarRoutes must expose /radar/dual-tier');
+      let dtStatus = 200;
+      let dtPayload = null;
+      const dtReq = { query: { maxPrice: '650', minTurnover: '2500000' }, headers: { 'x-admin-key': testAdminKey } };
+      const dtRes = { headers: {}, set(k, v) { this.headers[k] = v; }, setHeader(k, v) { this.headers[k] = v; }, status(c) { dtStatus = c; return this; }, json(b) { dtPayload = b; return this; } };
+      for (const layer of dtLayer.route.stack) {
+        let nextCalled = false;
+        await layer.handle(dtReq, dtRes, () => { nextCalled = true; });
+        if (!nextCalled) break;
+      }
+      assert.equal(dtStatus, 200);
+      assert.equal(dtPayload?.success, true);
+      assert.ok(Array.isArray(dtPayload?.candidates), '/radar/dual-tier must return candidates array');
 
-    const v3Layer = radarRouter.stack.find((l) => l.route && Array.isArray(l.route.path) && l.route.path.includes('/radar/flowchart-v3'));
-    assert.ok(v3Layer, 'radarRoutes must expose /radar/flowchart-v3');
-    const v3Handler = v3Layer.route.stack[0].handle;
-    let v3Payload = null;
-    await v3Handler(
-      { query: { maxPrice: '500' } },
-      { headers: {}, set(k, v) { this.headers[k] = v; }, status() { return this; }, json(b) { v3Payload = b; return this; } }
-    );
-    assert.equal(v3Payload?.success, true);
-    assert.ok(v3Payload?.dualTier && Array.isArray(v3Payload.dualTier.candidates), '/radar/flowchart-v3 must embed dualTier payload');
+      const v3Layer = radarRouter.stack.find((l) => l.route && Array.isArray(l.route.path) && l.route.path.includes('/radar/flowchart-v3'));
+      assert.ok(v3Layer, 'radarRoutes must expose /radar/flowchart-v3');
+      let v3Payload = null;
+      const v3Req = { query: { maxPrice: '500' }, headers: { 'x-admin-key': testAdminKey } };
+      const v3Res = { headers: {}, set(k, v) { this.headers[k] = v; }, setHeader(k, v) { this.headers[k] = v; }, status() { return this; }, json(b) { v3Payload = b; return this; } };
+      for (const layer of v3Layer.route.stack) {
+        let nextCalled = false;
+        await layer.handle(v3Req, v3Res, () => { nextCalled = true; });
+        if (!nextCalled) break;
+      }
+      assert.equal(v3Payload?.success, true);
+      assert.ok(v3Payload?.dualTier && Array.isArray(v3Payload.dualTier.candidates), '/radar/flowchart-v3 must embed dualTier payload');
+    } finally {
+      if (origAdminKey !== undefined) process.env.ADMIN_API_KEY = origAdminKey;
+      else delete process.env.ADMIN_API_KEY;
+    }
 
     // UI component reads dualTier without direct DB access
     const panelSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'swing', 'FlowchartV3Panel.tsx'), 'utf8');

@@ -18,6 +18,7 @@ import { fileURLToPath } from 'url';
 import { isPureNepseEquity } from '../../src/utils/nepseEquityFilter.js';
 import { NEPSE_UNIVERSE } from '../../src/data/nepseUniverse.js';
 import { latestTradingSession } from '../../src/utils/nepseCalendar.js';
+import { getDistinctTradeDatesFast } from './sqliteFastQueries.mjs';
 import { syncNepseIndexSeries } from './nepseIndexSync.mjs';
 import { evaluateFundamentalFreshness, evaluateFundamentalHealthGate, fetchDeepCompanyQuarterlyReport, upsertQuarterlyHistoryRow } from './liveFundamentalsFetcher.mjs';
 import { calculateNepseNetReturn } from '../db/signalTrackerStore.js';
@@ -112,10 +113,12 @@ export function computeCanonicalSessionBreadth(db, targetDate = null) {
       if (sumCols.has('is_quarantined')) summaryFilter += ` AND COALESCE(is_quarantined, 0) = 0`;
     } catch (_) {}
 
-    const dateRows = targetDate
-      ? db.prepare(`SELECT DISTINCT trade_date FROM daily_stock_summary WHERE trade_date <= ? ${summaryFilter} ORDER BY trade_date DESC LIMIT 3`).all(String(targetDate).slice(0, 10))
-      : db.prepare(`SELECT DISTINCT trade_date FROM daily_stock_summary WHERE 1=1 ${summaryFilter} ORDER BY trade_date DESC LIMIT 3`).all();
-    const dates = dateRows.map((r) => String(r.trade_date).slice(0, 10));
+    const dates = getDistinctTradeDatesFast(db, 'daily_stock_summary', {
+      limit: 3,
+      maxDate: targetDate ? String(targetDate).slice(0, 10) : undefined,
+      nonQuarantined: summaryFilter.includes('is_quarantined'),
+      excludePartialSessions: summaryFilter.includes('PARTIAL_SESSION'),
+    }).map((d) => String(d).slice(0, 10));
     if (dates.length < 2) return null;
 
     const dToday = dates[0];
@@ -218,14 +221,11 @@ export function scanLowCapUnder2000Candidates({
     if (brkCols.has('is_quarantined')) brokerFilter += ` AND COALESCE(is_quarantined, 0) = 0`;
   } catch (_) {}
 
-  const dateRows = db.prepare(`
-    SELECT DISTINCT trade_date
-    FROM daily_stock_summary
-    WHERE 1=1 ${summaryFilter}
-    ORDER BY trade_date DESC
-    LIMIT 65
-  `).all();
-  const datesDesc = dateRows.map((r) => String(r.trade_date).slice(0, 10));
+  const datesDesc = getDistinctTradeDatesFast(db, 'daily_stock_summary', {
+    limit: 65,
+    nonQuarantined: summaryFilter.includes('is_quarantined'),
+    excludePartialSessions: summaryFilter.includes('PARTIAL_SESSION'),
+  }).map((d) => String(d).slice(0, 10));
   if (datesDesc.length < 52) return { success: false, candidates: [], error: 'insufficient_history' };
 
   const effectiveDate = targetDate && datesDesc.includes(targetDate) ? targetDate : datesDesc[0];
@@ -701,12 +701,12 @@ export function computeNepseBounceRadar({
       if (sumCols.has('is_quarantined')) summaryFilter += ` AND COALESCE(is_quarantined, 0) = 0`;
 
       const cleanTarget = targetDate ? String(targetDate).slice(0, 10) : last.date;
-      const dRows = db.prepare(`
-        SELECT DISTINCT trade_date FROM daily_stock_summary
-        WHERE trade_date <= ? ${summaryFilter}
-        ORDER BY trade_date DESC LIMIT 36
-      `).all(cleanTarget);
-      const dates = dRows.map((r) => String(r.trade_date).slice(0, 10)).reverse();
+      const dates = getDistinctTradeDatesFast(db, 'daily_stock_summary', {
+        limit: 36,
+        maxDate: cleanTarget,
+        nonQuarantined: summaryFilter.includes('is_quarantined'),
+        excludePartialSessions: summaryFilter.includes('PARTIAL_SESSION'),
+      }).map((d) => String(d).slice(0, 10)).reverse();
       if (dates.length >= 2) {
         const ph = dates.map(() => '?').join(',');
         const rows = db.prepare(`
@@ -1112,14 +1112,11 @@ export function scanSixStageTier1Candidates({
     if (brkCols.has('is_quarantined')) brokerFilter += ` AND COALESCE(is_quarantined, 0) = 0`;
   } catch (_) {}
 
-  const dateRows = db.prepare(`
-    SELECT DISTINCT trade_date
-    FROM daily_stock_summary
-    WHERE 1=1 ${summaryFilter}
-    ORDER BY trade_date DESC
-    LIMIT 30
-  `).all();
-  const datesDesc = dateRows.map((r) => String(r.trade_date).slice(0, 10));
+  const datesDesc = getDistinctTradeDatesFast(db, 'daily_stock_summary', {
+    limit: 30,
+    nonQuarantined: summaryFilter.includes('is_quarantined'),
+    excludePartialSessions: summaryFilter.includes('PARTIAL_SESSION'),
+  }).map((d) => String(d).slice(0, 10));
   if (datesDesc.length < 15) {
     return { success: false, candidates: [], error: 'insufficient_history' };
   }

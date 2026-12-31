@@ -1,4 +1,7 @@
 // tests/aiBatchTelegramUnauthorizedLoopGuard.test.mjs
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import { 
   pollIncomingTelegramCommands, 
   sendTelegramMessage, 
@@ -23,6 +26,12 @@ const ok = (condition, message) => {
 console.log('▶ [SUITE] aiBatchTelegramUnauthorizedLoopGuard.test.mjs\n');
 
 const dummyBadToken = '9999999999:AAFakeTokenForTestOnly9999999999';
+const origTgDataDir = process.env.NEPSE_TELEGRAM_DATA_DIR;
+const origLive = process.env.TEST_LIVE_TELEGRAM;
+const origBotToken = process.env.TELEGRAM_BOT_TOKEN;
+const origChatId = process.env.TELEGRAM_CHAT_ID;
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nepse-tg-loopguard-'));
+process.env.NEPSE_TELEGRAM_DATA_DIR = tmpDir;
 
 try {
   console.log('[TEST 1] Initial Clean State');
@@ -99,11 +108,16 @@ try {
   saveTelegramConfig({ botToken: '123456:NewTokenTest', chatId: '123456', enabled: true, isTestServer: false });
   ok(isTelegramTokenInvalid() === false, 'Updating telegram config resets isTokenInvalid flag to allow clean recovery');
 
-  // Clean up test artifacts and environment (keeping enabled: true as default)
-  saveTelegramConfig({ botToken: '', chatId: '', enabled: true, isTestServer: false });
-  delete process.env.TEST_LIVE_TELEGRAM;
-  delete process.env.TELEGRAM_BOT_TOKEN;
-  delete process.env.TELEGRAM_CHAT_ID;
+  // Clean up test artifacts and environment
+  if (origLive !== undefined) process.env.TEST_LIVE_TELEGRAM = origLive;
+  else delete process.env.TEST_LIVE_TELEGRAM;
+  if (origBotToken !== undefined) process.env.TELEGRAM_BOT_TOKEN = origBotToken;
+  else delete process.env.TELEGRAM_BOT_TOKEN;
+  if (origChatId !== undefined) process.env.TELEGRAM_CHAT_ID = origChatId;
+  else delete process.env.TELEGRAM_CHAT_ID;
+  if (origTgDataDir !== undefined) process.env.NEPSE_TELEGRAM_DATA_DIR = origTgDataDir;
+  else delete process.env.NEPSE_TELEGRAM_DATA_DIR;
+  try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) {}
 
   console.log(`\n======================================================`);
   console.log(` RESULTS: ${pass} PASSED, ${fail} FAILED`);
@@ -111,6 +125,9 @@ try {
 
   if (fail > 0) process.exit(1);
 } catch (err) {
+  if (origTgDataDir !== undefined) process.env.NEPSE_TELEGRAM_DATA_DIR = origTgDataDir;
+  else delete process.env.NEPSE_TELEGRAM_DATA_DIR;
+  try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) {}
   console.error('Fatal test error:', err);
   process.exit(1);
 }

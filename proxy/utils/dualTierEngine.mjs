@@ -17,6 +17,7 @@
  */
 
 import { calculateATR as calculateWilderATR } from '../../src/utils/indicators.js';
+import { getDistinctTradeDatesFast } from './sqliteFastQueries.mjs';
 
 export const TIER1_SNIPER_METRICS = Object.freeze({
   winRatePct: 87.5,
@@ -808,10 +809,11 @@ export function evaluateDualTierCandidate(
 
   let marketDates = Array.isArray(preloadedMarketDates) ? preloadedMarketDates : null;
   if (!marketDates) {
-    const marketDatesSql = targetDate
-      ? `SELECT DISTINCT trade_date FROM daily_broker_ledger WHERE trade_date <= ?${brokerFilter} ORDER BY trade_date DESC LIMIT 15`
-      : `SELECT DISTINCT trade_date FROM daily_broker_ledger WHERE 1=1${brokerFilter} ORDER BY trade_date DESC LIMIT 15`;
-    marketDates = db.prepare(marketDatesSql).all(...(targetDate ? [effectiveDate] : [])).map((r) => r.trade_date);
+    marketDates = getDistinctTradeDatesFast(db, 'daily_broker_ledger', {
+      limit: 15,
+      maxDate: targetDate ? effectiveDate : undefined,
+      nonQuarantined: brokerFilter.includes('is_quarantined'),
+    });
   }
   if (marketDates.length < 5) {
     return { qualified: false, symbol: sym, vetoCode: 'NO_BROKER_LEDGER', failReason: 'Insufficient broker ledger history' };
@@ -1033,12 +1035,11 @@ export function scanDualTierCandidates({
   const effectiveDate = targetDate || regimeInfo.asOfDate;
   const { settledSummaryFilter, brokerFilter } = getSchemaFilterClauses(db);
   const preloadedMarketDates = effectiveDate
-    ? db
-        .prepare(
-          `SELECT DISTINCT trade_date FROM daily_broker_ledger WHERE trade_date <= ?${brokerFilter} ORDER BY trade_date DESC LIMIT 15`
-        )
-        .all(effectiveDate)
-        .map((r) => r.trade_date)
+    ? getDistinctTradeDatesFast(db, 'daily_broker_ledger', {
+        limit: 15,
+        maxDate: effectiveDate,
+        nonQuarantined: brokerFilter.includes('is_quarantined'),
+      })
     : [];
   const symbols = effectiveDate
     ? db

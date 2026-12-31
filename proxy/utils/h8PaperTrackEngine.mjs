@@ -19,6 +19,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { isPureNepseEquity } from '../../src/utils/nepseEquityFilter.js';
 import { getEmpiricalDotsSnapshotWithFallback } from './empiricalDotsService.mjs';
+import { getDistinctTradeDatesFast } from './sqliteFastQueries.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -113,12 +114,8 @@ export function evaluateH8PaperCandidates(db, { dotSnapshot = null } = {}) {
   const snap = dotSnapshot || getEmpiricalDotsSnapshotWithFallback({ db, forceRefresh: false });
   const fastGate = snap?.fastGate || { exposure: 0.5, regime: 'NEUTRAL' };
 
-  const dateRows = db.prepare(`
-    SELECT DISTINCT trade_date FROM daily_stock_summary
-    WHERE COALESCE(is_quarantined, 0) = 0 AND close_price > 0
-    ORDER BY trade_date DESC LIMIT 70
-  `).all();
-  const datesDesc = dateRows.map((r) => String(r.trade_date).slice(0, 10));
+  const datesDesc = getDistinctTradeDatesFast(db, 'daily_stock_summary', { limit: 70, nonQuarantined: true })
+    .map((d) => String(d).slice(0, 10));
   const asOfDate = snap?.asOfDate || datesDesc[0] || null;
   if (!asOfDate || datesDesc.length < 5) {
     return { asOfDate, fastGate, h8Candidates: [], h3Candidates: [], quotesBySym: {} };

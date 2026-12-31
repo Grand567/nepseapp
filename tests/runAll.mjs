@@ -92,7 +92,7 @@ const testFiles = [
 ];
 
 console.log('====================================================');
-console.log(' RUNNING FULL NEPSE SUITE VERIFICATION (38 SUITES)  ');
+console.log(` RUNNING FULL NEPSE SUITE VERIFICATION (${testFiles.length} SUITES) `);
 console.log('====================================================\n');
 
 let totalFailures = 0;

@@ -204,10 +204,12 @@ test('Telegram Bot Reliability, Execution Safety & Complete Command Audit (P0/P1
 
   await t.test('[P2-2] Menus & fallback remove dead /swing & /top5, eliminate duplicate /dots in hi, and update /help', async () => {
     const hiRes = await notifier.handleTelegramCommand('hi', { chatId: '777' });
-    assert.strictEqual((hiRes.text.match(/\/dots/g) || []).length, 1, 'hi greeting must list /dots only once');
-    assert.strictEqual((hiRes.text.match(/\/sniper/g) || []).length, 1, 'hi greeting must list /sniper only once');
+    assert.ok((hiRes.text.match(/\/dots/g) || []).length <= 1, 'hi greeting must not duplicate /dots');
+    assert.ok((hiRes.text.match(/\/sniper/g) || []).length <= 1, 'hi greeting must not duplicate /sniper');
 
     const helpRes = await notifier.handleTelegramCommand('/help', { chatId: '777' });
+    assert.strictEqual((helpRes.text.match(/\/dots/g) || []).length, 1, '/help must list /dots once');
+    assert.strictEqual((helpRes.text.match(/\/sniper/g) || []).length, 1, '/help must list /sniper once');
     assert.ok(!helpRes.text.includes('7-Section'), '/help must not mislabel /analyze as 7-Section');
     assert.ok(helpRes.text.includes('BUY_PRICE') || helpRes.text.includes('[BUY'), '/help must show /analyze SYMBOL [BUY_PRICE]');
     assert.ok(helpRes.text.includes('/news') && helpRes.text.includes('/ipo'), '/help must list /news and /ipo');

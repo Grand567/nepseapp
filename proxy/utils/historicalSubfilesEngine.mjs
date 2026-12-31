@@ -22,6 +22,7 @@ import { fileURLToPath } from 'url';
 import Database from 'better-sqlite3';
 import { getNepaliDate } from '../../src/utils/bikramSambat.js';
 import { getIsoDateInNPT, isNepseTradingDay, NEPSE_PUBLIC_HOLIDAYS } from '../../src/utils/nepseCalendar.js';
+import { getDistinctTradeDatesFast } from './sqliteFastQueries.mjs';
 import { auditMultiSessionTrapRisk } from '../telegramNotifier.mjs';
 import { auditAntiDematDumpGuard } from '../db/ledgerStore.js';
 import { calculateATR as calculateWilderATR, calculateRSI as calculateWilderRSI } from '../../src/utils/indicators.js';
@@ -151,30 +152,21 @@ export function compileHistoricalSubfiles(options = {}) {
 
     // 1. Query the most recent completed trading sessions (default 5 trading days)
     const maxDays = Math.max(1, parseInt(options.maxDays || 5, 10) || 5);
-    const sessionRows = db
-      .prepare('SELECT DISTINCT trade_date FROM daily_broker_ledger ORDER BY trade_date DESC LIMIT ?')
-      .all(maxDays);
-
-    const tradingSessions = sessionRows.map(r => r.trade_date);
+    const tradingSessions = getDistinctTradeDatesFast(db, 'daily_broker_ledger', { limit: maxDays });
     if (tradingSessions.length === 0) {
       console.warn('[HistoricalSubfiles] No trading sessions found in SQLite ledger.');
       return null;
     }
 
     // 2. Fetch price summaries for the past ~70 sessions (not multi-year full table) to compute technical indicators
+    const priceDates70 = getDistinctTradeDatesFast(db, 'daily_stock_summary', { limit: 70 });
+    const minPriceDate70 = priceDates70[priceDates70.length - 1] || '1970-01-01';
     const allPriceRows = db.prepare(`
       SELECT trade_date, symbol, open_price, high_price, low_price, close_price, total_volume, total_turnover
       FROM daily_stock_summary
-      WHERE trade_date >= (
-        SELECT MIN(d) FROM (
-          SELECT DISTINCT trade_date AS d
-          FROM daily_stock_summary
-          ORDER BY trade_date DESC
-          LIMIT 70
-        )
-      )
+      WHERE trade_date >= ?
       ORDER BY trade_date ASC
-    `).all();
+    `).all(minPriceDate70);
 
     const trapAuditCache = new Map();
 

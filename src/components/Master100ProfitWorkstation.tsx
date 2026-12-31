@@ -56,7 +56,7 @@ export function Master100ProfitWorkstation({
   const [leaderboardTrackFilter, setLeaderboardTrackFilter] = useState<'all' | 'growth' | 'bluechip' | 'bounce'>('all');
 
   // Telegram Alert State
-  const [telegramStatus, setTelegramStatus] = useState<{ isConfigured: boolean; enabled: boolean; maskedToken: string; chatId: string } | null>(null);
+  const [telegramStatus, setTelegramStatus] = useState<{ isConfigured: boolean; enabled: boolean; maskedToken: string; hasChatId?: boolean; maskedChatId?: string; chatId?: string } | null>(null);
   const [telegramToken, setTelegramToken] = useState('');
   const [telegramAdminKey, setTelegramAdminKey] = useState('');
   const [telegramChatId, setTelegramChatId] = useState(() => {
@@ -160,7 +160,7 @@ export function Master100ProfitWorkstation({
     const chat = String(telegramChatId || '').trim();
 
     const effectiveToken = token || (telegramStatus?.isConfigured ? 'SERVER_CONFIGURED' : '');
-    const effectiveChat = chat || telegramStatus?.chatId || '';
+    const effectiveChat = chat || telegramStatus?.chatId || ((telegramStatus?.hasChatId || telegramStatus?.isConfigured) ? 'SERVER_CONFIGURED' : '');
 
     if (!effectiveToken || !effectiveChat) {
       setTelegramTestMsg({
@@ -2116,7 +2116,7 @@ export function Master100ProfitWorkstation({
                       autoCapitalize="off"
                       autoCorrect="off"
                       spellCheck="false"
-                      placeholder="e.g. 1234567890 (or click Auto-Detect above)"
+                      placeholder={telegramStatus?.maskedChatId ? `Saved: ${telegramStatus.maskedChatId} (enter to override)` : 'e.g. 1234567890 (or click Auto-Detect above)'}
                       value={telegramChatId}
                       onChange={(e) => {
                         const val = e.target.value;

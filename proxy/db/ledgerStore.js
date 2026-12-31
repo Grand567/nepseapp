@@ -9,6 +9,7 @@ const gzipAsync = util.promisify(zlib.gzip);
 import { fileURLToPath } from "url";
 import { calculateMultiDayDiagnostics, evaluateEarlyIgnition, PHASE_DEFINITIONS } from "../utils/microstructureEngine.js";
 import { parseValidBrokerId, shouldRestoreBootstrapGz } from "../utils/liveSyncGuard.mjs";
+import { getDistinctTradeDatesFast, buildLatestDatesSkipScanSubquery } from "../utils/sqliteFastQueries.mjs";
 import {
   rebuildSignalTrackRecord,
   initSignalLedgerTable,
@@ -287,7 +288,6 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_stock_date ON daily_stock_summary(symbol, trade_date DESC);
   CREATE INDEX IF NOT EXISTS idx_broker_symbol_date ON daily_broker_ledger(symbol, trade_date DESC);
-  CREATE INDEX IF NOT EXISTS idx_daily_broker_ledger_sym_date ON daily_broker_ledger(symbol, trade_date);
   CREATE INDEX IF NOT EXISTS idx_broker_id_symbol ON daily_broker_ledger(broker_id, symbol);
   CREATE INDEX IF NOT EXISTS idx_stock_summary_date ON daily_stock_summary(trade_date DESC);
   CREATE INDEX IF NOT EXISTS idx_stock_summary_upper_symbol_date ON daily_stock_summary(UPPER(symbol), trade_date DESC);
@@ -353,7 +353,8 @@ db.exec(`
     ON market_depth_history (session_date);
 
   -- 3. View: Price-by-Volume (Volume Profile & Synthetic L2 Depth Fallback)
-  CREATE VIEW IF NOT EXISTS v_scrip_volume_profile_5d AS
+  DROP VIEW IF EXISTS v_scrip_volume_profile_5d;
+  CREATE VIEW v_scrip_volume_profile_5d AS
   SELECT
     UPPER(symbol) AS symbol,
     ROUND(rate, 0) AS price_bucket,
@@ -363,12 +364,7 @@ db.exec(`
     SUM(CASE WHEN is_internal_cross = 1 THEN kitta ELSE 0 END) AS internal_cross_kitta,
     COUNT(*) AS contract_count
   FROM floorsheet_contracts
-  WHERE trade_date IN (
-    SELECT DISTINCT trade_date
-    FROM floorsheet_contracts
-    ORDER BY trade_date DESC
-    LIMIT 5
-  )
+  WHERE trade_date IN ${buildLatestDatesSkipScanSubquery('floorsheet_contracts', 5)}
   GROUP BY UPPER(symbol), ROUND(rate, 0);
 
   -- 4. Unified Views: signal_ledger & floorsheet_broker_summary
@@ -515,12 +511,13 @@ ensureColumns('floorsheet_contracts', {
 // High-speed composite indexes for Bulk Deals, Unusual Trades, Zero-Sum Audit, Broker Favourites & RS Rating (<5ms queries)
 try {
   db.exec(`
-    CREATE INDEX IF NOT EXISTS idx_fs_date_amt ON floorsheet_contracts(trade_date, amount DESC);
+    DROP INDEX IF EXISTS idx_bl_sym_date;
+    DROP INDEX IF EXISTS idx_daily_broker_ledger_sym_date;
+    DROP INDEX IF EXISTS idx_dss_sym_date;
+    DROP INDEX IF EXISTS idx_fs_date_amt;
     CREATE INDEX IF NOT EXISTS idx_fs_date_sym_amt ON floorsheet_contracts(trade_date, symbol, amount DESC);
     CREATE INDEX IF NOT EXISTS idx_fs_date_cross ON floorsheet_contracts(trade_date, is_internal_cross, amount DESC);
     CREATE INDEX IF NOT EXISTS idx_bl_broker_date ON daily_broker_ledger(broker_id, trade_date DESC);
-    CREATE INDEX IF NOT EXISTS idx_bl_sym_date ON daily_broker_ledger(symbol, trade_date DESC);
-    CREATE INDEX IF NOT EXISTS idx_dss_sym_date ON daily_stock_summary(symbol, trade_date DESC);
   `);
 } catch (idxErr) {
   console.warn('[Drabyashree Ledger] Index creation warning:', idxErr.message);
@@ -636,10 +633,7 @@ export function reconcileLedgerSessionsFromContracts(targetDb = db, { force = fa
 
   try {
     const maxDates = (!force && isRenderMemoryConstrained()) ? 3 : 10;
-    const recentDates = targetDb
-      .prepare(`SELECT DISTINCT trade_date FROM floorsheet_contracts ORDER BY trade_date DESC LIMIT ?`)
-      .all(maxDates)
-      .map(r => r.trade_date);
+    const recentDates = getDistinctTradeDatesFast(targetDb, 'floorsheet_contracts', { limit: maxDates });
 
     for (const dt of recentDates) {
       const stats = targetDb.prepare(`
@@ -816,10 +810,11 @@ export function reconcileAgainstOfficialBenchmark(tradeDate) {
  * Retrieves all distinct trading dates stored in SQLite in descending order
  */
 export function getStoredDates(limit = 40) {
-  return db
-    .prepare(`SELECT DISTINCT trade_date FROM daily_stock_summary WHERE calendar_status != 'PARTIAL_SESSION' AND COALESCE(is_quarantined, 0) = 0 ORDER BY trade_date DESC LIMIT ?`)
-    .all(limit)
-    .map(r => r.trade_date);
+  return getDistinctTradeDatesFast(db, 'daily_stock_summary', {
+    limit,
+    nonQuarantined: true,
+    excludePartialSessions: true,
+  });
 }
 
 // proxy/db/ledgerStore.js — DROP-IN REPLACEMENT FOR INGESTION, ZERO-SUM LEDGER & 5D VOLUME PROFILE
@@ -1089,32 +1084,18 @@ const applyDailySummariesTransaction = db.transaction((tradeDate, stockAggMap) =
 });
 
 function pruneExpiredLedgerSessions() {
-  const summaryDatesCount = db.prepare(`SELECT COUNT(DISTINCT trade_date) as c FROM daily_stock_summary`).get()?.c || 0;
-  if (summaryDatesCount > 250) {
-    db.prepare(`
-      DELETE FROM daily_stock_summary 
-      WHERE trade_date NOT IN (
-        SELECT DISTINCT trade_date FROM daily_stock_summary ORDER BY trade_date DESC LIMIT 250
-      )
-    `).run();
-
-    db.prepare(`
-      DELETE FROM daily_broker_ledger 
-      WHERE trade_date NOT IN (
-        SELECT DISTINCT trade_date FROM daily_stock_summary ORDER BY trade_date DESC LIMIT 250
-      )
-    `).run();
+  const recentSummaryDates = getDistinctTradeDatesFast(db, 'daily_stock_summary', { limit: 251 });
+  if (recentSummaryDates.length > 250) {
+    const cutoff = recentSummaryDates[249];
+    db.prepare(`DELETE FROM daily_stock_summary WHERE trade_date < ?`).run(cutoff);
+    db.prepare(`DELETE FROM daily_broker_ledger WHERE trade_date < ?`).run(cutoff);
   }
 
   const MAX_FLOORSHEET_CONTRACT_SESSIONS = 5;
-  const contractDatesCount = db.prepare(`SELECT COUNT(DISTINCT trade_date) as c FROM floorsheet_contracts`).get()?.c || 0;
-  if (contractDatesCount > MAX_FLOORSHEET_CONTRACT_SESSIONS) {
-    db.prepare(`
-      DELETE FROM floorsheet_contracts
-      WHERE trade_date NOT IN (
-        SELECT DISTINCT trade_date FROM floorsheet_contracts ORDER BY trade_date DESC LIMIT ?
-      )
-    `).run(MAX_FLOORSHEET_CONTRACT_SESSIONS);
+  const recentContractDates = getDistinctTradeDatesFast(db, 'floorsheet_contracts', { limit: MAX_FLOORSHEET_CONTRACT_SESSIONS + 1 });
+  if (recentContractDates.length > MAX_FLOORSHEET_CONTRACT_SESSIONS) {
+    const cutoff = recentContractDates[MAX_FLOORSHEET_CONTRACT_SESSIONS - 1];
+    db.prepare(`DELETE FROM floorsheet_contracts WHERE trade_date < ?`).run(cutoff);
   }
 }
 
@@ -1983,19 +1964,22 @@ export async function rebuildHotCache(options = {}) {
     .map((r) => r.trade_date);
 
   if (dates.length === 0) {
-    dates = db
-      .prepare(`SELECT DISTINCT trade_date FROM daily_stock_summary WHERE calendar_status != 'PARTIAL_SESSION' AND COALESCE(is_quarantined, 0) = 0 AND trade_date <= ? ORDER BY trade_date DESC LIMIT 30`)
-      .all(todayNpt)
-      .map((r) => r.trade_date);
+    dates = getDistinctTradeDatesFast(db, 'daily_stock_summary', {
+      limit: 30,
+      maxDate: todayNpt,
+      nonQuarantined: true,
+      excludePartialSessions: true,
+    });
   }
 
   if (dates.length === 0) {
     console.log("[Drabyashree Cache] No trading dates found in SQLite ledger. Attempting emergency restore from seed snapshot...");
     seedFromSnapshotGz(true);
-    const retryDates = db
-      .prepare(`SELECT DISTINCT trade_date FROM daily_stock_summary WHERE calendar_status != 'PARTIAL_SESSION' AND COALESCE(is_quarantined, 0) = 0 ORDER BY trade_date DESC LIMIT 30`)
-      .all()
-      .map((r) => r.trade_date);
+    const retryDates = getDistinctTradeDatesFast(db, 'daily_stock_summary', {
+      limit: 30,
+      nonQuarantined: true,
+      excludePartialSessions: true,
+    });
     if (retryDates.length === 0) {
       console.warn("[Drabyashree Cache] SQLite ledger remains empty after snapshot restore.");
       return false;
@@ -2231,10 +2215,12 @@ function loadLedgerWindowAsOf(anchorDate, limitDays) {
     .map((r) => r.trade_date);
 
   if (dates.length === 0) {
-    dates = db
-      .prepare(`SELECT DISTINCT trade_date FROM daily_stock_summary WHERE calendar_status != 'PARTIAL_SESSION' AND COALESCE(is_quarantined, 0) = 0 AND trade_date <= ? ORDER BY trade_date DESC LIMIT ?`)
-      .all(anchorDate, limitDays)
-      .map((r) => r.trade_date);
+    dates = getDistinctTradeDatesFast(db, 'daily_stock_summary', {
+      limit: limitDays,
+      maxDate: anchorDate,
+      nonQuarantined: true,
+      excludePartialSessions: true,
+    });
   }
   if (dates.length === 0) return null;
   const oldestDate = dates[dates.length - 1];
@@ -2494,7 +2480,7 @@ export function seedFromDiskVault() {
   // 2. ALWAYS scan and ensure floorsheet_contracts has all available disk sessions
   try {
     const availableContractsDates = new Set(
-      db.prepare(`SELECT DISTINCT trade_date FROM floorsheet_contracts`).all().map(r => r.trade_date)
+      getDistinctTradeDatesFast(db, 'floorsheet_contracts', { limit: 60 })
     );
     if (availableContractsDates.size < 2) {
       const dataFiles = fs.readdirSync(DATA_DIR);

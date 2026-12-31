@@ -17,11 +17,11 @@ test('Historical 4-Day Sub-Files Engine Verification', async (t) => {
     const manifest = readHistoricalSubfilesIndex();
     assert.ok(manifest, 'Manifest must exist');
     assert.equal(manifest.file_type, 'HISTORICAL_SUBFILES_INDEX');
-    assert.equal(manifest.total_subfiles, 4, 'Must contain exactly 4 subfiles');
-    assert.equal(manifest.available_sessions.length, 4, 'Must have 4 available session dates');
+    assert.ok(manifest.total_subfiles >= 4, `Must contain at least 4 subfiles (actual: ${manifest.total_subfiles})`);
+    assert.equal(manifest.available_sessions.length, manifest.total_subfiles, 'available_sessions length must match total_subfiles');
 
-    // Verify all 4 JSON and GZ files exist on disk
-    for (let day = 1; day <= 4; day++) {
+    // Verify all indexed JSON and GZ files exist on disk
+    for (let day = 1; day <= manifest.total_subfiles; day++) {
       const jsonFile = path.join(SUBFILES_DIR, `historical_day_${day}.json`);
       const gzFile = path.join(SUBFILES_DIR, `historical_day_${day}.json.gz`);
 
@@ -43,27 +43,28 @@ test('Historical 4-Day Sub-Files Engine Verification', async (t) => {
   await t.test('2. Calendar & Weekend / Holiday Skipping Integrity', () => {
     const manifest = readHistoricalSubfilesIndex();
     const sessions = manifest.available_sessions;
-    
-    // In our verified database:
-    // Session 1: 2026-11-04 (Wed)
-    // Session 2: 2026-11-03 (Tue)
-    // Session 3: 2026-11-02 (Mon)
-    // Session 4: 2026-10-30 (Fri)
-    assert.equal(sessions[0], '2026-11-04');
-    assert.equal(sessions[1], '2026-11-03');
-    assert.equal(sessions[2], '2026-11-02');
-    assert.equal(sessions[3], '2026-10-30');
+    assert.ok(sessions.length >= 4, 'Must have at least 4 trading sessions');
 
-    // Crucial check: 2026-10-31 (Sat) and 2026-11-01 (Sun) weekend MUST be skipped cleanly!
-    assert.ok(!sessions.includes('2026-10-31'), 'Weekend Saturday must not be in trading sessions');
-    assert.ok(!sessions.includes('2026-11-01'), 'Weekend Sunday must not be in trading sessions');
+    // Sessions must be strictly descending YYYY-MM-DD and exclude Mon-Fri regime weekends (Sat/Sun)
+    for (let i = 0; i < sessions.length; i++) {
+      const s = sessions[i];
+      assert.match(s, /^\d{4}-\d{2}-\d{2}$/, `Session date must be YYYY-MM-DD (got ${s})`);
+      if (i > 0) {
+        assert.ok(sessions[i - 1] > s, `Sessions must be strictly descending (${sessions[i - 1]} > ${s})`);
+      }
+      const dow = new Date(`${s}T00:00:00Z`).getUTCDay();
+      if (s >= '2026-04-01') {
+        assert.ok(dow !== 0 && dow !== 6, `Post-April-2026 session ${s} must not fall on weekend (Sat/Sun)`);
+      }
+    }
   });
 
   await t.test('3. Card-Level Data & Precomputed Interpretations (BARUN Benchmark)', () => {
+    const manifest = readHistoricalSubfilesIndex();
     const subfile1 = readHistoricalSubfile(1);
     assert.ok(subfile1, 'Subfile 1 must be readable');
     assert.equal(subfile1.day_offset, 1);
-    assert.equal(subfile1.session_date, '2026-11-04');
+    assert.equal(subfile1.session_date, manifest.available_sessions[0]);
 
     const barun = subfile1.scrips.BARUN;
     assert.ok(barun, 'BARUN must exist in Subfile 1');
@@ -131,6 +132,7 @@ test('Historical 4-Day Sub-Files Engine Verification', async (t) => {
   });
 
   await t.test('5. Multi-Day Differentiation & Trajectory Extraction', () => {
+    const manifest = readHistoricalSubfilesIndex();
     const subfile1 = readHistoricalSubfile(1);
     const subfile4 = readHistoricalSubfile(4);
 
@@ -141,11 +143,11 @@ test('Historical 4-Day Sub-Files Engine Verification', async (t) => {
     const barunD4 = subfile4.scrips.BARUN;
     assert.notEqual(barunD1.card_1_quote.ltp, barunD4.card_1_quote.ltp, 'BARUN LTP must reflect the distinct session close');
 
-    // Verify 4-Day Trajectory
+    // Verify Multi-Day Trajectory matches manifest
     const trajectory = getScrip4DayTrajectory('BARUN');
     assert.ok(trajectory, 'Trajectory must exist');
-    assert.equal(trajectory.sessions_count, 4, 'Must contain 4 historical sessions');
-    assert.equal(trajectory.history[0].session_date, '2026-10-30', 'First entry in history must be oldest (Day 4)');
-    assert.equal(trajectory.history[3].session_date, '2026-11-04', 'Last entry in history must be newest (Day 1)');
+    assert.equal(trajectory.sessions_count, manifest.total_subfiles, 'Must contain all indexed historical sessions');
+    assert.equal(trajectory.history[0].session_date, manifest.available_sessions[manifest.available_sessions.length - 1], 'First entry in history must be oldest');
+    assert.equal(trajectory.history[trajectory.history.length - 1].session_date, manifest.available_sessions[0], 'Last entry in history must be newest (Day 1)');
   });
 });

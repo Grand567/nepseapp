@@ -24,12 +24,11 @@ console.log('▶ [SUITE] testTelegramCommandDispatch.test.mjs\n');
 
 (async () => {
   const fs = await import('fs');
+  const os = await import('os');
   const path = await import('path');
-  const cfgPath = path.resolve('proxy/data/telegram_config.json');
-  let origCfg = null;
-  try {
-    if (fs.existsSync(cfgPath)) origCfg = fs.readFileSync(cfgPath, 'utf8');
-  } catch (_) {}
+  const origTgDataDir = process.env.NEPSE_TELEGRAM_DATA_DIR;
+  const tmpTgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nepse-tg-dispatch-'));
+  process.env.NEPSE_TELEGRAM_DATA_DIR = tmpTgDir;
 
   try {
     // Setup clean config
@@ -149,7 +148,7 @@ console.log('▶ [SUITE] testTelegramCommandDispatch.test.mjs\n');
     ok(dispatchedMessages.length === updatesQueue.length, `Dispatched responses for all ${updatesQueue.length} incoming commands (received ${dispatchedMessages.length})`);
     
     // Check authorized chatId
-    const status = getTelegramStatus();
+    const status = getTelegramStatus({ includeChatId: true });
     ok(status.chatId === '777666', `Authorized incoming chat ID (got ${status.chatId})`);
 
     // Check message 1: /ping
@@ -193,8 +192,8 @@ console.log('▶ [SUITE] testTelegramCommandDispatch.test.mjs\n');
     console.error('Fatal test error:', err);
     process.exit(1);
   } finally {
-    try {
-      if (origCfg) fs.writeFileSync(cfgPath, origCfg, 'utf8');
-    } catch (_) {}
+    if (origTgDataDir !== undefined) process.env.NEPSE_TELEGRAM_DATA_DIR = origTgDataDir;
+    else delete process.env.NEPSE_TELEGRAM_DATA_DIR;
+    try { fs.rmSync(tmpTgDir, { recursive: true, force: true }); } catch (_) {}
   }
 })();

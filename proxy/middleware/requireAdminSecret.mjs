@@ -4,13 +4,14 @@ import { isLoopbackRequest } from '../utils/corsConfig.mjs';
 /**
  * Checks whether an incoming HTTP request satisfies admin authentication.
  * Verifies x-admin-key, x-cron-secret, or Authorization Bearer against ADMIN_API_KEY,
- * INTERNAL_CRON_SECRET, or PROXY_ADMIN_SECRET.
+ * INTERNAL_CRON_SECRET, CRON_SECRET, or PROXY_ADMIN_SECRET.
  * Permits genuine socket loopback requests in non-production development mode only.
  */
 export function isValidAdminRequest(req) {
   const configuredSecrets = [
-    process.env.ADMIN_API_KEY || 'd97850ef179282a4ccfac725947bef0dbf59ace1ab3628ca3e7112f90777cc3d',
+    process.env.ADMIN_API_KEY,
     process.env.INTERNAL_CRON_SECRET,
+    process.env.CRON_SECRET,
     process.env.PROXY_ADMIN_SECRET
   ].filter((s) => Boolean(s && String(s).trim()));
 

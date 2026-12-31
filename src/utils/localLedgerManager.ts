@@ -359,6 +359,43 @@ export async function fetchCloudHistoricalData(symbol: string, days: number = 36
 
 const _staticAnalyticsCache = new Map<string, any>();
 let _bundledTodayStaticAll: any = null;
+const _todayStaticInflight = new Map<string, Promise<any>>();
+
+async function loadBundledTodayStaticOnce(targetSession: string): Promise<any> {
+  if (_bundledTodayStaticAll?.session_date && _bundledTodayStaticAll.session_date >= targetSession && _bundledTodayStaticAll?.scrips) {
+    return _bundledTodayStaticAll;
+  }
+  const existing = _todayStaticInflight.get(targetSession);
+  if (existing) return existing;
+  if (typeof fetch === 'undefined') return null;
+
+  const work = (async () => {
+    for (const candidate of ['./data/today_static_analytics.json', '/data/today_static_analytics.json']) {
+      try {
+        const localRes = await fetch(candidate);
+        if (localRes.ok) {
+          const parsed = await localRes.json();
+          if (parsed?.session_date && parsed.session_date >= targetSession && parsed?.scrips) {
+            if (!_bundledTodayStaticAll?.session_date || parsed.session_date >= _bundledTodayStaticAll.session_date) {
+              _bundledTodayStaticAll = parsed;
+            }
+            return parsed;
+          }
+        }
+      } catch (_) {}
+    }
+    return null;
+  })();
+
+  _todayStaticInflight.set(targetSession, work);
+  try {
+    return await work;
+  } finally {
+    if (_todayStaticInflight.get(targetSession) === work) {
+      _todayStaticInflight.delete(targetSession);
+    }
+  }
+}
 
 /**
  * Direct accessor for Sub-File A1 (Today Static Analytics) with memory and bundled fallback (< 1ms).
@@ -374,48 +411,35 @@ export async function getTodayStaticAnalyticsDirect(symbol?: string | null): Pro
     _staticAnalyticsCache.delete(cleanSym);
   }
 
-  if ((!_bundledTodayStaticAll || !_bundledTodayStaticAll.session_date || _bundledTodayStaticAll.session_date < targetSession) && typeof fetch !== 'undefined') {
-    _bundledTodayStaticAll = null;
-    for (const candidate of ['./data/today_static_analytics.json', '/data/today_static_analytics.json']) {
-      try {
-        const localRes = await fetch(candidate);
-        if (localRes.ok) {
-          const parsed = await localRes.json();
-          if (parsed?.session_date && parsed.session_date >= targetSession) {
-            _bundledTodayStaticAll = parsed;
-            break;
-          }
+  let allStatic = await loadBundledTodayStaticOnce(targetSession);
+  if (!allStatic?.scrips && typeof fetch !== 'undefined') {
+    try {
+      const base = getProxyBase();
+      const netRes = await fetch(`${base}/api/today/static-analytics${cleanSym ? `?symbol=${encodeURIComponent(cleanSym)}` : ''}`);
+      if (netRes.ok) {
+        const netJson = await netRes.json();
+        const payload = netJson?.data || netJson;
+        if (payload?.scrips) {
+          _bundledTodayStaticAll = payload;
+          allStatic = payload;
+        } else if (cleanSym && payload?.symbol) {
+          const withDate = { ...payload, session_date: payload.session_date || targetSession };
+          _staticAnalyticsCache.set(cleanSym, withDate);
+          return withDate;
         }
-      } catch (_) {}
-    }
-    if (!_bundledTodayStaticAll?.scrips) {
-      try {
-        const base = getProxyBase();
-        const netRes = await fetch(`${base}/api/today/static-analytics${cleanSym ? `?symbol=${encodeURIComponent(cleanSym)}` : ''}`);
-        if (netRes.ok) {
-          const netJson = await netRes.json();
-          const payload = netJson?.data || netJson;
-          if (payload?.scrips) {
-            _bundledTodayStaticAll = payload;
-          } else if (cleanSym && payload?.symbol) {
-            const withDate = { ...payload, session_date: payload.session_date || targetSession };
-            _staticAnalyticsCache.set(cleanSym, withDate);
-            return withDate;
-          }
-        }
-      } catch (_) {}
-    }
+      }
+    } catch (_) {}
   }
 
-  if (_bundledTodayStaticAll?.scrips) {
-    const sessDate = _bundledTodayStaticAll.session_date || targetSession;
+  if (allStatic?.scrips) {
+    const sessDate = allStatic.session_date || targetSession;
     if (cleanSym) {
-      const rawScrip = _bundledTodayStaticAll.scrips[cleanSym] || null;
+      const rawScrip = allStatic.scrips[cleanSym] || null;
       const scripData = rawScrip ? { ...rawScrip, session_date: rawScrip.session_date || sessDate } : null;
       if (scripData) _staticAnalyticsCache.set(cleanSym, scripData);
       return scripData;
     }
-    return _bundledTodayStaticAll;
+    return allStatic;
   }
   return null;
 }
@@ -460,21 +484,9 @@ export function useTodayStaticAnalytics(symbol?: string | null) {
         }
       } catch (_) {}
 
-      // 3. Local bundled asset check (only accept if session_date matches/exceeds targetSession)
+      // 3. Shared in-memory/deduplicated local bundled asset check (parses 4.5MB file at most once)
       try {
-        let raw: any = null;
-        for (const candidate of ['./data/today_static_analytics.json', '/data/today_static_analytics.json']) {
-          try {
-            const localRes = await fetch(candidate);
-            if (localRes.ok) {
-              const parsed = await localRes.json();
-              if (parsed?.session_date && parsed.session_date >= targetSession) {
-                raw = parsed;
-                break;
-              }
-            }
-          } catch (_) {}
-        }
+        const raw = await loadBundledTodayStaticOnce(targetSession);
         if (raw?.scrips && raw.session_date && raw.session_date >= targetSession) {
           const rawScrip = raw.scrips[cleanSym];
           if (rawScrip && isMounted) {
@@ -714,10 +726,11 @@ export interface HistoricalDaySubfile {
 }
 
 const _subfileMemoryCache = new Map<string | number, HistoricalDaySubfile>();
+const _subfileInflight = new Map<string | number, Promise<HistoricalDaySubfile | null>>();
 
 /**
- * Standalone asynchronous subfile loader with 4-tier fallback:
- * Hot memory cache -> IndexedDB -> Bundled ./data/subfiles/ -> Backend proxy
+ * Standalone asynchronous subfile loader with 4-tier fallback + in-flight deduplication:
+ * Hot memory cache -> In-flight dedup -> IndexedDB -> Bundled ./data/subfiles/ -> Backend proxy
  */
 export async function getHistoricalSubfileDirect(dateOrOffset: string | number): Promise<HistoricalDaySubfile | null> {
   const cacheKey = dateOrOffset || 1;
@@ -737,6 +750,10 @@ export async function getHistoricalSubfileDirect(dateOrOffset: string | number):
     if (isFreshSubfile(cachedMem)) return cachedMem!;
     _subfileMemoryCache.delete(cacheKey);
   }
+  if (_subfileInflight.has(cacheKey)) {
+    return _subfileInflight.get(cacheKey)!;
+  }
+  const task = (async (): Promise<HistoricalDaySubfile | null> => {
   const idbKey = `drabyashree_subfile_${cacheKey}`;
   try {
     const cached = await idbGet(idbKey);
@@ -854,6 +871,14 @@ export async function getHistoricalSubfileDirect(dateOrOffset: string | number):
   } catch (_) {}
 
   return null;
+  })();
+
+  _subfileInflight.set(cacheKey, task);
+  try {
+    return await task;
+  } finally {
+    _subfileInflight.delete(cacheKey);
+  }
 }
 
 /**

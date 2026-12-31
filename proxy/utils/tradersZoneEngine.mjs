@@ -17,6 +17,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { isPureNepseEquity } from '../../src/utils/nepseEquityFilter.js';
 import { isMarketOpen, formatNptDateIso } from '../../src/utils/nepseCalendar.js';
+import { getDistinctTradeDatesFast } from './sqliteFastQueries.mjs';
 import {
   calculateEMA,
   calculateSMA,
@@ -504,7 +505,7 @@ export function computeCrossSectionalAnalytics(db) {
   // Also fetch 5-session cross-stripped broker concentration (BCR3, NBAR, lead broker) for screener & stock modal
   const brokerFlow5dMap = new Map();
   try {
-    const bDates = db.prepare(`SELECT DISTINCT trade_date FROM daily_broker_ledger WHERE is_quarantined = 0 ORDER BY trade_date DESC LIMIT 5`).all().map(r => r.trade_date);
+    const bDates = getDistinctTradeDatesFast(db, 'daily_broker_ledger', { limit: 5, nonQuarantined: true });
     if (bDates.length > 0) {
       const ph = bDates.map(() => '?').join(',');
       const bRows = db.prepare(`
@@ -742,12 +743,34 @@ export function computeCrossSectionalAnalytics(db) {
     const ret9m = retN(189);
     const ret1y = retN(Math.min(249, n - 1));
 
-    // Weighted IBD RS raw score (exclude ultra-new IPOs <40 bars & skip first 10 debut circuit bars)
+    // Weighted IBD RS raw score (exclude ultra-new IPOs <40 bars & skip debut circuit lock bars)
     const calcWeightedRawRs = (endIdx) => {
       if (n < 40) return null;
       const cEnd = bars[endIdx]?.close || 0;
       if (cEnd <= 0) return null;
-      const minAnchorIdx = n < 235 ? Math.min(10, Math.floor(n / 4)) : 0;
+      let minAnchorIdx = n < 235 ? Math.min(10, Math.floor(n / 4)) : 0;
+      if (n < 295) {
+        // Advance past extended IPO upper-circuit lock runs before true price discovery
+        const maxSkip = Math.min(45, Math.floor(n / 3));
+        let lastLockIdx = -1;
+        let lockCount = 0;
+        for (let i = 1; i <= maxSkip; i++) {
+          const prevC = bars[i - 1]?.close || 0;
+          const curC = bars[i]?.close || 0;
+          if (prevC <= 0 || curC <= 0) break;
+          const chg = ((curC - prevC) / prevC) * 100;
+          const lim = resolveEffectiveCircuitPct(bars[i].date);
+          if (chg >= lim - 1.5) {
+            lastLockIdx = i;
+            lockCount++;
+          } else if (i - lastLockIdx > 2) {
+            break;
+          }
+        }
+        if (lockCount >= 3 && lastLockIdx >= minAnchorIdx) {
+          minAnchorIdx = Math.min(maxSkip, lastLockIdx + 1);
+        }
+      }
       const legs = [
         { off: 63, w: 0.40 },
         { off: 126, w: 0.20 },
@@ -1008,7 +1031,7 @@ export function queryBulkTransactions(db, opts = {}) {
     LIMIT ?
   `).all(...params);
 
-  const availableDates = db.prepare(`SELECT DISTINCT trade_date FROM floorsheet_contracts WHERE is_quarantined = 0 ORDER BY trade_date DESC LIMIT 10`).all().map(r => r.trade_date);
+  const availableDates = getDistinctTradeDatesFast(db, 'floorsheet_contracts', { limit: 10, nonQuarantined: true });
 
   const rows = rawRows.map(r => {
     const st = scripStatMap.get(r.symbol);
@@ -1259,12 +1282,7 @@ export function queryBrokerFavourites(db, brokerId, opts = {}) {
   const bid = parseInt(String(brokerId || '').replace(/^0+/, ''), 10);
   const sessions = Math.min(72, Math.max(1, parseInt(opts.sessions || opts.days || 5, 10) || 5));
 
-  const sessionDates = db.prepare(`
-    SELECT DISTINCT trade_date FROM daily_broker_ledger
-    WHERE is_quarantined = 0
-    ORDER BY trade_date DESC
-    LIMIT ?
-  `).all(sessions).map(r => r.trade_date);
+  const sessionDates = getDistinctTradeDatesFast(db, 'daily_broker_ledger', { limit: sessions, nonQuarantined: true });
 
   if (sessionDates.length === 0 || !bid) {
     return { brokerId: bid || null, brokerName: bid ? getBrokerName(bid) : '', sessionsRequested: sessions, sessionsLoaded: 0, asOfDate: null, favourites: [], dumps: [] };
@@ -1350,12 +1368,7 @@ export function queryPlayersChoices(db, opts = {}) {
   const sessions = Math.min(30, Math.max(3, parseInt(opts.sessions || opts.days || 5, 10) || 5));
   const minAvgTurnover = Math.max(500_000, Number(opts.minAvgTurnover || 5_000_000));
 
-  const sessionDates = db.prepare(`
-    SELECT DISTINCT trade_date FROM daily_broker_ledger
-    WHERE is_quarantined = 0
-    ORDER BY trade_date DESC
-    LIMIT ?
-  `).all(sessions).map(r => r.trade_date);
+  const sessionDates = getDistinctTradeDatesFast(db, 'daily_broker_ledger', { limit: sessions, nonQuarantined: true });
 
   if (sessionDates.length === 0) {
     return { asOfDate: null, sessionsLoaded: 0, choices: [] };

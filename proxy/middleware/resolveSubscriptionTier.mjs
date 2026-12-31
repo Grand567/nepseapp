@@ -30,8 +30,9 @@ export function resolveSubscriptionTier(req, res, next) {
   const configuredSecrets = [
     process.env.ADMIN_API_KEY,
     process.env.INTERNAL_CRON_SECRET,
+    process.env.CRON_SECRET,
     process.env.PROXY_ADMIN_SECRET,
-  ].filter(Boolean);
+  ].filter((s) => Boolean(s && String(s).trim())).map((s) => String(s).trim());
 
   const authHeader = req.headers?.['authorization'];
   const bearerToken =

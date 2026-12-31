@@ -23,6 +23,7 @@ import dns from 'dns';
 import dnsPromises from 'dns/promises';
 import { fileURLToPath } from 'url';
 import { getDetailedMarketStatus, formatNptDateIso, isMarketOpen, countNepseTradingSessionsBetween } from '../src/utils/nepseCalendar.js';
+import { getDistinctTradeDatesFast } from './utils/sqliteFastQueries.mjs';
 import { computeCanonicalSessionBreadth, computeNepseBounceRadar } from './utils/unifiedEodStrategy.mjs';
 import { auditAntiDematDumpGuard, db } from './db/ledgerStore.js';
 import {
@@ -101,7 +102,6 @@ async function resolveTelegramIp() {
 const DATA_DIR = (process.env.NEPSE_DATA_DIR && fs.existsSync(process.env.NEPSE_DATA_DIR))
   ? process.env.NEPSE_DATA_DIR
   : path.join(__dirname, 'data');
-const CONFIG_FILE = path.join(DATA_DIR, 'telegram_config.json');
 
 let stockUniverseMap = {};
 try {
@@ -198,11 +198,51 @@ export function cleanBotToken(raw) {
   return token;
 }
 
+function resolveTelegramDataDir() {
+  const override = process.env.NEPSE_TELEGRAM_DATA_DIR || process.env.NEPSE_DATA_DIR;
+  if (override) {
+    try {
+      if (!fs.existsSync(override)) {
+        fs.mkdirSync(override, { recursive: true });
+      }
+      return override;
+    } catch (_) {}
+  }
+  return DATA_DIR;
+}
+
+function resolveTelegramConfigFile() {
+  return path.join(resolveTelegramDataDir(), 'telegram_config.json');
+}
+
+function resolveDailySelectionStateFile() {
+  return path.join(resolveTelegramDataDir(), 'daily_selection_guide_state.json');
+}
+
+function resolveDailySwingStateFile() {
+  return path.join(resolveTelegramDataDir(), 'daily_swing_dispatch_state.json');
+}
+
+function shouldPersistTelegramConfigToDb() {
+  if (process.env.NEPSE_TELEGRAM_DATA_DIR || process.env.NEPSE_DATA_DIR) return false;
+  if (process.env.NODE_ENV === 'test' || process.env.NODE_TEST_CONTEXT) return false;
+  return true;
+}
+
+function maskChatId(rawChatId) {
+  const s = String(rawChatId || '').trim();
+  if (!s) return '';
+  if (s.length <= 5) return '****';
+  if (s.length <= 9) return `${'*'.repeat(s.length - 2)}${s.slice(-2)}`;
+  return `${s.slice(0, 2)}${'*'.repeat(s.length - 6)}${s.slice(-4)}`;
+}
+
 function loadConfig() {
   let fileConfig = {};
   try {
-    if (fs.existsSync(CONFIG_FILE)) {
-      fileConfig = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+    const cfgFile = resolveTelegramConfigFile();
+    if (fs.existsSync(cfgFile)) {
+      fileConfig = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
     }
   } catch (_) {}
 
@@ -260,8 +300,13 @@ export function saveTelegramConfig({ botToken, chatId, enabled, isTestServer, us
   };
 
   try {
-    fs.writeFileSync(CONFIG_FILE, JSON.stringify(nextConfig, null, 2), 'utf8');
-    saveTelegramConfigToDb(nextConfig).catch(() => {});
+    const cfgFile = resolveTelegramConfigFile();
+    const cfgDir = path.dirname(cfgFile);
+    if (!fs.existsSync(cfgDir)) fs.mkdirSync(cfgDir, { recursive: true });
+    fs.writeFileSync(cfgFile, JSON.stringify(nextConfig, null, 2), 'utf8');
+    if (shouldPersistTelegramConfigToDb()) {
+      saveTelegramConfigToDb(nextConfig).catch(() => {});
+    }
     console.log('[TelegramNotifier] Configuration saved successfully.');
     return { success: true };
   } catch (err) {
@@ -300,10 +345,12 @@ export async function hydrateTelegramConfigFromDb() {
         webhookSecretToken: current.webhookSecretToken || dbCfg?.webhookSecretToken || '',
         updatedAt: new Date().toISOString()
       };
-      fs.writeFileSync(CONFIG_FILE, JSON.stringify(nextConfig, null, 2), 'utf8');
-      await saveTelegramConfigToDb(nextConfig).catch(() => {});
+      fs.writeFileSync(resolveTelegramConfigFile(), JSON.stringify(nextConfig, null, 2), 'utf8');
+      if (shouldPersistTelegramConfigToDb()) {
+        await saveTelegramConfigToDb(nextConfig).catch(() => {});
+      }
       resetTelegramAuthError();
-      console.log(`[TelegramNotifier] 🔄 Synced explicit environment Telegram credentials into PostgreSQL database (Bot: ${nextConfig.botToken.slice(0, 6)}...${nextConfig.botToken.slice(-4)}, Chat ID: ${nextConfig.chatId || 'pending'}).`);
+      console.log(`[TelegramNotifier] 🔄 Synced explicit environment Telegram credentials into PostgreSQL database (Bot: ${nextConfig.botToken.slice(0, 6)}...${nextConfig.botToken.slice(-4)}, Chat ID: ${maskChatId(nextConfig.chatId) || 'pending'}).`);
       return nextConfig;
     }
 
@@ -319,9 +366,9 @@ export async function hydrateTelegramConfigFromDb() {
         webhookSecretToken: current.webhookSecretToken || dbCfg.webhookSecretToken || '',
         updatedAt: new Date().toISOString()
       };
-      fs.writeFileSync(CONFIG_FILE, JSON.stringify(nextConfig, null, 2), 'utf8');
+      fs.writeFileSync(resolveTelegramConfigFile(), JSON.stringify(nextConfig, null, 2), 'utf8');
       resetTelegramAuthError();
-      console.log(`[TelegramNotifier] ✅ Restored verified Telegram bot configuration from PostgreSQL database (Bot: ${nextConfig.botToken.slice(0, 6)}...${nextConfig.botToken.slice(-4)}, Chat ID: ${nextConfig.chatId || 'pending'}, Webhook: ${nextConfig.useWebhook ? 'ACTIVE' : 'OFF'}).`);
+      console.log(`[TelegramNotifier] ✅ Restored verified Telegram bot configuration from PostgreSQL database (Bot: ${nextConfig.botToken.slice(0, 6)}...${nextConfig.botToken.slice(-4)}, Chat ID: ${maskChatId(nextConfig.chatId) || 'pending'}, Webhook: ${nextConfig.useWebhook ? 'ACTIVE' : 'OFF'}).`);
       return nextConfig;
     }
   } catch (err) {
@@ -330,7 +377,7 @@ export async function hydrateTelegramConfigFromDb() {
   return null;
 }
 
-export function getTelegramStatus() {
+export function getTelegramStatus({ includeChatId = false } = {}) {
   const cfg = loadConfig();
   const hasToken = Boolean(cfg.botToken && cfg.botToken.length > 10);
   const hasChat = Boolean(cfg.chatId && cfg.chatId.length > 3);
@@ -339,14 +386,15 @@ export function getTelegramStatus() {
   const maskedToken = hasToken
     ? `${cfg.botToken.slice(0, 6)}...${cfg.botToken.slice(-4)}`
     : '';
+  const maskedChatId = hasChat ? maskChatId(cfg.chatId) : '';
 
-  return {
+  const status = {
     isConfigured: isReady,
     enabled: cfg.enabled,
     hasToken,
     hasChatId: hasChat,
     maskedToken,
-    chatId: cfg.chatId || '',
+    maskedChatId,
     tokenLength: cfg.botToken ? cfg.botToken.length : 0,
     tokenHasColon: Boolean(cfg.botToken && cfg.botToken.includes(':')),
     isTokenInvalid,
@@ -355,6 +403,10 @@ export function getTelegramStatus() {
     webhookUrl: cfg.webhookUrl || '',
     hasWebhookSecret: Boolean(cfg.webhookSecretToken)
   };
+  if (includeChatId) {
+    status.chatId = cfg.chatId || '';
+  }
+  return status;
 }
 
 /**
@@ -2310,9 +2362,9 @@ export async function runStockDeepAnalysisAndDispatch(rawSymbol, options = {}) {
           const ret5ds = [];
           let stockRet5dPct = null;
           const placeholders = peerList.map(() => '?').join(',');
-          const recentDatesRows = db.prepare(`SELECT DISTINCT trade_date FROM daily_stock_summary WHERE COALESCE(is_quarantined, 0) = 0 ORDER BY trade_date DESC LIMIT 6`).all();
-          const dLatest = recentDatesRows[0]?.trade_date;
-          const d5Ago = recentDatesRows[recentDatesRows.length - 1]?.trade_date;
+          const recentDatesList = getDistinctTradeDatesFast(db, 'daily_stock_summary', { limit: 6, nonQuarantined: true });
+          const dLatest = recentDatesList[0];
+          const d5Ago = recentDatesList[recentDatesList.length - 1];
           const latestMap = new Map();
           const prev5Map = new Map();
           if (dLatest && d5Ago) {
@@ -3137,10 +3189,7 @@ export function auditMultiSessionTrapRisk(db, symbol, leadBrokerId = null) {
   const sym = String(symbol || '').toUpperCase().trim();
   if (!db || !sym) return { isTrap: false, verdict: 'PASS_NO_HISTORY' };
   try {
-    const dates = db
-      .prepare('SELECT DISTINCT trade_date FROM daily_broker_ledger ORDER BY trade_date DESC LIMIT 5')
-      .all()
-      .map((r) => r.trade_date);
+    const dates = getDistinctTradeDatesFast(db, 'daily_broker_ledger', { limit: 5 });
     if (!dates || dates.length === 0) return { isTrap: false, verdict: 'PASS_NO_HISTORY' };
     const placeholders = dates.map(() => '?').join(',');
 
@@ -3342,14 +3391,13 @@ export function auditMultiSessionTrapRisk(db, symbol, leadBrokerId = null) {
   }
 }
 
-const DAILY_SELECTION_STATE_FILE = path.join(DATA_DIR, 'daily_selection_guide_state.json');
-const DAILY_SWING_STATE_FILE = path.join(DATA_DIR, 'daily_swing_dispatch_state.json');
 let inFlightScheduledGuideDate = null;
 
 function readDailySwingState() {
   try {
-    if (fs.existsSync(DAILY_SWING_STATE_FILE)) {
-      return JSON.parse(fs.readFileSync(DAILY_SWING_STATE_FILE, 'utf8'));
+    const file = resolveDailySwingStateFile();
+    if (fs.existsSync(file)) {
+      return JSON.parse(fs.readFileSync(file, 'utf8'));
     }
   } catch (_) {}
   return { lastDispatchedDate: null, history: {} };
@@ -3380,7 +3428,10 @@ export function markSwingDispatchedForDate(sessionDate, summary = {}) {
     delete state.history[oldest];
   }
   try {
-    fs.writeFileSync(DAILY_SWING_STATE_FILE, JSON.stringify(state, null, 2), 'utf8');
+    const file = resolveDailySwingStateFile();
+    const dir = path.dirname(file);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(state, null, 2), 'utf8');
   } catch (err) {
     console.warn('[TelegramNotifier] Failed saving daily swing dispatch state file:', err.message);
   }
@@ -3388,8 +3439,9 @@ export function markSwingDispatchedForDate(sessionDate, summary = {}) {
 
 function readDailySelectionState() {
   try {
-    if (fs.existsSync(DAILY_SELECTION_STATE_FILE)) {
-      return JSON.parse(fs.readFileSync(DAILY_SELECTION_STATE_FILE, 'utf8'));
+    const file = resolveDailySelectionStateFile();
+    if (fs.existsSync(file)) {
+      return JSON.parse(fs.readFileSync(file, 'utf8'));
     }
   } catch (_) {}
   return { lastDispatchedDate: null, history: {} };
@@ -3421,11 +3473,16 @@ function markSelectionGuideDispatchedForDate(sessionDate, summary = {}) {
     delete state.history[oldest];
   }
   try {
-    fs.writeFileSync(DAILY_SELECTION_STATE_FILE, JSON.stringify(state, null, 2), 'utf8');
+    const file = resolveDailySelectionStateFile();
+    const dir = path.dirname(file);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(state, null, 2), 'utf8');
   } catch (err) {
     console.warn('[StockSelectionGuide] Failed saving daily selection state file:', err.message);
   }
-  saveLastSelectionGuideDateToDb(target).catch(() => {});
+  if (shouldPersistTelegramConfigToDb()) {
+    saveLastSelectionGuideDateToDb(target).catch(() => {});
+  }
 }
 
 /**
@@ -3755,10 +3812,7 @@ export async function select5StepSwingPicks(opts = {}) {
       .all();
 
     // Augmented Discovery: Pull top multi-session institutional accumulators directly from 5-day ledger
-    const latestDates = db
-      .prepare('SELECT DISTINCT trade_date FROM daily_broker_ledger ORDER BY trade_date DESC LIMIT 5')
-      .all()
-      .map((r) => r.trade_date);
+    const latestDates = getDistinctTradeDatesFast(db, 'daily_broker_ledger', { limit: 5 });
     const existingSymbols = new Set(openSignals.map((s) => String(s.symbol || '').toUpperCase().trim()));
 
     if (latestDates.length > 0) {
