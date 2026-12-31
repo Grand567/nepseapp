@@ -75,10 +75,14 @@ interface OpenPosition {
 }
 
 export function PaperTradingJournalScreen() {
-  const [activeTab, setActiveTab] = useState<'journal' | 'attribution' | 'picks' | 'positions'>('journal');
+  const [activeTab, setActiveTab] = useState<'journal' | 'attribution' | 'picks' | 'positions' | 'h8track'>('journal');
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [h8Track, setH8Track] = useState<any>(null);
+  const [h8Loading, setH8Loading] = useState<boolean>(false);
+  const [h8Error, setH8Error] = useState<string | null>(null);
+  const [steppingH8, setSteppingH8] = useState<boolean>(false);
 
   const [capital, setCapital] = useState<number>(1000000);
   const [dailyPicks, setDailyPicks] = useState<PaperPick[]>([]);
@@ -99,17 +103,38 @@ export function PaperTradingJournalScreen() {
   const [steppingBot, setSteppingBot] = useState<boolean>(false);
   const loadSeqRef = useRef<number>(0);
 
+  const loadH8Track = useCallback(async () => {
+    setH8Loading(true);
+    setH8Error(null);
+    try {
+      const base = getProxyBase();
+      const resp = await fetch(`${base}/api/paper-trading/h8-track`, { signal: AbortSignal.timeout(15000) });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const h8Data = await resp.json();
+      if (h8Data?.success && h8Data.data) {
+        setH8Track(h8Data.data);
+      } else {
+        throw new Error(h8Data?.error || 'Invalid H8 track response');
+      }
+    } catch (err: any) {
+      setH8Error(err?.message || 'Failed to load H8 Paper-Only track.');
+    } finally {
+      setH8Loading(false);
+    }
+  }, []);
+
   const loadData = useCallback(async (isManualRefresh = false) => {
     const seq = ++loadSeqRef.current;
     if (isManualRefresh) setRefreshing(true);
     else setLoading(true);
     setError(null);
     const base = getProxyBase();
+    loadH8Track();
     try {
       const [stateResp, attrResp, botResp] = await Promise.all([
-        fetch(`${base}/api/paper-trading/state`, { signal: AbortSignal.timeout(4000) }),
-        fetch(`${base}/api/paper-trading/attribution`, { signal: AbortSignal.timeout(4000) }),
-        fetch(`${base}/api/paper-trading/bot-config`, { signal: AbortSignal.timeout(4000) }).catch(() => null)
+        fetch(`${base}/api/paper-trading/state`, { signal: AbortSignal.timeout(12000) }),
+        fetch(`${base}/api/paper-trading/attribution`, { signal: AbortSignal.timeout(12000) }),
+        fetch(`${base}/api/paper-trading/bot-config`, { signal: AbortSignal.timeout(12000) }).catch(() => null),
       ]);
 
       if (!stateResp.ok || !attrResp.ok) {
@@ -147,7 +172,7 @@ export function PaperTradingJournalScreen() {
         setRefreshing(false);
       }
     }
-  }, []);
+  }, [loadH8Track]);
 
   const handleToggleBot = async (enable: boolean) => {
     const previous = botConfig;
@@ -188,6 +213,30 @@ export function PaperTradingJournalScreen() {
       setError(err?.message || 'Failed to execute bot step.');
     } finally {
       setSteppingBot(false);
+    }
+  };
+
+  const handleRunH8Step = async () => {
+    setSteppingH8(true);
+    setError(null);
+    try {
+      const base = getProxyBase();
+      const resp = await fetch(`${base}/api/paper-trading/h8-track/step`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({})
+      });
+      if (!resp.ok) {
+        throw new Error(`H8 Paper-Track step failed (HTTP ${resp.status})`);
+      }
+      const resJson = await resp.json();
+      if (resJson?.success && resJson.data) {
+        setH8Track(resJson.data);
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Failed to step H8 paper-only track.');
+    } finally {
+      setSteppingH8(false);
     }
   };
 
@@ -272,6 +321,22 @@ export function PaperTradingJournalScreen() {
             }`}
           >
             Logged Picks ({dailyPicks.length})
+          </button>
+          <button
+            onClick={() => {
+              setActiveTab('h8track');
+              if (!h8Track && !h8Loading) loadH8Track();
+            }}
+            className={`border-b-2 px-4 py-2.5 transition-colors flex items-center gap-1.5 ${
+              activeTab === 'h8track'
+                ? 'border-amber-400 text-amber-300'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <span>H8 Paper-Only Track</span>
+            <span className="rounded-full bg-amber-500/20 border border-amber-500/40 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
+              UNVERIFIED LIVE
+            </span>
           </button>
         </div>
       </div>
@@ -725,6 +790,148 @@ export function PaperTradingJournalScreen() {
               </tbody>
             </table>
           </div>
+        </div>
+      ) : activeTab === 'h8track' ? (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-amber-500/40 bg-amber-950/25 p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-amber-300 font-bold text-sm">
+                <AlertTriangle size={16} />
+                <span>PAPER-TRADE ONLY — H8 Grand Hybrid Forward Validation (2–3 Months Required)</span>
+              </div>
+              <p className="text-xs text-amber-100/80">
+                H8 (Dots #8 Churn &lt;35% OR Mom RS≥67 + 5D NB3≥15% + Churn &lt;30%, +8% TP / -8% SL / 40d) was designed after viewing 2023–2026 results.
+                Log it side-by-side here against H3 (Dots #8 + Churn &lt;35%, +6% TP / -10% SL) before committing real capital.
+              </p>
+            </div>
+            <button
+              onClick={handleRunH8Step}
+              disabled={steppingH8}
+              className="shrink-0 flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/20 px-3.5 py-2 text-xs font-bold text-amber-200 hover:bg-amber-500/30 disabled:opacity-50 cursor-pointer"
+            >
+              <Play size={13} className={steppingH8 ? 'animate-spin' : ''} />
+              <span>{steppingH8 ? 'Stepping H8 vs H3...' : 'Run H8 Paper Step'}</span>
+            </button>
+          </div>
+
+          {h8Track ? (
+            <>
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                {[h8Track.h8, h8Track.h3].filter(Boolean).map((sl: any) => (
+                  <div key={sl.id} className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-bold text-white">{sl.label}</span>
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300">
+                        Last Step: {sl.lastSteppedDate || 'Not stepped yet'}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-400">{sl.rules?.entry} · <strong>{sl.rules?.exit}</strong></div>
+                    <div className="grid grid-cols-4 gap-2 pt-1 text-xs font-mono">
+                      <div className="rounded-lg bg-slate-950/60 p-2 border border-slate-800">
+                        <div className="text-[10px] text-slate-400">Equity</div>
+                        <div className="font-bold text-white">Rs. {(sl.summary?.equity || 0).toLocaleString()}</div>
+                      </div>
+                      <div className="rounded-lg bg-slate-950/60 p-2 border border-slate-800">
+                        <div className="text-[10px] text-slate-400">Live Ret</div>
+                        <div className={`font-bold ${(sl.summary?.totalReturnPct || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          {(sl.summary?.totalReturnPct || 0) >= 0 ? '+' : ''}{sl.summary?.totalReturnPct ?? 0}%
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-slate-950/60 p-2 border border-slate-800">
+                        <div className="text-[10px] text-slate-400">Live WR</div>
+                        <div className="font-bold text-sky-300">
+                          {sl.summary?.winRatePct != null ? `${sl.summary.winRatePct}%` : '—'} ({sl.summary?.closedCount || 0})
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-slate-950/60 p-2 border border-slate-800">
+                        <div className="text-[10px] text-slate-400">Open</div>
+                        <div className="font-bold text-amber-300">{sl.summary?.openCount || 0} / 5</div>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/60">
+                <div className="border-b border-slate-800 p-4 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-white">
+                      Live H8 Paper-Only Candidates ({h8Track.asOfDate || 'Latest'})
+                    </h3>
+                    <p className="text-xs text-slate-400">
+                      FastGate Exposure: <strong>{Math.round(Number(h8Track.fastGate?.exposure ?? 0) * 100)}%</strong> ({h8Track.fastGate?.regime || 'NEUTRAL'}) · Max 5 slots, 20% cap/stock, strict -8% stop.
+                    </p>
+                  </div>
+                  <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                    h8Track.fastGateActive
+                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                      : 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                  }`}>
+                    {h8Track.fastGateActive ? 'FastGate Active (Paper Entries Open)' : 'FastGate 0% — Cash Protection (Standby Only)'}
+                  </span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-slate-800 bg-slate-950/40 text-slate-400">
+                      <tr>
+                        <th className="p-3">Symbol</th>
+                        <th className="p-3">Sleeve</th>
+                        <th className="p-3 text-right">LTP</th>
+                        <th className="p-3 text-right">RS 63D</th>
+                        <th className="p-3 text-right">5D NB3</th>
+                        <th className="p-3 text-right">5D Churn</th>
+                        <th className="p-3 text-right">H8 TP (+8%)</th>
+                        <th className="p-3 text-right">H8 SL (-8%)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60 text-slate-200 font-mono">
+                      {(h8Track.h8Candidates?.length > 0 ? h8Track.h8Candidates : (h8Track.standbyCandidates || [])).length === 0 ? (
+                        <tr>
+                          <td colSpan={8} className="p-6 text-center text-slate-500 font-sans">
+                            No H8 paper candidates qualified on {h8Track.asOfDate || 'the latest session'}.
+                          </td>
+                        </tr>
+                      ) : (
+                        (h8Track.h8Candidates?.length > 0 ? h8Track.h8Candidates : h8Track.standbyCandidates).map((c: any) => (
+                          <tr key={c.symbol} className="hover:bg-slate-800/30">
+                            <td className="p-3 font-bold text-white font-sans">{c.symbol} <span className="text-[10px] text-slate-400 font-normal">({c.sector})</span></td>
+                            <td className="p-3 font-sans">
+                              <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                c.sleeve === 'DOTS8_CHURN35' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-sky-500/20 text-sky-300'
+                              }`}>
+                                {c.sleeve === 'DOTS8_CHURN35' ? 'Dots #8 + Churn<35%' : 'Mom RS≥67 + Broker E1'}
+                              </span>
+                            </td>
+                            <td className="p-3 text-right text-white font-bold">Rs. {c.ltp}</td>
+                            <td className="p-3 text-right text-sky-300">{c.rs63 ?? '—'}</td>
+                            <td className="p-3 text-right text-emerald-300">{c.nb3_5dPct != null ? `${c.nb3_5dPct}%` : '—'}</td>
+                            <td className="p-3 text-right text-emerald-400">{c.churn5dPct != null ? `${c.churn5dPct}%` : '—'}</td>
+                            <td className="p-3 text-right text-emerald-400">Rs. {c.tpPriceH8}</td>
+                            <td className="p-3 text-right text-rose-400">Rs. {c.slPriceH8}</td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>
+          ) : h8Error ? (
+            <div className="rounded-2xl border border-rose-500/30 bg-rose-950/20 p-5 text-center space-y-2">
+              <div className="text-xs text-rose-300 font-semibold">Failed to load H8 Paper-Only tracker: {h8Error}</div>
+              <button
+                type="button"
+                onClick={() => loadH8Track()}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white cursor-pointer"
+              >
+                Retry Load
+              </button>
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 text-center text-xs text-slate-400">
+              Loading H8 Paper-Only forward tracker...
+            </div>
+          )}
         </div>
       ) : null}
     </div>

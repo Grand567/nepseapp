@@ -30,25 +30,21 @@ test('Alpha Sniper: live SQLite selector, Overheat Guard (>50% breadth), and zer
   assert.ok(Number.isFinite(res.breadthPct) && res.breadthPct >= 0 && res.breadthPct <= 100);
   assert.ok(Array.isArray(res.top3Sectors) && res.top3Sectors.length >= 1);
 
-  // If primaryPick exists, verify all hard veto invariants hold (incl. Broker Churn < 35%)
+  // If primaryPick exists, verify Track 1 & Track 2 are disabled and only Track 3 SM13 low-sample sleeve qualifies
   if (res.primaryPick) {
     const p = res.primaryPick;
+    assert.equal(p.qualifiesTrack1, false, 'Track 1 Graham 5D must be disabled');
+    assert.equal(p.qualifiesTrack2, false, 'Track 2 Quiet Alpha must be disabled');
+    assert.equal(p.qualifiesTrack3, true, 'Only Track 3 SM13 low-sample sleeve qualifies');
+    assert.equal(p.lowSampleSleeve, true, 'Primary pick must carry lowSampleSleeve flag');
     assert.ok(p.avgTurnover20 >= 2_500_000, 'Liquidity >= 25L');
     assert.ok(p.lockinAlert == null, 'No lock-in within 30d');
     assert.ok(p.rvol20 == null || p.rvol20 < 1.5, 'No loud RVOL >= 1.5x spike');
     assert.ok(p.rsi14 == null || p.rsi14 <= 70, 'No overbought RSI > 70');
     assert.ok(p.brokerChurnPct == null || p.brokerChurnPct < 35, `Broker churn must be < 35% (got ${p.brokerChurnPct})`);
-    if (p.qualifiesTrack1 || p.qualifiesTrack2) {
-      assert.ok(p.bcr3BuyPct >= 28 && p.bcr3BuyPct < 58, 'Non-cornered 5D BCR3 in [28%, 58%)');
-      assert.ok(p.nbar5d >= 1.3, '5D NBAR >= 1.3x');
-      assert.ok(p.leadPersistenceDays >= 3, 'Lead persistence >= 3/5d');
-      assert.ok(p.ltpVsVwap5dPct >= -4.0 && p.ltpVsVwap5dPct <= 2.5, '5D VWAP cushion in [-4%, +2.5%]');
-    } else {
-      assert.equal(p.qualifiesTrack3, true, 'Track 3 SM13 qualified');
-      assert.ok(p.bcr3_15d >= 25 && p.bcr3_15d < 58, 'Non-cornered 15D BCR3 in [25%, 58%)');
-      assert.ok(p.nbar15d >= 1.25, '15D NBAR >= 1.25x');
-      assert.ok(p.brokerChurn15dPct < 35, '15D broker churn < 35%');
-    }
+    assert.ok(p.bcr3_15d >= 25 && p.bcr3_15d < 58, 'Non-cornered 15D BCR3 in [25%, 58%)');
+    assert.ok(p.nbar15d >= 1.25, '15D NBAR >= 1.25x');
+    assert.ok(p.brokerChurn15dPct < 35, '15D broker churn < 35%');
     assert.ok(p.executionPlan.gapAbortPrice > p.ltp, 'Gap abort price set above LTP');
     assert.ok(p.executionPlan.slPrice < p.ltp && p.executionPlan.t1Price > p.ltp, 'Valid SL & T1 bracket');
   }
@@ -125,7 +121,8 @@ test('Option A: Unified EOD Priority 0 integration + Morning Digest Gap-Abort bo
   const dry = await dispatchUnifiedEodStrategy({ db, dryRun: true, skipDeepFundamentals: true });
   assert.equal(dry.dryRun, true);
   assert.ok(dry.selection?.alphaSniper, 'Unified EOD attaches selection.alphaSniper');
-  assert.ok(dry.html.includes('PRIORITY 0 — TRIPLE-TRACK ALPHA SNIPER'), 'Unified EOD HTML includes Priority 0 Triple-Track Alpha Sniper headline');
+  assert.ok(dry.html.includes('PRIORITY 0 — 15D VALUE FORTRESS SM13 (LOW-SAMPLE SLEEVE)'), 'Unified EOD HTML includes Priority 0 Low-Sample Sleeve headline');
+  assert.ok(!/81\.3%|93\.3%/.test(dry.html), 'Unified EOD HTML must not contain unverified 81.3% / 93.3% badges');
   assert.ok(!/\bNaN\b|\bundefined\b/.test(dry.html), 'Unified EOD HTML free of NaN/undefined');
 
   const morningHtml = formatMorningDigestHtml([], [], '2026-12-30', {

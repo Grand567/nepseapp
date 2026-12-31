@@ -17269,6 +17269,29 @@ app.post('/api/paper-trading/run-daily-selection', async (req, res) => {
   }
 });
 
+app.get('/api/paper-trading/h8-track', async (req, res) => {
+  try {
+    const { db } = await import('./db/ledgerStore.js');
+    const { getH8PaperTrackSnapshot } = await import('./utils/h8PaperTrackEngine.mjs');
+    const data = getH8PaperTrackSnapshot(db);
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/paper-trading/h8-track/step', async (req, res) => {
+  try {
+    const { db } = await import('./db/ledgerStore.js');
+    const { stepH8PaperTrack } = await import('./utils/h8PaperTrackEngine.mjs');
+    // Strictly idempotent per session date over HTTP (no client-controlled force double-step)
+    const data = stepH8PaperTrack(db, { force: false });
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // ── SYSTEM HEALTH & DAILY MONITORING ENDPOINTS (Step 7) ──────────────────────
 app.get(['/api/system/monitoring-health', '/api/monitoring/health'], async (req, res) => {
   try {

@@ -26,6 +26,7 @@ import {
   formatAlphaSniperTelegramHtml,
   recordAlphaSniperDispatch,
 } from './alphaSniperEngine.mjs';
+import { stepH8PaperTrack } from './h8PaperTrackEngine.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1383,6 +1384,7 @@ export function buildUnifiedEodSelection({
   maxPicks = 3,
   maxLtp = 0, // Backtest-verified: no Rs. 1,000 cap on #5/#8 (+31% to +46% 4Y net; +6.9% OOS WR on #8)
   maxSsdLtp = 1000, // Backtest-verified: keep Rs. 1,000 cap on #9 Clean S_SD (+47.5% vs +44.3% OOS)
+  maxBrokerChurnPct = 35, // Backtest-verified: Broker Churn <35% cuts Dots #8 4Y MaxDD -16.4% -> -10.9% & lifts WR 64.5% -> 70.8%
 } = {}) {
   const lockinMap = customLockinMap || getPromoterLockinMap();
   const refDate = dotSnapshot?.asOfDate || twoPillarScan?.sessionDate || sixStageScan?.sessionDate || null;
@@ -1419,7 +1421,7 @@ export function buildUnifiedEodSelection({
   };
 
   const dotTop = Array.isArray(dotSnapshot?.topSignals) ? dotSnapshot.topSignals : [];
-  const filterStats = { highPriceCount: 0, lowSsdCount: 0, fundamentalVetoCount: 0, lockinVetoCount: 0 };
+  const filterStats = { highPriceCount: 0, lowSsdCount: 0, fundamentalVetoCount: 0, lockinVetoCount: 0, churnVetoCount: 0 };
   const fundamentalVetoes = [];
   const seenVetoSyms = new Set();
   const recordVeto = (symbol, reason, extra = {}) => {
@@ -1429,14 +1431,22 @@ export function buildUnifiedEodSelection({
     fundamentalVetoes.push({ symbol: sym, reasons: Array.isArray(reason) ? reason : [reason], ...extra });
   };
 
-  // Shared safety gate for #5, #8, #9 (fundamental health FAIL + promoter lock-in cliff)
-  const passesSafetyGates = (s, { checkHealth = true, extra = {} } = {}) => {
+  // Shared safety gate for #5, #8, #9 (fundamental health FAIL + promoter lock-in cliff + Broker Churn <35% guard)
+  const passesSafetyGates = (s, { checkHealth = true, checkChurn = false, extra = {} } = {}) => {
     const sym = String(s?.symbol || '').toUpperCase().trim();
     if (!sym) return false;
     if (isInLockinCliff(sym, refDate, lockinMap)) {
       filterStats.lockinVetoCount += 1;
       recordVeto(sym, 'Promoter lock-in cliff', extra);
       return false;
+    }
+    if (checkChurn && maxBrokerChurnPct > 0) {
+      const churnVal = s?.brokerChurn5dPct ?? s?.broker?.brokerChurn5dPct ?? null;
+      if (churnVal !== null && Number.isFinite(Number(churnVal)) && Number(churnVal) >= maxBrokerChurnPct) {
+        filterStats.churnVetoCount += 1;
+        recordVeto(sym, `High 5D broker churn (${round(churnVal, 1)}% >= ${maxBrokerChurnPct}%)`, extra);
+        return false;
+      }
     }
     if (checkHealth) {
       const fh = s.fundamentalHealth || (s.fundamentals ? evaluateFundamentalHealthGate(s.fundamentals) : null);
@@ -1479,8 +1489,9 @@ export function buildUnifiedEodSelection({
     const fundamentalHealth = s.fundamentalHealth
       || (s.fundamentals ? evaluateFundamentalHealthGate(s.fundamentals) : null);
 
-    // BUG-TG1: Hard-exclude FUNDAMENTAL VETO (FAIL) & promoter lock-in cliff stocks from active Top-3 buy slots
+    // BUG-TG1 + Broker Churn <35% Guard: Hard-exclude FUNDAMENTAL VETO (FAIL), lock-in cliff, & high churn (>=35%)
     if (!passesSafetyGates({ ...s, fundamentalHealth }, {
+      checkChurn: true,
       extra: {
         trailArmPct,
         trailArmPrice,
@@ -1504,8 +1515,11 @@ export function buildUnifiedEodSelection({
       winRatePct: Number(s.historicalWinRatePct || (s.convictionTier === 'A+' ? 75.0 : 79.3)),
       score: Number(s.dotScore || 0),
       ssdPct: ssdVal,
+      brokerChurn5dPct: s.brokerChurn5dPct ?? s.broker?.brokerChurn5dPct ?? null,
       slPrice,
       tpPrice,
+      h3TpPrice: snapTick(ltp * 1.06),
+      h3SlPrice: snapTick(ltp * 0.90),
       trailArmPrice,
       trailArmPct,
       chaseCapPrice,
@@ -1605,7 +1619,7 @@ export function buildUnifiedEodSelection({
     if (!sym || pickSyms.has(sym)) return false;
     const ltpVal = Number(s.ltp || 0);
     if (maxLtp > 0 && ltpVal > maxLtp) return false;
-    return passesSafetyGates({ ...s, fundamentalHealth: s.fundamentalHealth || dotHealthBySym.get(sym) || null });
+    return passesSafetyGates({ ...s, fundamentalHealth: s.fundamentalHealth || dotHealthBySym.get(sym) || null }, { checkChurn: true });
   });
 
   const rawSsdPool = Array.isArray(dotSnapshot?.ssdMomentumTop10) ? dotSnapshot.ssdMomentumTop10 : [];
@@ -1738,8 +1752,8 @@ export function formatUnifiedEodTelegramHtml(selection) {
 
   lines.push(
     hasLegacyStacks
-      ? `<i>Stack: P0 Dual-Track Alpha Sniper → P1 Dot A+/A → P2 Two-Pillar v2 → P3 6-Stage T1</i>`
-      : `<i>Stack: P0 Alpha Sniper (76–81% WR) → Combined Book (#5 Dots • #8 Tier-B • #9 Clean S_SD ≤1K)</i>`,
+      ? `<i>Stack: P0 15D SM13 Sleeve → P1 Dot A+/A (Churn &lt;35%) → P2 Two-Pillar v2 → P3 6-Stage T1</i>`
+      : `<i>Stack: P0 15D SM13 Low-Sample (62.8% 4Y WR, N=43) → Combined Book (#5/#8 Dots Churn &lt;35% • #9 Clean S_SD ≤1K)</i>`,
     `──────────────────────────`,
   );
 
@@ -1761,6 +1775,7 @@ export function formatUnifiedEodTelegramHtml(selection) {
     if (fsStats?.lowSsdCount > 0) filterParts.push(`${fsStats.lowSsdCount} (S_SD &lt; 70%)`);
     if (fsStats?.fundamentalVetoCount > 0) filterParts.push(`${fsStats.fundamentalVetoCount} (Fundamental Veto)`);
     if (fsStats?.lockinVetoCount > 0) filterParts.push(`${fsStats.lockinVetoCount} (Lock-in Cliff)`);
+    if (fsStats?.churnVetoCount > 0) filterParts.push(`${fsStats.churnVetoCount} (Broker Churn ≥35%)`);
     const filterLine = filterParts.length > 0 ? `\n<i>Filtered: ${filterParts.join(', ')}</i>` : '';
     lines.push(
       `🛡️ <b>NO ENTRY TODAY — Hold Cash</b>`,
@@ -1774,6 +1789,7 @@ export function formatUnifiedEodTelegramHtml(selection) {
     selection.picks.forEach((p, idx) => {
       const conf = p.engines.length > 1 ? ` | 🔥 <b>${p.engines.length}/3 Confluence</b>` : '';
       const ssdTag = p.ssdPct != null && Number.isFinite(Number(p.ssdPct)) ? ` | S_SD ${round(p.ssdPct, 1)}%` : '';
+      const churnTag = p.brokerChurn5dPct != null && Number.isFinite(Number(p.brokerChurn5dPct)) ? ` | Churn ${round(p.brokerChurn5dPct, 1)}%` : '';
       const hydroTag = p.isHydroRotation ? ` <i>[Hydro Rotation]</i>` : '';
       const vetoHeaderTag = p.fundamentalHealth?.status === 'FAIL' ? ` 🔴 <b>[FUNDAMENTAL VETO]</b>` : '';
       const hasChaseCap = p.chaseCapPrice != null && Number.isFinite(Number(p.chaseCapPrice)) && Number(p.chaseCapPrice) > 0;
@@ -1822,7 +1838,7 @@ export function formatUnifiedEodTelegramHtml(selection) {
       }
       lines.push(
         `<b>#${idx + 1} <code>$${escapeHtml(p.symbol)}</code></b> (${escapeHtml(p.sector)})${hydroTag}${vetoHeaderTag}`,
-        `• <b>Engine:</b> ${escapeHtml(p.engineLabel)} (${wrDisp}${ssdTag})${conf}`,
+        `• <b>Engine:</b> ${escapeHtml(p.engineLabel)} (${wrDisp}${ssdTag}${churnTag})${conf}`,
         `• <b>${planLabel}:</b> LTP Rs. ${p.ltp}${chaseTag} | SL Rs. ${p.slPrice}${trailPxTag} | TP Rs. ${p.tpPrice}${rrTag} (<i>${escapeHtml(p.exitNote)}</i>)${dipLine}${sizingLine}${freshTag}${healthTag}`,
         ``
       );
@@ -1846,8 +1862,8 @@ export function formatUnifiedEodTelegramHtml(selection) {
       (s) => `<code>$${escapeHtml(s.symbol)}</code> (${round(s.ssd?.ssdPct, 1)}%)`
     );
     const tbHeader = fg && fg.exposure === 0
-      ? `🟡 <b>#8 Tier-B S_SD ≥ 85% (STANDBY — Cash Gate 0%):</b>`
-      : `⚡ <b>#8 Tier-B S_SD ≥ 85% (72.1% OOS WR):</b>`;
+      ? `🟡 <b>#8 Tier-B S_SD ≥ 85% · Churn &lt;35% (STANDBY — Cash Gate 0%):</b>`
+      : `⚡ <b>#8 Tier-B S_SD ≥ 85% · Churn &lt;35% (70.8% 4Y WR):</b>`;
     lines.push(`${tbHeader} ${tbList.join(', ')}`);
   }
 
@@ -2045,6 +2061,11 @@ export async function dispatchUnifiedEodStrategy({
       });
       if (selection.alphaSniper?.primaryPick) {
         recordAlphaSniperDispatch(activeDb, selection.alphaSniper);
+      }
+      try {
+        stepH8PaperTrack(activeDb, { dotSnapshot });
+      } catch (h8Err) {
+        console.warn('[UnifiedEod] H8 paper-only forward step notice:', h8Err?.message || h8Err);
       }
     }
     return {
