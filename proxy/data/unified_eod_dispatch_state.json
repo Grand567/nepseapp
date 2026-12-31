@@ -1,8 +1,10 @@
 {
-  "lastDispatchedDate": "2026-12-29",
-  "dispatchedAt": "2026-12-29T09:33:37.480Z",
+  "lastDispatchedDate": "2026-12-31",
+  "dispatchedAt": "2026-12-31T09:33:06.070Z",
   "picks": [
+    "MEN",
     "STC",
     "KSBBL"
-  ]
+  ],
+  "alphaSniperPick": null
 }
