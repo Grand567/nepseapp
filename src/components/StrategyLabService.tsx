@@ -22,6 +22,7 @@ interface StrategyDef {
   description: string;
   entryRule: string;
   exitRule: string;
+  empiricalWarning?: string;
   filterFn: (stock: any) => boolean;
 }
 
@@ -41,15 +42,16 @@ const STRATEGIES: StrategyDef[] = [
   },
   {
     id: 'ema_golden_cross',
-    name: 'EMA 20 / 50 Bullish Trend Rider',
+    name: 'EMA 20 / 50 Trend Rider (⚠️ High Loss Risk)',
     type: 'Trend-Following',
-    benchmarkWinRate: 62.0,
-    benchmarkProfitFactor: 2.45,
-    benchmarkMaxDrawdown: 9.8,
+    benchmarkWinRate: 34.3,
+    benchmarkProfitFactor: 0.73,
+    benchmarkMaxDrawdown: 66.5,
     avgHoldingDays: 28,
-    description: 'Classic institutional trend-following strategy riding multi-week markup legs when short-term momentum overtakes medium-term.',
+    description: 'Classic EMA 20/50 trend-following preset kept for educational comparison only. Full 4-year NEPSE audit (2023–2026, 370 trades) recorded 34.3% WR and -61.8% net loss after NEPSE fees and T+2 lock.',
     entryRule: '20-day EMA crosses above 50-day EMA; daily volume > 1.3× 20-day average',
     exitRule: '20 EMA closes below 50 EMA or 6% trailing stop triggered.',
+    empiricalWarning: '4-Year NEPSE Portfolio Audit (2023–2026, 370 trades): 34.3% Net Win Rate, -61.8% Total Loss, -66.5% Max Drawdown (PF 0.73x). Do NOT use standalone — plain technical crossovers lose money after NEPSE costs.',
     filterFn: (s) => s.ltp > s.ema20 && s.technicalScore > 60 && s.pChange > 0,
   },
   {
@@ -690,6 +692,16 @@ export function StrategyLabService({ onSelectStock }: { onSelectStock?: (s: any)
         <p className="text-xs text-slate-300 leading-relaxed">
           {activeStrategy.description}
         </p>
+
+        {activeStrategy.empiricalWarning && (
+          <div className="p-3 rounded-xl border border-rose-500/40 bg-rose-950/35 text-xs text-rose-200 flex items-start gap-2">
+            <ShieldAlert size={16} className="text-rose-400 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-bold text-rose-300 uppercase tracking-wide text-[10px] block">Empirical Backtest Warning — Flagged Preset</span>
+              <span>{activeStrategy.empiricalWarning}</span>
+            </div>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 pt-1 font-mono text-xs">
           <div className="p-3 rounded-xl border border-emerald-800/40 bg-emerald-950/20">

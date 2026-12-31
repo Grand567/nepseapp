@@ -294,7 +294,7 @@ interface ServiceDef { id: string; name: string; icon: LucideIcon; color: string
 const ALL_SERVICES: ServiceDef[] = [
   // ── 1. Flagship Analytical Suites (15 Tools) ──
   { id: 'swing-trade-selector',       name: '🎯 Short-Term Swing Selector & Edge Validator', icon: Target,             color: 'rose',    cat: 'flagship', star: true },
-  { id: 'alpha-sniper',               name: '🎯 Triple-Track Alpha Sniper (@Drabyashreebot)', icon: Crosshair,          color: 'emerald', cat: 'flagship', star: true },
+  { id: 'alpha-sniper',               name: '🎯 Alpha Sniper · 15D SM13 Low-Sample (@Drabyashreebot)', icon: Crosshair,          color: 'emerald', cat: 'flagship', star: true },
   { id: 'master-100-profit',          name: '👑 Master Quantitative Alpha Engine',          icon: Crown,              color: 'emerald', cat: 'flagship', star: true },
   { id: 'multibagger-hunter',         name: '🎯 8-Gate Multibagger Hunter Screener',        icon: Target,             color: 'rose',    cat: 'flagship', star: true },
   { id: 'minervini-leaderboard',      name: '🏆 Minervini Stage 2 Leader Board + OAMI',     icon: Award,              color: 'purple',  cat: 'flagship', star: true },

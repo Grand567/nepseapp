@@ -66,15 +66,19 @@ export default function AlphaSniperService({ onSelectStock, stocks = [] }: Props
           <div>
             <h2 className="text-base sm:text-lg font-black text-white flex items-center gap-2">
               <Crosshair className="w-4 h-4 text-emerald-400" />
-              Triple-Track Alpha Sniper (@Drabyashreebot Sync)
+              Alpha Sniper · 15D SM13 Low-Sample Sleeve (@Drabyashreebot Sync)
               {data?.asOfDate && (
                 <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                   {data.asOfDate}
                 </span>
               )}
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                LOW-SAMPLE SLEEVE (N=43)
+              </span>
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              T1: Graham Fortress (81.3% 20D WR) · T2: Quiet Alpha (62.8% 20D WR) · T3: 15D Value Fortress SM13 (93.3% 20D WR) — all guarded by <strong>Broker Churn &lt;35%</strong>.
+              Active: <strong>Track 3 · 15D Value Fortress SM13</strong> (4Y Audit: <strong>62.8% WR, N=43</strong> · OOS 64.3% WR, N=28 · static fundamentals caveat) guarded by <strong>Broker Churn &lt;35%</strong>.{' '}
+              <span className="text-rose-300/90">Track 2 (Quiet Alpha: -40.2% 4Y) &amp; Track 1 (-3.7% 4Y) disabled.</span>
             </p>
           </div>
           <button
@@ -235,7 +239,7 @@ export default function AlphaSniperService({ onSelectStock, stocks = [] }: Props
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-black text-white">🔬 22-Feature Single-Stock Veto Scanner (Mirrors Telegram <code>/scan SYMBOL</code>)</h3>
-            <p className="text-[11px] text-slate-400">Check any NEPSE scrip against Track 1, Track 2, and all 8 Hard Red-Flag Vetoes before buying.</p>
+            <p className="text-[11px] text-slate-400">Check any NEPSE scrip against Track 3 (15D SM13 Low-Sample Sleeve) and all 9 Hard Red-Flag Vetoes (incl. Broker Churn &lt;35%) before buying.</p>
           </div>
           <form onSubmit={handleScan} className="flex items-center gap-1.5">
             <div className="relative">
@@ -283,9 +287,9 @@ export default function AlphaSniperService({ onSelectStock, stocks = [] }: Props
                   <div className="font-mono text-white font-bold">Rs. {scanResult.ltp} · RS {scanResult.rsRating ?? '—'} · Score {scanResult.score}</div>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 font-mono text-[11px]">
-                  <div>T1 (Graham): <strong className={scanResult.qualifiesTrack1 ? 'text-emerald-400' : 'text-slate-400'}>{scanResult.qualifiesTrack1 ? 'PASS' : 'NO'}</strong></div>
-                  <div>T2 (Quiet): <strong className={scanResult.qualifiesTrack2 ? 'text-emerald-400' : 'text-slate-400'}>{scanResult.qualifiesTrack2 ? 'PASS' : 'NO'}</strong></div>
-                  <div>T3 (15D SM13): <strong className={scanResult.qualifiesTrack3 ? 'text-emerald-400' : 'text-slate-400'}>{scanResult.qualifiesTrack3 ? 'PASS' : 'NO'}</strong></div>
+                  <div>T1 (Graham): <strong className="text-rose-400">DISABLED (-3.7% 4Y)</strong></div>
+                  <div>T2 (Quiet): <strong className="text-rose-400">DISABLED (-40.2% 4Y)</strong></div>
+                  <div>T3 (15D SM13): <strong className={scanResult.qualifiesTrack3 ? 'text-emerald-400' : 'text-slate-400'}>{scanResult.qualifiesTrack3 ? 'PASS (N=43 Sleeve)' : 'NO'}</strong></div>
                   <div>5D BCR3 / NBAR: <strong className="text-sky-300">{scanResult.bcr3BuyPct ?? '—'}% / {scanResult.nbar5d ?? '—'}×</strong></div>
                   <div>Churn (5D / 15D): <strong className={(scanResult.brokerChurn5dPct ?? 0) < 35 ? 'text-emerald-400' : 'text-rose-400'}>{scanResult.brokerChurn5dPct ?? '—'}% / {scanResult.brokerChurn15dPct ?? '—'}%</strong></div>
                   <div>Graham / EPS: <strong className="text-amber-300">{scanResult.grahamIntrinsic ? `Rs. ${scanResult.grahamIntrinsic}` : '—'} / {scanResult.eps ?? '—'}</strong></div>

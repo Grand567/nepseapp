@@ -1,24 +1,22 @@
 // proxy/utils/alphaSniperEngine.mjs
 /**
- * Drabyashree NEPSE — Triple-Track Alpha Sniper Engine (Option A Single Source of Truth)
- * ────────────────────────────────────────────────────────────────────────────────────
- * Empirically validated on 6Y (2020–2026), 1Y SQLite, and 71-session full-stack Smart Money
- * zero-lookahead NEPSE observations (net of 0.95% friction + 7.5% CGT, T+2 settlement compliant):
+ * Drabyashree NEPSE — Alpha Sniper Engine (Track 3 · 15D Value Fortress SM13 Low-Sample Sleeve)
+ * ────────────────────────────────────────────────────────────────────────────────────────────
+ * Empirically audited on 4-Year full portfolio backtest (2023-01-01 to 2026-12-29, 278 pure
+ * NEPSE equities, Rs. 20L capital, T+1 open, CDSC T+2 lock, 5-tier SEBON + DP + 7.5% CGT):
  *
- *   Track 1 — GRAHAM VALUE FORTRESS (5D Smart Money + Low Churn < 35%):
- *     LTP <= 1.15 * sqrt(22.5 * EPS * BVPS), EPS >= 10, RS >= 75, (VDU || BBW <= 9.5%),
- *     5D Smart Money (BCR3 28%..58%, NBAR >= 1.3x, Lead >= 3/5d, VWAP [-4%, +2.5%], Churn < 35%)
- *     -> 20D Backtest: 81.3% WR, +3.13% avg net, PF 16.70 | 10D: 77.3% WR (PF 10.70)
- *
- *   Track 2 — QUIET ALPHA MOMENTUM (5D Smart Money + Low Churn < 35%, zero fundamentals):
- *     RS >= 80, Strict Volume Dry-Up (VDU), 5D Smart Money (same cross-stripped & churn < 35% gates)
- *     -> 20D Backtest: 62.8% WR (+11.9% lift vs no churn cap), +0.70% avg net, 59.1% OOS WR
- *
- *   Track 3 — 15D POSITIONAL VALUE FORTRESS (SM13):
+ *   Track 3 — 15D POSITIONAL VALUE FORTRESS (SM13) [ACTIVE — LOW-SAMPLE SLEEVE]:
  *     LTP <= 1.20 * sqrt(22.5 * EPS * BVPS), EPS >= 10,
  *     15D Smart Money (BCR3 25%..58%, NBAR >= 1.25x, VWAP [-5%, +3%], Churn < 35%)
- *     -> 20D Backtest: 93.3% WR (N=15, 10 syms), +4.42% avg net, PF 47.99, 85.7% OOS WR
- *     -> Combined Triple-Track (T1|T2|T3, Churn < 35%): 71.4% WR, +1.69% avg, 65.5% OOS WR, PF 2.20
+ *     -> 4Y Portfolio Audit: 62.8% Net WR (N=43 trades), +22.34% net, MaxDD -4.98%, PF 2.35x
+ *     -> Blind OOS (2024-10..2026-12): 64.3% WR (N=28), +11.62% net, MaxDD -4.80%, PF 2.10x
+ *     -> Caveat: Low sample size (N=43) and uses static fundamentals snapshot (look-ahead risk).
+ *
+ *   Track 1 (Graham Fortress 5D) & Track 2 (Quiet Alpha Momentum) [DISABLED]:
+ *     Disabled after 4Y portfolio audit showed persistent losses net of NEPSE friction:
+ *     - Track 2 Quiet Alpha: 41.1% WR (N=192), -40.24% net 4Y / -29.44% OOS (PF 0.64x)
+ *     - Track 1 Graham 5D:   40.0% WR (N=75),   -3.74% net 4Y /  -2.58% OOS (PF 0.83x)
+ *     - Combined Triple-Track: 40.4% WR (N=208), -39.87% net 4Y / -32.54% OOS (PF 0.67x)
  *
  *   Universal Hard Guards:
  *     1. Market Overheat Cap: Breadth (% liquid > EMA20) <= 50%
@@ -27,8 +25,8 @@
  *     4. No Loud T+2 Retail Spike: RVOL < 1.5x
  *     5. No Overbought Exhaustion: RSI(14) <= 70
  *     6. No Cornered / Circuit / Ex-CA Traps: BCR3 < 58%, posCircuitStreak < 2, !exCaDetectedOnLatest
- *     7. Cost-Basis Discipline: LTP vs Lead Broker VWAP in [-4%, +2.5%] (5D) / [-5%, +3%] (15D)
- *     8. Broker Churn Guard: Cross-stripped broker churn < 35% (cuts 18.8% WR wash/flip traps)
+ *     7. Cost-Basis Discipline: LTP vs Lead Broker VWAP in [-5%, +3%] (15D)
+ *     8. Broker Churn Guard: Cross-stripped broker churn < 35% (cuts wash/flip traps)
  *     9. Zero-Sum Conservation Proof (Delta = 0) & 5-Session Per-Symbol Cooldown
  */
 
@@ -323,21 +321,23 @@ function evaluateCandidateContext(db, sym, s, ctx) {
   const passesInst15Sm13 = inst15Reasons.length === 0;
 
   const passesQuiet = Boolean(s.isVolumeDryUp || (s.bbw20Pct != null && s.bbw20Pct <= 9.5));
-  const qualifiesTrack1 = failedVetoes.length === 0 && passesInst5 && isGraham && (s.rsRating ?? 0) >= 75 && passesQuiet;
-  const qualifiesTrack2 = failedVetoes.length === 0 && passesInst5 && (s.rsRating ?? 0) >= 80 && Boolean(s.isVolumeDryUp);
+  // Track 1 (40.0% WR, -3.7% 4Y) and Track 2 Quiet Alpha (41.1% WR, -40.2% 4Y) are DISABLED for live signals.
+  // Keep raw diagnostic flags for /scan inspection only; ONLY Track 3 (15D SM13 low-sample sleeve) qualifies.
+  const qualifiesTrack1Raw = failedVetoes.length === 0 && passesInst5 && isGraham && (s.rsRating ?? 0) >= 75 && passesQuiet;
+  const qualifiesTrack2Raw = failedVetoes.length === 0 && passesInst5 && (s.rsRating ?? 0) >= 80 && Boolean(s.isVolumeDryUp);
+  const qualifiesTrack1 = false;
+  const qualifiesTrack2 = false;
   const qualifiesTrack3 = commonVetoes.length === 0 && passesInst15Sm13 && isGraham120;
 
-  const isMinervini = (qualifiesTrack1 || qualifiesTrack2 || qualifiesTrack3 || ctx.forceMinerviniCheck)
+  const isMinervini = (qualifiesTrack3 || ctx.forceMinerviniCheck)
     ? computeMinerviniFlag(db, sym, s)
     : false;
 
   // Multi-Feature Confluence Score (0-99)
   const confluences = [];
-  if (qualifiesTrack1) confluences.push('Graham Value Fortress');
-  if (qualifiesTrack2) confluences.push('Quiet Alpha VDU');
-  if (qualifiesTrack3) confluences.push('15D Value Fortress (SM13)');
-  if (churn5 != null && churn5 < 25) confluences.push(`Ultra-Clean Flow (${churn5}% churn)`);
-  else if (qualifiesTrack3 && churn15 != null && churn15 < 25) confluences.push(`Ultra-Clean 15D Flow (${churn15}% churn)`);
+  if (qualifiesTrack3) confluences.push('15D Value Fortress SM13 (Low-Sample Sleeve · N=43)');
+  if (qualifiesTrack3 && churn15 != null && churn15 < 25) confluences.push(`Ultra-Clean 15D Flow (${churn15}% churn)`);
+  else if (churn5 != null && churn5 < 25) confluences.push(`Ultra-Clean 5D Flow (${churn5}% churn)`);
   if (inTopSector) confluences.push(`Top-3 Sector (${s.sector})`);
   if (hasHiddenBull) confluences.push('Hidden Bullish Div');
   if (isMinervini) confluences.push('Minervini Stage 2');
@@ -348,8 +348,6 @@ function evaluateCandidateContext(db, sym, s, ctx) {
 
   const rawScore =
     (s.rsRating || 0) * 0.40 +
-    (qualifiesTrack1 ? 25 : 0) +
-    (qualifiesTrack2 ? 20 : 0) +
     (qualifiesTrack3 ? 22 : 0) +
     (inTopSector ? 15 : 0) +
     (hasHiddenBull ? 12 : 0) +
@@ -357,26 +355,17 @@ function evaluateCandidateContext(db, sym, s, ctx) {
     (hasInst15 ? 10 : 0) +
     (s.isNr7 ? 6 : 0) +
     (hasTapeCatalyst ? 5 : 0) +
-    Math.min(15, ((qualifiesTrack3 && !qualifiesTrack1 && !qualifiesTrack2 ? nbar15 : nbar5) || 0) * 5);
+    Math.min(15, (nbar15 || nbar5 || 0) * 5);
 
   const score = Math.min(99, Math.round(rawScore));
-  const track =
-    (qualifiesTrack1 && qualifiesTrack2) ? 'DUAL_TRACK_FORTRESS_ALPHA' :
-    (qualifiesTrack1 && qualifiesTrack3) ? 'FORTRESS_SM13_COMBO' :
-    qualifiesTrack1 ? 'GRAHAM_FORTRESS' :
-    qualifiesTrack3 ? 'POSITIONAL_FORTRESS_SM13' :
-    qualifiesTrack2 ? 'QUIET_ALPHA' :
-    'NONE';
+  const track = qualifiesTrack3 ? 'POSITIONAL_FORTRESS_SM13' : 'NONE';
 
   const trackLabel =
-    track === 'DUAL_TRACK_FORTRESS_ALPHA' ? 'Track 1+2 · Graham Fortress + Quiet Alpha' :
-    track === 'FORTRESS_SM13_COMBO' ? 'Track 1+3 · Graham Fortress + 15D SM13' :
-    track === 'GRAHAM_FORTRESS' ? 'Track 1 · Graham Value Fortress (81.3% 20D WR · Churn <35%)' :
-    track === 'POSITIONAL_FORTRESS_SM13' ? 'Track 3 · 15D Value Fortress SM13 (93.3% 20D WR · Churn <35%)' :
-    track === 'QUIET_ALPHA' ? 'Track 2 · Quiet Alpha Momentum (62.8% 20D WR · Churn <35%)' :
-    'Did Not Qualify';
+    track === 'POSITIONAL_FORTRESS_SM13'
+      ? 'Track 3 · 15D Value Fortress SM13 (Low-Sample Sleeve · 62.8% 4Y WR, N=43 · Static Fundamentals)'
+      : 'Did Not Qualify (Track 1 & Track 2 Disabled)';
 
-  const use15dRef = qualifiesTrack3 && !qualifiesTrack1 && !qualifiesTrack2;
+  const use15dRef = qualifiesTrack3;
   const effVwapRef = use15dRef ? (leadBuyVwap15 ?? leadBuyVwap) : (leadBuyVwap ?? leadBuyVwap15);
   const effChurn = use15dRef ? churn15 : churn5;
 
@@ -388,6 +377,11 @@ function evaluateCandidateContext(db, sym, s, ctx) {
     qualifiesTrack1,
     qualifiesTrack2,
     qualifiesTrack3,
+    qualifiesTrack1Raw,
+    qualifiesTrack2Raw,
+    track1Disabled: true,
+    track2Disabled: true,
+    lowSampleSleeve: qualifiesTrack3,
     score,
     ltp: s.ltp,
     pChange: s.pChange,
@@ -592,8 +586,23 @@ export function selectAlphaSniperPicks(db, opts = {}) {
     regime,
     regimeLabel:
       regime === 'OVERHEATED_HOLD' ? '🔴 OVERHEATED (>50% > EMA20) — 0 Buys (Wait for Pullback)' :
-      regime === 'DEFENSIVE_SELECTIVE' ? '🟡 DEFENSIVE SELECTIVE (Weak Breadth — Strict Track 1/2 Only)' :
-      '🟢 ACTIVE SNIPER (Healthy Breadth ≤ 50%)',
+      regime === 'DEFENSIVE_SELECTIVE' ? '🟡 DEFENSIVE SELECTIVE (Weak Breadth — Track 3 SM13 Low-Sample Sleeve Only)' :
+      '🟢 ACTIVE SLEEVE · Track 3 15D SM13 (Breadth ≤ 50% · T1/T2 Disabled)',
+    activeTrackPolicy: 'TRACK_3_SM13_LOW_SAMPLE_ONLY',
+    disabledTracks: [
+      { id: 'TRACK_2_QUIET_ALPHA', reason: 'Disabled — 4Y audit: 41.1% WR, -40.2% net (N=192), -29.4% OOS' },
+      { id: 'TRACK_1_GRAHAM_5D', reason: 'Disabled — 4Y audit: 40.0% WR, -3.7% net (N=75), -2.6% OOS' },
+    ],
+    empiricalBenchmark: {
+      track: 'Track 3 · 15D Value Fortress SM13',
+      trades4Y: 43,
+      winRate4YPct: 62.8,
+      netReturn4YPct: 22.34,
+      maxDd4YPct: -4.98,
+      oosTrades: 28,
+      oosWinRatePct: 64.3,
+      caveat: 'Low-sample sleeve (N=43) with static fundamentals snapshot look-ahead caveat; size small.',
+    },
     zeroSumVerified,
     selfCrossPct: ctx.zeroSum?.selfCrossPct ?? null,
     top3Sectors: ctx.top3Sectors,
@@ -801,14 +810,15 @@ export function formatAlphaSniperTelegramHtml(result, { mode = 'standalone' } = 
   const lines = [];
   if (mode === 'eod_headline') {
     lines.push(
-      `🎯 <b>PRIORITY 0 — TRIPLE-TRACK ALPHA SNIPER</b>`,
-      `📊 <b>Breadth:</b> ${result.breadthPct}% &gt; EMA20 · ${zsBadge}`,
+      `🎯 <b>PRIORITY 0 — 15D VALUE FORTRESS SM13 (LOW-SAMPLE SLEEVE)</b>`,
+      `📊 <b>Breadth:</b> ${result.breadthPct}% &gt; EMA20 · ${zsBadge} · <i>62.8% 4Y WR (N=43) · T1/T2 Disabled</i>`,
     );
   } else {
     lines.push(
-      `🎯 <b>DRABYASHREE TRIPLE-TRACK ALPHA SNIPER</b>`,
+      `🎯 <b>DRABYASHREE 15D SM13 VALUE FORTRESS (LOW-SAMPLE SLEEVE)</b>`,
       `📅 <b>Session:</b> <code>${escapeHtml(result.asOfDate || 'Latest')}</code> | 📊 <b>Breadth:</b> ${result.breadthPct}% &gt; EMA20`,
       `🚦 <b>Regime:</b> ${escapeHtml(result.regimeLabel)}`,
+      `ℹ️ <i>4Y Audit: 62.8% WR (N=43, static fundamentals caveat) · Track 2 Quiet Alpha &amp; Track 1 disabled</i>`,
       `${zsBadge}`,
       `──────────────────────────`,
     );
@@ -867,7 +877,7 @@ export function formatSingleSymbolScanHtml(audit) {
     `• <b>Smart Money (5D):</b> BCR3 ${audit.bcr3BuyPct ?? '—'}% | NBAR ${audit.nbar5d ?? '—'}× | Churn ${audit.brokerChurn5dPct ?? '—'}% | Lead #${audit.leadBrokerId ?? '—'} (${audit.leadPersistenceDays}/5d) | VWAP ${audit.ltpVsVwap5dPct != null ? `${audit.ltpVsVwap5dPct >= 0 ? '+' : ''}${audit.ltpVsVwap5dPct}%` : '—'}`,
     `• <b>Smart Money (15D SM13):</b> BCR3 ${audit.bcr3_15d ?? '—'}% | NBAR ${audit.nbar15d ?? '—'}× | Churn ${audit.brokerChurn15dPct ?? '—'}% | VWAP ${audit.ltpVsVwap15dPct != null ? `${audit.ltpVsVwap15dPct >= 0 ? '+' : ''}${audit.ltpVsVwap15dPct}%` : '—'}`,
     `• <b>Valuation &amp; Div:</b> Graham ${audit.grahamIntrinsic ? `Rs. ${audit.grahamIntrinsic}` : '—'} | EPS ${audit.eps ?? '—'} | P/E ${audit.pe ?? '—'} | Div Streak ${audit.divStreak}Y`,
-    `• <b>T1 (Graham):</b> ${audit.qualifiesTrack1 ? '✅ PASS' : '❌ NO'} | <b>T2 (Quiet):</b> ${audit.qualifiesTrack2 ? '✅ PASS' : '❌ NO'} | <b>T3 (15D SM13):</b> ${audit.qualifiesTrack3 ? '✅ PASS' : '❌ NO'}`,
+    `• <b>T3 (15D SM13 · Low-Sample Sleeve):</b> ${audit.qualifiesTrack3 ? '✅ PASS' : '❌ NO'} | <b>T1/T2:</b> 🚫 DISABLED (failed 4Y audit)`,
   ];
 
   if (audit.confluences?.length > 0) {
