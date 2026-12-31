@@ -1,7 +1,13 @@
-import { describe, it, beforeEach, afterEach } from 'node:test';
+import { describe, it, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 
 process.env.NODE_ENV = 'test';
+const ORIG_NEPSE_TG_DATA_DIR = process.env.NEPSE_TELEGRAM_DATA_DIR;
+const TMP_TG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'nepse-tg-webhook-'));
+const FAKE_TEST_TOKEN = '123456789:TEST_FAKE_TOKEN_WEBHOOK_ONLY';
 
 import {
   handleIncomingTelegramUpdate,
@@ -17,10 +23,39 @@ import {
 
 describe('Telegram Webhook Service', () => {
   const originalFetch = global.fetch;
+  const ENV_KEYS = [
+    'TELEGRAM_BOT_TOKEN',
+    'TELEGRAM_TOKEN',
+    'BOT_TOKEN',
+    'TELEGRAM_CHAT_ID',
+    'CHAT_ID',
+    'TELEGRAM_IS_TEST_SERVER',
+    'TELEGRAM_TEST_SERVER',
+  ];
+  const savedEnv = {};
+
+  before(() => {
+    process.env.NEPSE_TELEGRAM_DATA_DIR = TMP_TG_DIR;
+    for (const k of ENV_KEYS) {
+      savedEnv[k] = process.env[k];
+      delete process.env[k];
+    }
+  });
+
+  after(() => {
+    for (const k of ENV_KEYS) {
+      if (savedEnv[k] !== undefined) process.env[k] = savedEnv[k];
+      else delete process.env[k];
+    }
+    if (ORIG_NEPSE_TG_DATA_DIR !== undefined) process.env.NEPSE_TELEGRAM_DATA_DIR = ORIG_NEPSE_TG_DATA_DIR;
+    else delete process.env.NEPSE_TELEGRAM_DATA_DIR;
+    try { fs.rmSync(TMP_TG_DIR, { recursive: true, force: true }); } catch (_) {}
+  });
 
   beforeEach(() => {
+    process.env.NEPSE_TELEGRAM_DATA_DIR = TMP_TG_DIR;
     saveTelegramConfig({
-      botToken: '2202171825:AAF_TpoNTdy0tL0uRFFxLg9iAdB4C35qMNM',
+      botToken: FAKE_TEST_TOKEN,
       chatId: '2202431560',
       isTestServer: true,
       enabled: true
@@ -182,7 +217,7 @@ describe('Telegram Webhook Service', () => {
     delete process.env.CHAT_ID;
     try {
       saveTelegramConfig({
-        botToken: '2202171825:AAF_TpoNTdy0tL0uRFFxLg9iAdB4C35qMNM',
+        botToken: FAKE_TEST_TOKEN,
         chatId: '',
         enabled: true,
         isTestServer: true

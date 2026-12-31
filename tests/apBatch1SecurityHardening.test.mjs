@@ -471,8 +471,12 @@ try {
   console.log('\n[BUG-053] Telegram webhook fail-closed secret & no chatId auto-bind');
   {
     const tgMod = await import('../proxy/telegramNotifier.mjs');
+    const os = await import('os');
+    const tmpTgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nepse-ap1-tg-'));
+    const origTgDataDir = process.env.NEPSE_TELEGRAM_DATA_DIR;
     const origTgChat = process.env.TELEGRAM_CHAT_ID;
     const origChat = process.env.CHAT_ID;
+    process.env.NEPSE_TELEGRAM_DATA_DIR = tmpTgDir;
     delete process.env.TELEGRAM_CHAT_ID;
     delete process.env.CHAT_ID;
     try {
@@ -492,6 +496,9 @@ try {
       else delete process.env.TELEGRAM_CHAT_ID;
       if (origChat !== undefined) process.env.CHAT_ID = origChat;
       else delete process.env.CHAT_ID;
+      if (origTgDataDir !== undefined) process.env.NEPSE_TELEGRAM_DATA_DIR = origTgDataDir;
+      else delete process.env.NEPSE_TELEGRAM_DATA_DIR;
+      try { fs.rmSync(tmpTgDir, { recursive: true, force: true }); } catch (_) {}
     }
   }
 

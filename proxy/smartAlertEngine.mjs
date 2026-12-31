@@ -23,6 +23,7 @@ import path from 'path';
 import axios from 'axios';
 import { fileURLToPath } from 'url';
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
+import { getDistinctTradeDatesFast } from './utils/sqliteFastQueries.mjs';
 import { getMessaging } from 'firebase-admin/messaging';
 import { getBrokerName, aggregateFloorsheetRows, fetchShareSansarFloorsheet } from './brokerVault.mjs';
 import { getDetailedMarketStatus, formatNptDateIso, getNptMinutesOfDay } from '../src/utils/nepseCalendar.js';
@@ -2517,9 +2518,7 @@ export async function scanUniverseForBroker58Ignitions({ limit = 5, sessionDate 
           `).all(targetDate, limit * 2);
 
           // Also scan 5-day multi-session stealth accumulators
-          const fiveDates = db.prepare(`
-            SELECT DISTINCT trade_date FROM daily_broker_ledger WHERE trade_date <= ? AND COALESCE(is_quarantined, 0) = 0 ORDER BY trade_date DESC LIMIT 5
-          `).all(targetDate).map(d => d.trade_date);
+          const fiveDates = getDistinctTradeDatesFast(db, 'daily_broker_ledger', { limit: 5, maxDate: targetDate, nonQuarantined: true });
           const min5Date = fiveDates[fiveDates.length - 1] || targetDate;
 
           const multiDayStealthCandidates = db.prepare(`
@@ -2620,13 +2619,7 @@ export async function getMultiDayBroker58Accumulation(symbol, { lookbackDays = 5
     if (!targetDate) return null;
 
     // Get last N distinct trading dates ending at targetDate
-    const sessionDates = db.prepare(`
-      SELECT DISTINCT trade_date 
-      FROM daily_broker_ledger 
-      WHERE trade_date <= ? 
-      ORDER BY trade_date DESC 
-      LIMIT ?
-    `).all(targetDate, lookbackDays).map(r => r.trade_date);
+    const sessionDates = getDistinctTradeDatesFast(db, 'daily_broker_ledger', { limit: lookbackDays, maxDate: targetDate });
 
     if (!sessionDates || sessionDates.length === 0) return null;
 
@@ -3047,13 +3040,7 @@ export async function scanEmaCrossoverAndSharpBase({
     if (!targetDate) return [];
 
     // Retrieve all dates up to targetDate (at least 35 sessions for 20 EMA + lookback)
-    const allDates = db.prepare(`
-      SELECT DISTINCT trade_date 
-      FROM daily_stock_summary 
-      WHERE trade_date <= ? 
-      ORDER BY trade_date DESC 
-      LIMIT 45
-    `).all(targetDate).map(r => r.trade_date).reverse();
+    const allDates = getDistinctTradeDatesFast(db, 'daily_stock_summary', { limit: 45, maxDate: targetDate }).reverse();
 
     if (allDates.length < 22) return [];
 

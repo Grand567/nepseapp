@@ -233,11 +233,44 @@ function buildPrunedDispatchStatePayload() {
 }
 
 function saveLocalDispatchState(filePath, payload) {
+  let tmpPath = null;
   try {
     const dir = path.dirname(filePath);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(filePath, JSON.stringify(payload, null, 2), 'utf8');
-  } catch (_) {}
+    tmpPath = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), 'utf8');
+    fs.renameSync(tmpPath, filePath);
+    tmpPath = null;
+  } catch (_) {
+    if (tmpPath) {
+      try { fs.unlinkSync(tmpPath); } catch (_) {}
+    }
+  }
+}
+
+function isMissingR2ObjectReason(reason) {
+  return /NoSuchKey|NotFound|not[_ ]?found|404|does not exist/i.test(String(reason || ''));
+}
+
+function mergeRemoteDispatchEntries(remote) {
+  const entries = remote?.success && remote.data?.entries && typeof remote.data.entries === 'object'
+    ? remote.data.entries
+    : null;
+  if (!entries) return false;
+  for (const [k, v] of Object.entries(entries)) {
+    if (!k) continue;
+    const existing = telegramDispatchFallbackMap.get(k);
+    if (!existing) {
+      telegramDispatchFallbackMap.set(k, v);
+    } else {
+      const existingTs = String(existing?.dispatchedAt || '');
+      const remoteTs = String(v?.dispatchedAt || '');
+      if (remoteTs > existingTs) {
+        telegramDispatchFallbackMap.set(k, v);
+      }
+    }
+  }
+  return true;
 }
 
 async function ensureTelegramDispatchFallbackHydrated() {
@@ -246,19 +279,22 @@ async function ensureTelegramDispatchFallbackHydrated() {
   const cfg = getDispatchFallbackConfig();
   telegramFallbackHydratePromise = (async () => {
     loadLocalDispatchState(cfg.stateFilePath);
+    let r2HydratedOrAbsent = true;
     if (cfg.isR2ConfiguredFn()) {
-      const remote = await cfg.downloadJsonFn(R2_DISPATCH_STATE_KEY).catch(() => null);
-      const entries = remote?.success && remote.data?.entries && typeof remote.data.entries === 'object'
-        ? remote.data.entries
-        : null;
-      if (entries) {
-        for (const [k, v] of Object.entries(entries)) {
-          if (k) telegramDispatchFallbackMap.set(k, v);
-        }
+      const remote = await cfg.downloadJsonFn(R2_DISPATCH_STATE_KEY).catch((err) => ({
+        success: false,
+        reason: err?.message || String(err),
+      }));
+      if (remote?.success && mergeRemoteDispatchEntries(remote)) {
         saveLocalDispatchState(cfg.stateFilePath, buildPrunedDispatchStatePayload());
+      } else if (!isMissingR2ObjectReason(remote?.reason)) {
+        // Keep unlatched so transient R2 failures/timeouts retry on next call
+        r2HydratedOrAbsent = false;
       }
     }
-    telegramFallbackHydrated = true;
+    if (r2HydratedOrAbsent) {
+      telegramFallbackHydrated = true;
+    }
   })().finally(() => {
     telegramFallbackHydratePromise = null;
   });
@@ -321,17 +357,44 @@ export async function markTelegramWindowDispatchedInDb(windowKey, { windowType =
   if (!cleanKey) return false;
   if (!pool) {
     await ensureTelegramDispatchFallbackHydrated();
-    telegramDispatchFallbackMap.set(cleanKey, {
+    const cfg = getDispatchFallbackConfig();
+    const entry = {
       windowType: windowType ? String(windowType).slice(0, 40) : null,
       sessionDate: sessionDate ? String(sessionDate).slice(0, 20) : null,
       meta: meta && typeof meta === 'object' ? meta : {},
       dispatchedAt: new Date().toISOString(),
-    });
-    const cfg = getDispatchFallbackConfig();
+    };
+    let preMergeOk = true;
+    if (cfg.isR2ConfiguredFn()) {
+      // Re-read & merge remote entries before uploading to avoid clobbering concurrent writers
+      const remote = await cfg.downloadJsonFn(R2_DISPATCH_STATE_KEY).catch((err) => ({
+        success: false,
+        reason: err?.message || String(err),
+      }));
+      if (remote?.success) {
+        mergeRemoteDispatchEntries(remote);
+      } else if (!isMissingR2ObjectReason(remote?.reason)) {
+        preMergeOk = false;
+        console.warn('[db] markTelegramWindowDispatchedInDb R2 pre-merge failed:', remote?.reason || 'unknown');
+      }
+    }
+    telegramDispatchFallbackMap.set(cleanKey, entry);
     const payload = buildPrunedDispatchStatePayload();
     saveLocalDispatchState(cfg.stateFilePath, payload);
     if (cfg.isR2ConfiguredFn()) {
-      await cfg.uploadJsonFn(R2_DISPATCH_STATE_KEY, payload).catch(() => {});
+      // Refuse blind R2 overwrite when pre-merge read failed so concurrent/existing entries are never wiped
+      if (!preMergeOk) {
+        console.warn('[db] markTelegramWindowDispatchedInDb skipping R2 upload to avoid overwriting unmerged remote state.');
+        return false;
+      }
+      const uploadRes = await cfg.uploadJsonFn(R2_DISPATCH_STATE_KEY, payload).catch((err) => ({
+        success: false,
+        reason: err?.message || String(err),
+      }));
+      if (!uploadRes?.success) {
+        console.warn('[db] markTelegramWindowDispatchedInDb R2 upload failed:', uploadRes?.reason || 'unknown');
+        return false;
+      }
     }
     return true;
   }

@@ -18,6 +18,7 @@ import { calculateMultiTimeframeBrokerMetrics } from './trackBSyndicateEngine.mj
 import { isExcludedInstrument } from './db/signalTrackerStore.js';
 import { getBrokerName } from './brokerVault.mjs';
 import { formatNptDateIso } from '../src/utils/nepseCalendar.js';
+import { getDistinctTradeDatesFast } from './utils/sqliteFastQueries.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -947,21 +948,8 @@ export function evaluateDailySelectionGuide({
     };
   }
 
-  const fiveDayDates = db
-    .prepare(
-      `SELECT DISTINCT trade_date FROM daily_broker_ledger
-       WHERE trade_date <= ? ORDER BY trade_date DESC LIMIT 5`
-    )
-    .all(sessionDate)
-    .map((r) => r.trade_date);
-
-  const tenDayDates = db
-    .prepare(
-      `SELECT DISTINCT trade_date FROM daily_broker_ledger
-       WHERE trade_date <= ? ORDER BY trade_date DESC LIMIT 10`
-    )
-    .all(sessionDate)
-    .map((r) => r.trade_date);
+  const tenDayDates = getDistinctTradeDatesFast(db, 'daily_broker_ledger', { limit: 10, maxDate: sessionDate });
+  const fiveDayDates = tenDayDates.slice(0, 5);
 
   if (fiveDayDates.length === 0) {
     return {

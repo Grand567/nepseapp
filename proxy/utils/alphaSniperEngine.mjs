@@ -33,6 +33,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { getDistinctTradeDatesFast } from './sqliteFastQueries.mjs';
 import {
   computeCrossSectionalAnalytics,
   queryPlayersChoices,
@@ -185,11 +186,14 @@ function getRecentCooldownSymbols(db, asOfDate, cooldownSessions = 5) {
   const blocked = new Set();
   if (!db || !asOfDate) return blocked;
   try {
-    const recentDates = db.prepare(`
-      SELECT DISTINCT trade_date FROM daily_stock_summary
-      WHERE is_quarantined = 0 AND trade_date < ?
-      ORDER BY trade_date DESC LIMIT ?
-    `).all(asOfDate, Math.max(1, cooldownSessions)).map((r) => r.trade_date);
+    const wantCooldown = Math.max(1, cooldownSessions);
+    const recentDates = getDistinctTradeDatesFast(db, 'daily_stock_summary', {
+      limit: wantCooldown + 1,
+      maxDate: asOfDate,
+      nonQuarantined: true,
+    })
+      .filter((d) => d < asOfDate)
+      .slice(0, wantCooldown);
     if (recentDates.length === 0) return blocked;
     const minDate = recentDates[recentDates.length - 1];
     const rows = db.prepare(`

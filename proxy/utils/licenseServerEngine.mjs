@@ -33,8 +33,7 @@ function getLicenseSecret() {
     return String(envSecret).trim();
   }
 
-  // Canonical deterministic secret across all instances (local, dev, Render cloud)
-  return 'd97850ef179282a4ccfac725947bef0dbf59ace1ab3628ca3e7112f90777cc3d';
+  throw new Error('License secret is not configured. Set PRO_LICENSE_SECRET, ADMIN_API_KEY, or PROXY_ADMIN_SECRET.');
 }
 
 function loadStore() {
@@ -189,11 +188,15 @@ export function parseLicenseKey(rawKey) {
     const mac = parts[4];
     const candidatePlans = ['12M', '1M', '3M', '6M', '2M', 'VIP'];
     let matchedPlan = '12M';
-    for (const cp of candidatePlans) {
-      if (computeKeySignature(targetClean, cp, nonce) === mac) {
-        matchedPlan = cp;
-        break;
+    try {
+      for (const cp of candidatePlans) {
+        if (computeKeySignature(targetClean, cp, nonce) === mac) {
+          matchedPlan = cp;
+          break;
+        }
       }
+    } catch (_) {
+      return null;
     }
     clean = `DS${matchedPlan}-${clean}`;
   } else if (/^DS-([A-Z0-9]{4})-([A-Z0-9]{4})-([A-Z0-9]{4})-([A-Z0-9]{4,16})$/.test(clean)) {
@@ -204,11 +207,15 @@ export function parseLicenseKey(rawKey) {
     const mac = parts[4];
     const candidatePlans = ['12M', '1M', '3M', '6M', '2M', 'VIP'];
     let matchedPlan = '12M';
-    for (const cp of candidatePlans) {
-      if (computeKeySignature(targetClean, cp, nonce) === mac) {
-        matchedPlan = cp;
-        break;
+    try {
+      for (const cp of candidatePlans) {
+        if (computeKeySignature(targetClean, cp, nonce) === mac) {
+          matchedPlan = cp;
+          break;
+        }
       }
+    } catch (_) {
+      return null;
     }
     clean = `DS${matchedPlan}-${rawWithoutDs}`;
   }
@@ -315,7 +322,16 @@ export function redeemServerLicenseKey(rawKey, currentDeviceId) {
     };
   }
 
-  const expectedMac = computeKeySignature(parsed.targetDeviceIdClean, parsed.planStr, parsed.nonce);
+  let expectedMac;
+  try {
+    expectedMac = computeKeySignature(parsed.targetDeviceIdClean, parsed.planStr, parsed.nonce);
+  } catch (err) {
+    return {
+      success: false,
+      code: 'LICENSE_SECRET_UNCONFIGURED',
+      message: err?.message || 'Server license signing secret is not configured.'
+    };
+  }
   const expBuf = Buffer.from(expectedMac, 'utf8');
   const actBuf = Buffer.from(parsed.checksum, 'utf8');
   if (expBuf.length !== actBuf.length || !crypto.timingSafeEqual(expBuf, actBuf)) {

@@ -1080,9 +1080,7 @@ export async function runMorningStockSelectionDigestWorker(target = false) {
   const targetDate = typeof rawDate === 'string' && rawDate.length >= 10
     ? rawDate
     : latestTradingSession(undefined, true);
-  const force = isOptsObj
-    ? Boolean(target.force)
-    : (target === true || (typeof target === 'string' && target.length >= 10));
+  const force = isOptsObj ? Boolean(target.force) : target === true;
   const dbKey = `morning_digest:${targetDate}`;
 
   if (!force && lastMorningDigestDispatchedDate === targetDate) {

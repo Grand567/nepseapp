@@ -20,6 +20,7 @@ import { fileURLToPath } from 'url';
 import { EventEmitter } from 'events';
 import Database from 'better-sqlite3';
 import { getCircuitLimits, NEPSE_RULES } from './nepseRules.mjs';
+import { getDistinctTradeDatesFast } from './sqliteFastQueries.mjs';
 import { formatNptDateIso, isNepseTradingDay, latestTradingSession, getDetailedMarketStatus } from '../../src/utils/nepseCalendar.js';
 import {
   calculateRSI as calculateWilderRSI,
@@ -145,17 +146,15 @@ export function compileTodayStaticAnalytics(options = {}) {
     } catch (_) {}
 
     // Get distinct trade dates to determine latest and historical window
-    const dateRows = db
-      .prepare('SELECT DISTINCT trade_date FROM daily_stock_summary ORDER BY trade_date DESC LIMIT 30')
-      .all();
+    const dateList = getDistinctTradeDatesFast(db, 'daily_stock_summary', { limit: 30 });
     
-    if (dateRows.length === 0) {
+    if (dateList.length === 0) {
       console.warn('[TodayDataEngine] No historical records found in drabyashree_ledger.db');
       return null;
     }
 
-    const latestDate = options.targetDate || dateRows[0].trade_date;
-    const recentDates = dateRows.slice(0, 5).map(r => r.trade_date);
+    const latestDate = options.targetDate || dateList[0];
+    const recentDates = dateList.slice(0, 5);
 
     // Ingest Fundamentals safely (guard against missing scrip_fundamentals table)
     const fundMap = new Map();
@@ -186,19 +185,14 @@ export function compileTodayStaticAnalytics(options = {}) {
     } catch (_) {}
 
   // Ingest Price Summaries for the latest ~210 sessions (covers EMA20/SMA50/SMA200 without loading multi-year table)
+  const priceDates210 = getDistinctTradeDatesFast(db, 'daily_stock_summary', { limit: 210 });
+  const minPriceDate210 = priceDates210[priceDates210.length - 1] || '1970-01-01';
   const priceRows = db.prepare(`
     SELECT trade_date, symbol, open_price, high_price, low_price, close_price, total_volume, total_turnover
     FROM daily_stock_summary
-    WHERE trade_date >= (
-      SELECT MIN(d) FROM (
-        SELECT DISTINCT trade_date AS d
-        FROM daily_stock_summary
-        ORDER BY trade_date DESC
-        LIMIT 210
-      )
-    )
+    WHERE trade_date >= ?
     ORDER BY trade_date ASC
-  `).all();
+  `).all(minPriceDate210);
 
   const pricesBySymbol = new Map();
   for (const pr of priceRows) {

@@ -28,6 +28,7 @@ import {
   getSchemaFilterClauses,
   resolveCanonicalSector,
 } from './flowchartV3Engine.mjs';
+import { getDistinctTradeDatesFast } from './sqliteFastQueries.mjs';
 
 export const SUPPRESSED_LEGACY_STRATEGIES = new Set(['EARLY_IGNITION_3D']);
 
@@ -254,14 +255,12 @@ export function evaluateTwoPillarQuantScan({
   }
 
   // Get last 65 trading dates up to effectiveDate
-  const dateRows = db
-    .prepare(
-      `SELECT DISTINCT trade_date FROM daily_stock_summary
-       WHERE trade_date <= ? ${summaryFilter}
-       ORDER BY trade_date DESC LIMIT 65`
-    )
-    .all(effectiveDate);
-  const tradingDates = dateRows.map((r) => r.trade_date).reverse();
+  const tradingDates = getDistinctTradeDatesFast(db, 'daily_stock_summary', {
+    limit: 65,
+    maxDate: effectiveDate,
+    nonQuarantined: summaryFilter.includes('is_quarantined'),
+    excludePartialSessions: summaryFilter.includes('PARTIAL_SESSION'),
+  }).reverse();
   if (tradingDates.length < 22) {
     return {
       success: false,

@@ -15,6 +15,7 @@ import path from 'path';
 import zlib from 'zlib';
 import { fileURLToPath } from 'url';
 import { db } from '../db/ledgerStore.js';
+import { getDistinctTradeDatesFast } from './sqliteFastQueries.mjs';
 import { auditMultiSessionTrapRisk } from '../telegramNotifier.mjs';
 import { isNepseTradingDay, NEPSE_PUBLIC_HOLIDAYS, getIsoDateInNPT } from '../../src/utils/nepseCalendar.js';
 import { uploadDailyFloorsheetToCloud, isR2Configured, isGitHubConfigured } from './cloudFloorsheetVault.mjs';
@@ -106,10 +107,7 @@ export function build5DayHistoricalLedger(targetDb = db, maxDays = 5) {
   } catch (_) {}
 
   // 1. Get the 5 latest closed trading sessions
-  const sessionRows = targetDb
-    .prepare(`SELECT DISTINCT trade_date FROM daily_broker_ledger ORDER BY trade_date DESC LIMIT ${maxDays}`)
-    .all();
-  const tradingSessions = sessionRows.map(r => r.trade_date);
+  const tradingSessions = getDistinctTradeDatesFast(targetDb, 'daily_broker_ledger', { limit: maxDays });
 
   if (tradingSessions.length === 0) {
     console.warn('[RollingLedger] No trading sessions found in SQLite ledger.');

@@ -14,6 +14,7 @@ import { recordScraperMetric } from './utils/monitoringService.mjs';
 import { isNepseTradingDay, formatNptDateIso } from '../src/utils/nepseCalendar.js';
 import { isPureNepseEquity } from '../src/utils/nepseEquityFilter.js';
 import { parseValidBrokerId } from './utils/liveSyncGuard.mjs';
+import { getDistinctTradeDatesFast } from './utils/sqliteFastQueries.mjs';
 import { 
   fetchFloorsheetFromCloud, 
   listAvailableCloudFloorsheetDates 
@@ -1777,9 +1778,21 @@ export async function getOrFetchBrokerAnalysis(symbol, days = 30, options = {}) 
   return null;
 }
 
+const _fastVaultSnapshotCache = createBoundedCache(60);
+
+function cloneVaultSnapshot(data) {
+  if (!data || typeof data !== 'object') return data;
+  try {
+    return structuredClone(data);
+  } catch (_) {
+    return JSON.parse(JSON.stringify(data));
+  }
+}
+
 /**
  * Returns an immediate, pre-cached or partial multi-day aggregation from on-disk vault rows.
- * Guarantees sub-3-second response time for multi-day requests without HTTP aborts.
+ * Uses an mtime+size-keyed bounded LRU cache so 20–66 MB vault JSONs are never re-parsed
+ * or re-aggregated on repeat calls.
  */
 export function getFastVaultSnapshot(symbol, numDays = 30) {
   const sym = String(symbol || '').toUpperCase().trim();
@@ -1788,6 +1801,14 @@ export function getFastVaultSnapshot(symbol, numDays = 30) {
   if (!fs.existsSync(vaultPath)) return null;
 
   try {
+    const stat = fs.statSync(vaultPath);
+    const sig = `${stat.size}:${Math.trunc(stat.mtimeMs)}`;
+    const cacheKey = `${sym}:${numDays}`;
+    const cached = _fastVaultSnapshotCache.get(cacheKey);
+    if (cached && cached.sig === sig) {
+      return cloneVaultSnapshot(cached.data);
+    }
+
     const parsed = JSON.parse(fs.readFileSync(vaultPath, 'utf8'));
     if (parsed?.rowsByDate && Object.keys(parsed.rowsByDate).length > 0) {
       const dates = Object.keys(parsed.rowsByDate).sort((a, b) => b.localeCompare(a));
@@ -1803,12 +1824,14 @@ export function getFastVaultSnapshot(symbol, numDays = 30) {
         const agg = aggregateFloorsheetRows(combined, sym, availableDates);
         if (agg) {
           agg.tradingDays = sliceDates.length;
-          return agg;
+          _fastVaultSnapshotCache.set(cacheKey, { sig, data: agg });
+          return cloneVaultSnapshot(agg);
         }
       }
     }
     if (parsed?.preAggregated && (parsed.preAggregated.brokers?.length > 0 || parsed.preAggregated.topBuyers?.length > 0)) {
-      return parsed.preAggregated;
+      _fastVaultSnapshotCache.set(cacheKey, { sig, data: parsed.preAggregated });
+      return cloneVaultSnapshot(parsed.preAggregated);
     }
   } catch (_) {}
   return null;
@@ -3386,12 +3409,13 @@ export async function getMarketWideBrokerSummaryMap(days = 1, options = {}) {
   // ── 0. SQLite Accelerated SSOT Engine (Zero RAM Spikes, Sub-50ms) ──
   if (db) {
     try {
-      const dateRows = targetDate 
-        ? db.prepare('SELECT DISTINCT trade_date FROM daily_broker_ledger WHERE trade_date <= ? AND COALESCE(is_quarantined, 0) = 0 ORDER BY trade_date DESC LIMIT ?').all(targetDate, numDays)
-        : db.prepare('SELECT DISTINCT trade_date FROM daily_broker_ledger WHERE COALESCE(is_quarantined, 0) = 0 ORDER BY trade_date DESC LIMIT ?').all(numDays);
-      
-      if (dateRows && dateRows.length > 0) {
-        const dates = dateRows.map(r => r.trade_date);
+      const dates = getDistinctTradeDatesFast(db, 'daily_broker_ledger', {
+        limit: numDays,
+        maxDate: targetDate || undefined,
+        nonQuarantined: true,
+      });
+
+      if (dates.length > 0) {
         const oldest = dates[dates.length - 1];
         const newest = dates[0];
         

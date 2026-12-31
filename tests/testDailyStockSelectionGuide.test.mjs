@@ -422,13 +422,13 @@ test('Daily Stock Selection Guide Engine & Telegram Notification Suite', async (
   });
 
   await t.test('5. Persistent daily deduplication ensures automated dispatch fires once per sessionDate', async () => {
-    const tmpDir = path.join(ROOT_DIR, 'proxy', 'data');
-    const stateFile = path.join(tmpDir, 'daily_selection_guide_state.json');
-    const cfgFile = path.join(tmpDir, 'telegram_config.json');
-    const backup = fs.existsSync(stateFile) ? fs.readFileSync(stateFile, 'utf8') : null;
-    const cfgBackup = fs.existsSync(cfgFile) ? fs.readFileSync(cfgFile, 'utf8') : null;
+    const os = await import('os');
+    const tmpCfgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nepse-guide-t5-'));
+    const origTgDataDir = process.env.NEPSE_TELEGRAM_DATA_DIR;
+    const stateFile = path.join(tmpCfgDir, 'daily_selection_guide_state.json');
     const origSuppress = process.env.SUPPRESS_TEST_ALERTS;
     const origLive = process.env.TEST_LIVE_TELEGRAM;
+    process.env.NEPSE_TELEGRAM_DATA_DIR = tmpCfgDir;
     process.env.SUPPRESS_TEST_ALERTS = 'false';
     process.env.TEST_LIVE_TELEGRAM = 'true';
 
@@ -444,7 +444,6 @@ test('Daily Stock Selection Guide Engine & Telegram Notification Suite', async (
     };
 
     try {
-      if (fs.existsSync(stateFile)) fs.unlinkSync(stateFile);
       const mockCred = ['123456789', 'ABCDefGhIJKlmNoPQRsTUVwxyZ'].join(':');
       saveTelegramConfig({
         botToken: mockCred,
@@ -457,7 +456,7 @@ test('Daily Stock Selection Guide Engine & Telegram Notification Suite', async (
       const first = await dispatchScheduledDailySelectionGuide({ targetDate: '2026-11-18' });
       assert.strictEqual(first.skipped, false, 'First scheduled run for 2026-11-18 must dispatch');
       assert.strictEqual(sent.length, 1, 'Exactly 1 Telegram sendMessage call must occur on first run');
-      assert.ok(fs.existsSync(stateFile), 'State file must be persisted on disk');
+      assert.ok(fs.existsSync(stateFile), 'State file must be persisted in isolated temp dir');
 
       const second = await dispatchScheduledDailySelectionGuide({ targetDate: '2026-11-18' });
       assert.strictEqual(second.skipped, true, 'Second scheduled run for same date must be skipped');
@@ -467,19 +466,26 @@ test('Daily Stock Selection Guide Engine & Telegram Notification Suite', async (
       global.fetch = origFetch;
       process.env.SUPPRESS_TEST_ALERTS = origSuppress;
       process.env.TEST_LIVE_TELEGRAM = origLive;
-      if (backup !== null) fs.writeFileSync(stateFile, backup, 'utf8');
-      else if (fs.existsSync(stateFile)) fs.unlinkSync(stateFile);
-      if (cfgBackup !== null) fs.writeFileSync(cfgFile, cfgBackup, 'utf8');
-      else if (fs.existsSync(cfgFile)) fs.unlinkSync(cfgFile);
+      if (origTgDataDir !== undefined) process.env.NEPSE_TELEGRAM_DATA_DIR = origTgDataDir;
+      else delete process.env.NEPSE_TELEGRAM_DATA_DIR;
+      try { fs.rmSync(tmpCfgDir, { recursive: true, force: true }); } catch (_) {}
     }
   });
 
   await t.test('6. Telegram commands /selection, /guide route to Selection Guide, while /playbook stays Investor Playbook', async () => {
-    const cfgFile = path.join(ROOT_DIR, 'proxy', 'data', 'telegram_config.json');
-    const cfgBackup = fs.existsSync(cfgFile) ? fs.readFileSync(cfgFile, 'utf8') : null;
+    const os = await import('os');
+    const tmpCfgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nepse-guide-t6-'));
+    const origTgDataDir = process.env.NEPSE_TELEGRAM_DATA_DIR;
+    const origChat = process.env.TELEGRAM_CHAT_ID;
+    const origChatAlt = process.env.CHAT_ID;
+    const origTok = process.env.TELEGRAM_BOT_TOKEN;
     const origFetch = global.fetch;
     const origSuppress = process.env.SUPPRESS_TEST_ALERTS;
     const origLive = process.env.TEST_LIVE_TELEGRAM;
+    process.env.NEPSE_TELEGRAM_DATA_DIR = tmpCfgDir;
+    delete process.env.TELEGRAM_CHAT_ID;
+    delete process.env.CHAT_ID;
+    delete process.env.TELEGRAM_BOT_TOKEN;
     process.env.SUPPRESS_TEST_ALERTS = 'false';
     process.env.TEST_LIVE_TELEGRAM = 'true';
 
@@ -524,8 +530,15 @@ test('Daily Stock Selection Guide Engine & Telegram Notification Suite', async (
       global.fetch = origFetch;
       process.env.SUPPRESS_TEST_ALERTS = origSuppress;
       process.env.TEST_LIVE_TELEGRAM = origLive;
-      if (cfgBackup !== null) fs.writeFileSync(cfgFile, cfgBackup, 'utf8');
-      else if (fs.existsSync(cfgFile)) fs.unlinkSync(cfgFile);
+      if (origChat !== undefined) process.env.TELEGRAM_CHAT_ID = origChat;
+      else delete process.env.TELEGRAM_CHAT_ID;
+      if (origChatAlt !== undefined) process.env.CHAT_ID = origChatAlt;
+      else delete process.env.CHAT_ID;
+      if (origTok !== undefined) process.env.TELEGRAM_BOT_TOKEN = origTok;
+      else delete process.env.TELEGRAM_BOT_TOKEN;
+      if (origTgDataDir !== undefined) process.env.NEPSE_TELEGRAM_DATA_DIR = origTgDataDir;
+      else delete process.env.NEPSE_TELEGRAM_DATA_DIR;
+      try { fs.rmSync(tmpCfgDir, { recursive: true, force: true }); } catch (_) {}
     }
   });
 

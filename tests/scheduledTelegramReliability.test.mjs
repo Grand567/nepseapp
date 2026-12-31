@@ -16,7 +16,25 @@ import { db } from '../proxy/db/ledgerStore.js';
 
 test('Scheduled Telegram Reliability (Post-3:15 PM EOD & Live Market Hours)', async (t) => {
   await t.test('1. Pre-synced SQLite detection skips redundant heavy EOD file/vault rebuilds on Render', () => {
-    assert.equal(isSessionPreSyncedInSqlite(db, '2026-11-27'), true, '2026-11-27 has full prices/ledger/contracts in SQLite and must skip heavy sync');
+    const latestSynced = db.prepare(`
+      SELECT s.trade_date
+      FROM daily_stock_summary s
+      WHERE COALESCE(s.is_quarantined, 0) = 0
+        AND EXISTS (
+          SELECT 1 FROM daily_broker_ledger l
+          WHERE l.trade_date = s.trade_date AND COALESCE(l.is_quarantined, 0) = 0
+        )
+        AND (
+          SELECT COUNT(*) FROM floorsheet_contracts f
+          WHERE f.trade_date = s.trade_date AND COALESCE(f.is_quarantined, 0) = 0 AND f.buyer_broker > 0 AND f.seller_broker > 0
+        ) >= 1000
+      GROUP BY s.trade_date
+      HAVING COUNT(*) >= 100
+      ORDER BY s.trade_date DESC
+      LIMIT 1
+    `).get()?.trade_date;
+    assert.ok(latestSynced, 'SQLite must have at least one fully synced session date');
+    assert.equal(isSessionPreSyncedInSqlite(db, latestSynced), true, `${latestSynced} has full prices/ledger/contracts in SQLite and must skip heavy sync`);
     assert.equal(isSessionPreSyncedInSqlite(db, '1999-01-01'), false, 'Missing date must require sync');
   });
 

@@ -14,6 +14,7 @@ import compression from 'compression';
 import zlib from 'zlib';
 import util from 'util';
 const gunzipAsync = util.promisify(zlib.gunzip);
+const gzipAsync = util.promisify(zlib.gzip);
 import cors from 'cors';
 import rateLimit from 'express-rate-limit'; // A7: Rate limiting
 import axios from 'axios';
@@ -56,6 +57,7 @@ import { shouldWriteLatestBrokerMatrixSnapshot, readExistingSnapshotBusinessDate
 import { loadLocalNepseIndexHistory } from './utils/nepseIndexFallback.mjs';
 import { isStaleMiddayIndexSnapshot as _isStaleMiddayIndexSnapshot, extractIndexSnapshotDate } from './utils/indexFreshness.mjs';
 import { isStaleBrokerSessionPayload, getBrokerCacheTtlMs, shouldCompileStaticSubfiles } from './utils/brokerCacheGuard.mjs';
+import { getDistinctTradeDatesFast, getCutoffTradeDateFast } from './utils/sqliteFastQueries.mjs';
 import {
   getEmpiricalDotsSnapshotWithFallback,
   getEmpiricalDotForSymbol,
@@ -1686,21 +1688,21 @@ function computeMacdFromSeries(values) {
 export function getFallbackTodayPrices() {
   if (db) {
     try {
-      const latestDateRow = db.prepare(`SELECT DISTINCT trade_date FROM daily_stock_summary ORDER BY trade_date DESC LIMIT 1`).get();
-      if (latestDateRow?.trade_date) {
-        if (_fallbackPricesCache.tradeDate === latestDateRow.trade_date && Array.isArray(_fallbackPricesCache.list) && _fallbackPricesCache.list.length > 50) {
+      const latestDate = getDistinctTradeDatesFast(db, 'daily_stock_summary', { limit: 1 })[0];
+      if (latestDate) {
+        if (_fallbackPricesCache.tradeDate === latestDate && Array.isArray(_fallbackPricesCache.list) && _fallbackPricesCache.list.length > 50) {
           return _fallbackPricesCache.list;
         }
         const rows = db.prepare(`
           SELECT symbol, close_price as ltp, open_price, high_price, low_price, total_volume as volume, total_turnover as turnover
           FROM daily_stock_summary
           WHERE trade_date = ?
-        `).all(latestDateRow.trade_date);
+        `).all(latestDate);
         if (rows && rows.length > 50) {
-          const prevDateRow = db.prepare(`SELECT DISTINCT trade_date FROM daily_stock_summary WHERE trade_date < ? ORDER BY trade_date DESC LIMIT 1`).get(latestDateRow.trade_date);
+          const prevDate = db.prepare(`SELECT MAX(trade_date) AS trade_date FROM daily_stock_summary WHERE trade_date < ?`).get(latestDate)?.trade_date;
           const prevMap = new Map();
-          if (prevDateRow?.trade_date) {
-            const prevRows = db.prepare(`SELECT symbol, close_price FROM daily_stock_summary WHERE trade_date = ?`).all(prevDateRow.trade_date);
+          if (prevDate) {
+            const prevRows = db.prepare(`SELECT symbol, close_price FROM daily_stock_summary WHERE trade_date = ?`).all(prevDate);
             prevRows.forEach(r => prevMap.set(r.symbol, Number(r.close_price || 0)));
           }
           let fundMap = new Map();
@@ -1899,7 +1901,7 @@ app.get('/api/market-summary', async (req, res) => {
       `).all(reqDate);
 
       if (dateRows.length > 0) {
-        const prevDateRow = db.prepare(`SELECT DISTINCT trade_date FROM daily_stock_summary WHERE trade_date < ? ORDER BY trade_date DESC LIMIT 1`).get(reqDate);
+        const prevDateRow = db.prepare(`SELECT MAX(trade_date) AS trade_date FROM daily_stock_summary WHERE trade_date < ?`).get(reqDate);
         let prevCloseMap = new Map();
         if (prevDateRow?.trade_date) {
           const prevRows = db.prepare(`SELECT symbol, close_price FROM daily_stock_summary WHERE trade_date = ?`).all(prevDateRow.trade_date);
@@ -2541,11 +2543,7 @@ async function getHistoricalStocksSnapshot(reqDate) {
 
   if (dateRows.length === 0) return [];
 
-  const prevDateRow = db.prepare(`
-    SELECT DISTINCT trade_date FROM daily_stock_summary
-    WHERE trade_date < ?
-    ORDER BY trade_date DESC LIMIT 1
-  `).get(cleanDate);
+  const prevDateRow = db.prepare(`SELECT MAX(trade_date) AS trade_date FROM daily_stock_summary WHERE trade_date < ?`).get(cleanDate);
 
   const prevCloseMap = new Map();
   if (prevDateRow?.trade_date) {
@@ -5593,6 +5591,38 @@ app.get('/api/today/ticks/stream', (req, res) => {
   });
 });
 
+// Short-TTL compacted SSE snapshot cache for broker_matrix_latest.json (8.2 MB)
+// Stores only a single-line JSON string with auto-eviction so V8 never pins a large parsed object graph.
+const SSE_MATRIX_CACHE_TTL_MS = 30_000;
+let _sseMatrixCache = { sig: '', rawJson: null, expiresAt: 0 };
+let _sseMatrixEvictTimer = null;
+
+function getCachedBrokerMatrixJsonForSse() {
+  try {
+    const srcLatest = path.join(process.cwd(), 'src', 'data', 'broker_matrix_latest.json');
+    if (!fs.existsSync(srcLatest)) return null;
+    const st = fs.statSync(srcLatest);
+    const sig = `${st.size}:${Math.trunc(st.mtimeMs)}`;
+    const now = Date.now();
+    if (_sseMatrixCache.sig === sig && _sseMatrixCache.rawJson && now < _sseMatrixCache.expiresAt) {
+      return _sseMatrixCache.rawJson;
+    }
+    const compact = JSON.stringify(JSON.parse(fs.readFileSync(srcLatest, 'utf8')));
+    _sseMatrixCache = { sig, rawJson: compact, expiresAt: now + SSE_MATRIX_CACHE_TTL_MS };
+    if (_sseMatrixEvictTimer) clearTimeout(_sseMatrixEvictTimer);
+    _sseMatrixEvictTimer = setTimeout(() => {
+      if (Date.now() >= _sseMatrixCache.expiresAt) {
+        _sseMatrixCache = { sig: '', rawJson: null, expiresAt: 0 };
+      }
+      _sseMatrixEvictTimer = null;
+    }, SSE_MATRIX_CACHE_TTL_MS + 100);
+    if (typeof _sseMatrixEvictTimer.unref === 'function') _sseMatrixEvictTimer.unref();
+    return compact;
+  } catch (_) {
+    return null;
+  }
+}
+
 // ── Universal Live Realtime SSE Stream (Market Ticks & Broker Matrix) ───────────
 app.get('/api/realtime/stream', (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
@@ -5601,19 +5631,12 @@ app.get('/api/realtime/stream', (req, res) => {
   res.setHeader('X-Accel-Buffering', 'no');
   if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
-  // Send initial snapshot
+  // Send initial snapshot without re-parsing/re-stringifying broker matrix on every client connect
   try {
     const cachedMarket = getCache('internal-mero-market-summary');
-    let latestMatrix = null;
-    const srcLatest = path.join(process.cwd(), 'src', 'data', 'broker_matrix_latest.json');
-    if (fs.existsSync(srcLatest)) {
-      try { latestMatrix = JSON.parse(fs.readFileSync(srcLatest, 'utf8')); } catch (_) {}
-    }
-    res.write(`event: snapshot\ndata: ${JSON.stringify({
-      timestamp: new Date().toISOString(),
-      stocks: cachedMarket?.stocks || [],
-      brokerMatrix: latestMatrix || null
-    })}\n\n`);
+    const latestMatrixJson = getCachedBrokerMatrixJsonForSse();
+    const prefix = `{"timestamp":${JSON.stringify(new Date().toISOString())},"stocks":${JSON.stringify(cachedMarket?.stocks || [])},"brokerMatrix":`;
+    res.write(`event: snapshot\ndata: ${prefix}${latestMatrixJson || 'null'}}\n\n`);
   } catch (_) {}
 
   const onMarketUpdate = (payload) => {
@@ -5704,20 +5727,20 @@ export async function getMarketTradingDates() {
   const datesSet = new Set();
   const verifiedTodaySet = new Set();
   try {
-    const rows = db.prepare(`SELECT DISTINCT trade_date FROM daily_stock_summary WHERE (is_quarantined = 0 OR is_quarantined IS NULL) AND trade_date <= ? ORDER BY trade_date DESC LIMIT 500`).all(todayIso);
-    rows.forEach(r => {
-      if (r.trade_date) {
-        datesSet.add(r.trade_date);
-        verifiedTodaySet.add(r.trade_date);
+    const rows = getDistinctTradeDatesFast(db, 'daily_stock_summary', { limit: 500, maxDate: todayIso, nonQuarantined: true });
+    rows.forEach(d => {
+      if (d) {
+        datesSet.add(d);
+        verifiedTodaySet.add(d);
       }
     });
   } catch (_) {}
   try {
-    const rows = db.prepare(`SELECT DISTINCT trade_date FROM floorsheet_contracts WHERE trade_date <= ? ORDER BY trade_date DESC LIMIT 500`).all(todayIso);
-    rows.forEach(r => {
-      if (r.trade_date) {
-        datesSet.add(r.trade_date);
-        verifiedTodaySet.add(r.trade_date);
+    const rows = getDistinctTradeDatesFast(db, 'floorsheet_contracts', { limit: 500, maxDate: todayIso });
+    rows.forEach(d => {
+      if (d) {
+        datesSet.add(d);
+        verifiedTodaySet.add(d);
       }
     });
   } catch (_) {}
@@ -8835,12 +8858,14 @@ export function aggregateBrokerMatrixFromLedger({ targetDate = '', days = 1, fro
       dateCondition = 'trade_date >= ? AND trade_date <= ?';
       params = [fromDate, toDate];
     } else if (days > 1) {
-      const refDate = targetDate || db.prepare('SELECT MAX(trade_date) as maxDate FROM daily_broker_ledger').get()?.maxDate;
+      const refDate = targetDate || getDistinctTradeDatesFast(db, 'daily_broker_ledger', { limit: 1 })[0];
       if (!refDate) return null;
-      dateCondition = `trade_date IN (SELECT DISTINCT trade_date FROM daily_broker_ledger WHERE trade_date <= ? ORDER BY trade_date DESC LIMIT ?)`;
-      params = [refDate, days];
+      const winDates = getDistinctTradeDatesFast(db, 'daily_broker_ledger', { limit: days, maxDate: refDate });
+      if (winDates.length === 0) return null;
+      dateCondition = `trade_date IN (${winDates.map(() => '?').join(',')})`;
+      params = [...winDates];
     } else {
-      const refDate = targetDate || db.prepare('SELECT MAX(trade_date) as maxDate FROM daily_broker_ledger').get()?.maxDate;
+      const refDate = targetDate || getDistinctTradeDatesFast(db, 'daily_broker_ledger', { limit: 1 })[0];
       if (!refDate) return null;
       dateCondition = 'trade_date = ?';
       params = [refDate];
@@ -9776,7 +9801,7 @@ app.get('/api/smart-money/broker-dominance', async (req, res) => {
   try {
     const symbol = sanitizeSymbol(req.query.symbol || 'NABIL');
     const days = Math.min(500, Math.max(1, parseInt(req.query.days || '10', 10) || 10));
-    const subqueryDate = db.prepare(`SELECT MIN(trade_date) as d FROM (SELECT DISTINCT trade_date FROM daily_broker_ledger ORDER BY trade_date DESC LIMIT ?)`).get(days)?.d || '2026-08-01';
+    const subqueryDate = getCutoffTradeDateFast(db, 'daily_broker_ledger', days) || '2026-08-01';
 
     const rows = db.prepare(`
       SELECT broker_id as brokerId,
@@ -9812,7 +9837,7 @@ app.get('/api/smart-money/cornering', async (req, res) => {
   res.setHeader('Cache-Control', isLive ? 'no-store, no-cache, must-revalidate' : 'public, max-age=60');
   try {
     const days = Math.min(500, Math.max(1, parseInt(req.query.days || '5', 10) || 5));
-    const subqueryDate = db.prepare(`SELECT MIN(trade_date) as d FROM (SELECT DISTINCT trade_date FROM daily_broker_ledger ORDER BY trade_date DESC LIMIT ?)`).get(days)?.d || '2026-08-01';
+    const subqueryDate = getCutoffTradeDateFast(db, 'daily_broker_ledger', days) || '2026-08-01';
 
     const rows = db.prepare(`
       SELECT bl.symbol, bl.broker_id as brokerId,
@@ -9875,7 +9900,7 @@ app.get('/api/smart-money/accumulation', async (req, res) => {
   res.setHeader('Cache-Control', isLive ? 'no-store, no-cache, must-revalidate' : 'public, max-age=60');
   try {
     const days = Math.min(500, Math.max(1, parseInt(req.query.days || '10', 10) || 10));
-    const subqueryDate = db.prepare(`SELECT MIN(trade_date) as d FROM (SELECT DISTINCT trade_date FROM daily_broker_ledger ORDER BY trade_date DESC LIMIT ?)`).get(days)?.d || '2026-08-01';
+    const subqueryDate = getCutoffTradeDateFast(db, 'daily_broker_ledger', days) || '2026-08-01';
 
     const rows = db.prepare(`
       SELECT symbol,
@@ -9900,7 +9925,7 @@ app.get('/api/smart-money/distribution', async (req, res) => {
   res.setHeader('Cache-Control', isLive ? 'no-store, no-cache, must-revalidate' : 'public, max-age=60');
   try {
     const days = Math.min(500, Math.max(1, parseInt(req.query.days || '10', 10) || 10));
-    const subqueryDate = db.prepare(`SELECT MIN(trade_date) as d FROM (SELECT DISTINCT trade_date FROM daily_broker_ledger ORDER BY trade_date DESC LIMIT ?)`).get(days)?.d || '2026-08-01';
+    const subqueryDate = getCutoffTradeDateFast(db, 'daily_broker_ledger', days) || '2026-08-01';
 
     const rows = db.prepare(`
       SELECT symbol,
@@ -10000,7 +10025,55 @@ const STATIC_SEED_ALLOWLIST = Object.freeze({
   ],
 });
 
-app.get('/api/static-seed/:name', (req, res) => {
+// In-memory pre-compressed gzip + ETag cache for static seed archives.
+// Eliminates ~160–220ms of blocking zlib CPU per request and serves 304 on repeat.
+const _staticSeedGzCache = new Map();
+const _staticSeedInflight = new Map();
+
+async function getPrecompressedStaticSeed(key, targetPath) {
+  const stat = await fs.promises.stat(targetPath);
+  const sig = `${stat.size}:${Math.trunc(stat.mtimeMs)}`;
+  const cached = _staticSeedGzCache.get(key);
+  if (cached && cached.targetPath === targetPath && cached.sig === sig) {
+    return cached;
+  }
+  const inflightKey = `${key}:${targetPath}:${sig}`;
+  if (_staticSeedInflight.has(inflightKey)) {
+    return _staticSeedInflight.get(inflightKey);
+  }
+  const work = (async () => {
+    const raw = await fs.promises.readFile(targetPath);
+    const gz = await gzipAsync(raw, { level: 6 });
+    const entry = {
+      targetPath,
+      sig,
+      gz,
+      etag: `W/"seed-${key}-${stat.size}-${Math.trunc(stat.mtimeMs)}"`,
+    };
+    _staticSeedGzCache.set(key, entry);
+    return entry;
+  })();
+  _staticSeedInflight.set(inflightKey, work);
+  try {
+    return await work;
+  } finally {
+    _staticSeedInflight.delete(inflightKey);
+  }
+}
+
+function matchesIfNoneMatch(headerVal, etag) {
+  if (!headerVal || !etag) return false;
+  const norm = (s) => String(s).trim().replace(/^W\//i, '');
+  const target = norm(etag);
+  return String(headerVal)
+    .split(',')
+    .some((part) => {
+      const trimmed = part.trim();
+      return trimmed === '*' || norm(trimmed) === target;
+    });
+}
+
+app.get('/api/static-seed/:name', async (req, res) => {
   const key = String(req.params.name || '').trim();
   const candidates = STATIC_SEED_ALLOWLIST[key];
   if (!candidates) {
@@ -10010,13 +10083,39 @@ app.get('/api/static-seed/:name', (req, res) => {
   if (!targetPath) {
     return res.status(404).json({ error: 'Seed archive not available on server' });
   }
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Cache-Control', 'public, max-age=300');
-  const stream = fs.createReadStream(targetPath);
-  stream.on('error', () => {
-    if (!res.headersSent) res.status(500).json({ error: 'Failed to stream seed archive' });
-  });
-  stream.pipe(res);
+  try {
+    const acceptEnc = String(req.headers['accept-encoding'] || '');
+    const supportsGzip = /\bgzip\b/i.test(acceptEnc);
+    const stat = await fs.promises.stat(targetPath);
+    const etag = `W/"seed-${key}-${stat.size}-${Math.trunc(stat.mtimeMs)}"`;
+
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
+    res.setHeader('Vary', 'Accept-Encoding');
+    res.setHeader('ETag', etag);
+
+    if (matchesIfNoneMatch(req.headers['if-none-match'], etag)) {
+      return res.status(304).end();
+    }
+
+    if (supportsGzip) {
+      const cached = await getPrecompressedStaticSeed(key, targetPath);
+      res.setHeader('ETag', cached.etag);
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Content-Length', cached.gz.length);
+      return res.end(cached.gz);
+    }
+
+    const stream = fs.createReadStream(targetPath);
+    stream.on('error', () => {
+      if (!res.headersSent) res.status(500).json({ error: 'Failed to stream seed archive' });
+    });
+    return stream.pipe(res);
+  } catch (_) {
+    if (!res.headersSent) {
+      return res.status(500).json({ error: 'Failed to serve seed archive' });
+    }
+  }
 });
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -10794,13 +10893,7 @@ app.get('/api/market/summary', async (req, res) => {
         FROM floorsheet_contracts
         WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0
       `).get(reqDate);
-      const prevDateRow = db.prepare(`
-        SELECT DISTINCT trade_date
-        FROM daily_stock_summary
-        WHERE trade_date < ? AND COALESCE(is_quarantined, 0) = 0 AND calendar_status != 'PARTIAL_SESSION'
-        ORDER BY trade_date DESC
-        LIMIT 1
-      `).get(reqDate);
+      const prevDateRow = db.prepare(`SELECT MAX(trade_date) AS trade_date FROM daily_stock_summary WHERE trade_date < ? AND COALESCE(is_quarantined, 0) = 0 AND COALESCE(calendar_status, '') != 'PARTIAL_SESSION'`).get(reqDate);
       const curRows = db.prepare(`
         SELECT symbol, close_price, open_price
         FROM daily_stock_summary
@@ -10887,12 +10980,12 @@ app.get('/api/market/summary', async (req, res) => {
       unchanged = cachedTodayPrices.filter(s => (s.pChange || 0) === 0).length;
     } else {
       try {
-        const latestDateRow = db.prepare(`SELECT DISTINCT trade_date FROM daily_stock_summary WHERE COALESCE(is_quarantined, 0) = 0 AND calendar_status != 'PARTIAL_SESSION' ORDER BY trade_date DESC LIMIT 1`).get();
-        if (latestDateRow?.trade_date) {
-          const prevDateRow = db.prepare(`SELECT DISTINCT trade_date FROM daily_stock_summary WHERE trade_date < ? AND COALESCE(is_quarantined, 0) = 0 AND calendar_status != 'PARTIAL_SESSION' ORDER BY trade_date DESC LIMIT 1`).get(latestDateRow.trade_date);
-          const currentRows = db.prepare(`SELECT symbol, close_price, open_price FROM daily_stock_summary WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0`).all(latestDateRow.trade_date);
-          const prevRows = prevDateRow?.trade_date
-            ? db.prepare(`SELECT symbol, close_price FROM daily_stock_summary WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0`).all(prevDateRow.trade_date)
+        const latestDateVal = getDistinctTradeDatesFast(db, 'daily_stock_summary', { limit: 1, nonQuarantined: true, excludePartialSessions: true })[0];
+        if (latestDateVal) {
+          const prevDateVal = db.prepare(`SELECT MAX(trade_date) AS trade_date FROM daily_stock_summary WHERE trade_date < ? AND COALESCE(is_quarantined, 0) = 0 AND COALESCE(calendar_status, '') != 'PARTIAL_SESSION'`).get(latestDateVal)?.trade_date;
+          const currentRows = db.prepare(`SELECT symbol, close_price, open_price FROM daily_stock_summary WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0`).all(latestDateVal);
+          const prevRows = prevDateVal
+            ? db.prepare(`SELECT symbol, close_price FROM daily_stock_summary WHERE trade_date = ? AND COALESCE(is_quarantined, 0) = 0`).all(prevDateVal)
             : [];
           const prevMap = new Map(prevRows.map(r => [r.symbol, r.close_price]));
           let adv = 0, dec = 0, unc = 0;
@@ -11459,7 +11552,7 @@ async function getRankedStocksByDate(targetDate, sortFn, limit = 10) {
     try {
       const rows = db.prepare(`SELECT * FROM daily_stock_summary WHERE trade_date = ?`).all(reqDate);
       if (rows.length > 0) {
-        const prevDateRow = db.prepare(`SELECT DISTINCT trade_date FROM daily_stock_summary WHERE trade_date < ? ORDER BY trade_date DESC LIMIT 1`).get(reqDate);
+        const prevDateRow = db.prepare(`SELECT MAX(trade_date) AS trade_date FROM daily_stock_summary WHERE trade_date < ?`).get(reqDate);
         let prevCloseMap = new Map();
         if (prevDateRow?.trade_date) {
           const prevRows = db.prepare(`SELECT symbol, close_price FROM daily_stock_summary WHERE trade_date = ?`).all(prevDateRow.trade_date);
@@ -16030,7 +16123,7 @@ app.post('/api/portfolio/sync-holdings', requirePortfolioAuth, async (req, res) 
   }
 });
 
-app.post('/api/telegram/test-exit-alert', async (req, res) => {
+app.post('/api/telegram/test-exit-alert', requireAdminSecret, async (req, res) => {
   try {
     const { symbol, type, ltp, entryPrice, stopLoss, targetPrice, kitta } = req.body || {};
     const result = await sendTelegramExitAlert({
@@ -16051,7 +16144,7 @@ app.post('/api/telegram/test-exit-alert', async (req, res) => {
 // ── TELEGRAM NOTIFICATION CONTROLS ──
 app.get('/api/telegram/status', (req, res) => {
   try {
-    const status = getTelegramStatus();
+    const status = getTelegramStatus({ includeChatId: isValidAdminRequest(req) });
     res.json({ success: true, ...status, data: status });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -16349,7 +16442,9 @@ app.post('/api/telegram/dispatch-morning-digest', requireAdminSecret, async (req
   try {
     const { sessionDate } = req.body || {};
     const { runMorningStockSelectionDigestWorker } = await import('./workers.mjs');
-    const result = await runMorningStockSelectionDigestWorker(sessionDate || true);
+    const result = await runMorningStockSelectionDigestWorker(
+      sessionDate ? { targetDate: sessionDate, force: true } : true
+    );
     res.json(result);
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
