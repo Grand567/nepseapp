@@ -252,7 +252,7 @@ export default function DualTierSniperCard({ onSelectStock, onOpenScreener }: Du
             title="Hide redundant heuristic pickers and filter Stock/Service tabs down to the 7-10D Sniper workflow"
           >
             <Zap size={11} className={sniperFocus ? 'text-emerald-300' : 'text-amber-300'} />
-            <span>⚡ 7–10D Focus Mode: {sniperFocus ? 'ON' : 'OFF'}</span>
+            <span>7–10D Focus Mode: {sniperFocus ? 'ON' : 'OFF'}</span>
           </button>
           <button
             type="button"

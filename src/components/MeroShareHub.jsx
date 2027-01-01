@@ -2227,6 +2227,7 @@ export default function MeroShareHub({ apiStatus, marketStocks = [], userId = 'g
 
                     {/* Action buttons (Apply) */}
                     {profiles.length > 0 && (
+                      <>
                       <div style={{ display: 'flex', gap: 10 }}>
                         <button 
                           onClick={handleCheckAlreadyApplied} 
@@ -2245,6 +2246,30 @@ export default function MeroShareHub({ apiStatus, marketStocks = [], userId = 'g
                           {isApplying ? <Loader2 style={{ width: 18, height: 18 }} className="animate-spin" /> : 'Run Bulk Apply 🚀'}
                         </button>
                       </div>
+                      <a
+                        href="https://meroshare.cdsc.com.np"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 6,
+                          marginTop: 10,
+                          padding: '9px 12px',
+                          borderRadius: 'var(--radius-md)',
+                          background: 'rgba(56, 189, 248, 0.1)',
+                          border: '1px solid rgba(56, 189, 248, 0.3)',
+                          color: '#7dd3fc',
+                          fontSize: 12.5,
+                          fontWeight: 700,
+                          textDecoration: 'none'
+                        }}
+                      >
+                        <ExternalLink style={{ width: 14, height: 14 }} />
+                        Open Official MeroShare Portal (if CDSC firewall blocks auto-submit)
+                      </a>
+                      </>
                     )}
                   </>
                 ) : (
