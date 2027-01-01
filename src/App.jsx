@@ -1618,7 +1618,7 @@ function AppInner() {
               id="btn-pro-subscription"
               className="icon-btn header-pro-btn"
               onClick={() => openSubscriptionModal()}
-              title={isPro ? (isLifetime ? '⭐ Pro Active (Lifetime Unlimited Access)' : `⭐ Pro Active (${daysRemaining}d remaining)`) : '⚡ Upgrade to Pro (1m, 2m...)'}
+              title={isPro ? (isLifetime ? '⭐ Pro Active (Lifetime Unlimited Access)' : `⭐ Pro Active (${daysRemaining}d remaining)`) : 'Free Plan — Tap to Upgrade to Pro'}
               style={{
                 height: 30,
                 padding: '0 8px',
@@ -1626,19 +1626,19 @@ function AppInner() {
                 alignItems: 'center',
                 gap: 4,
                 background: isPro
-                  ? 'rgba(245, 158, 11, 0.15)'
-                  : 'linear-gradient(90deg, rgba(245, 158, 11, 0.22), rgba(217, 119, 6, 0.22))',
-                borderColor: isPro ? 'rgba(245, 158, 11, 0.45)' : 'rgba(245, 158, 11, 0.55)',
-                color: isPro ? '#f59e0b' : '#fbbf24',
+                  ? 'rgba(245, 158, 11, 0.16)'
+                  : 'rgba(148, 163, 184, 0.10)',
+                borderColor: isPro ? 'rgba(245, 158, 11, 0.55)' : 'rgba(148, 163, 184, 0.30)',
+                color: isPro ? '#f59e0b' : '#cbd5e1',
                 cursor: 'pointer',
-                fontWeight: 900,
-                fontSize: 12,
+                fontWeight: isPro ? 900 : 700,
+                fontSize: 11,
                 whiteSpace: 'nowrap',
                 flexShrink: 0
               }}
             >
-              <Crown style={{ width: 13, height: 13, color: isPro ? '#f59e0b' : '#fbbf24' }} />
-              <span>PRO{isPro && <span className="header-pro-days"> ({isLifetime ? 'Lifetime' : `${daysRemaining}d`})</span>}</span>
+              <Crown style={{ width: 13, height: 13, color: isPro ? '#f59e0b' : '#94a3b8' }} />
+              <span>{isPro ? <>PRO<span className="header-pro-days"> ({isLifetime ? 'Lifetime' : `${daysRemaining}d`})</span></> : 'GO PRO'}</span>
             </button>
 
             {/* Resources button */}
