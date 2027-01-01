@@ -57,7 +57,7 @@ export function SmartAlertBanner({ onOpenCard }) {
           : rawType === 'RIGHT_SHARE_ALERT'
             ? '📈 Right Share News'
             : rawType === 'BOOK_CLOSURE_ALERT'
-              ? '📅 Book Closure'
+              ? 'Book Closure'
               : '📰 Market News')
     : isEarlyWarning
       ? '⚠️ Early Warning • Verify /sniper'

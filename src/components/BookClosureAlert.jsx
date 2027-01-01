@@ -26,7 +26,7 @@ export function BookClosureAlert({ alert, compact = false, onDismiss }) {
         background: urgencyBg, border: `1px solid ${urgencyBorder}`,
         borderRadius: 20, padding: '3px 10px', fontSize: 12, fontWeight: 700
       }}>
-        <span style={{ color: alert.color }}>📅 {alert.label}</span>
+        <span style={{ color: alert.color }}>{alert.label}</span>
         <span style={{ color: '#cbd5e1' }}>{alert.type}</span>
         <span style={{ color: '#64748b' }}>•</span>
         <span style={{ color: '#ffffff' }}>{alert.daysLeft}d left</span>
@@ -43,7 +43,7 @@ export function BookClosureAlert({ alert, compact = false, onDismiss }) {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <div>
           <div style={{ fontSize: 12, fontWeight: 800, color: alert.color, marginBottom: 3, letterSpacing: '0.06em' }}>
-            📅 BOOK CLOSURE {alert.label} — {alert.daysLeft} DAYS LEFT
+            BOOK CLOSURE {alert.label} — {alert.daysLeft} DAYS LEFT
           </div>
           <div style={{ fontSize: 14, fontWeight: 700, color: alert.typeColor, marginBottom: 4 }}>
             {alert.type}

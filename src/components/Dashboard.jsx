@@ -5743,7 +5743,7 @@ function Dashboard({
                     }}
                     style={{ background: 'rgba(16, 185, 129, 0.2)', border: '1px solid rgba(16, 185, 129, 0.4)', borderRadius: 6, padding: '2px 8px', color: '#a7f3d0', fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap' }}
                   >
-                    📅 Daily Archive
+                    Daily Archive
                   </button>
                   <button
                     type="button"
@@ -5776,7 +5776,7 @@ function Dashboard({
                     }}
                     style={{ background: 'rgba(244, 63, 94, 0.2)', border: '1px solid rgba(244, 63, 94, 0.4)', borderRadius: 6, padding: '2px 8px', color: '#fca5a5', fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap' }}
                   >
-                    📅 Daily Archive
+                    Daily Archive
                   </button>
                   <button
                     type="button"

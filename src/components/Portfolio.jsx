@@ -2035,7 +2035,7 @@ Based on this data, provide a robust analysis using this exact markdown structur
             )}
             {h.lastModifiedDate && (
               <span style={{ fontSize: 10, color: 'var(--text-muted)' }} title={`Last modified date in CDSC: ${h.lastModifiedDate}`}>
-                📅 {h.lastModifiedDate}
+                {h.lastModifiedDate}
               </span>
             )}
             {h.waccSource === 'FALLBACK_BASE_PRICE' && (
@@ -2429,14 +2429,14 @@ Based on this data, provide a robust analysis using this exact markdown structur
 
       {/* ── 3. HERO NET WORTH CARD (Dashboard Index Style) ── */}
       <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 16, padding: '16px 18px', marginBottom: 14, boxShadow: 'var(--shadow-card)' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Briefcase style={{ width: 18, height: 18, color: 'var(--primary-light)' }} />
+            <Briefcase style={{ width: 18, height: 18, color: 'var(--primary-light)', flexShrink: 0 }} />
             <h2 style={{ fontSize: 16, fontWeight: 900, color: 'var(--text-primary)', margin: 0 }}>
               {activeView === 'consolidated' ? 'Consolidated Net Worth' : activeView === 'meroshare' ? 'MeroShare Demat Valuation' : 'Manual Ledger Portfolio'}
             </h2>
           </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
             <button 
               onClick={handleSyncAllToTelegram}
               disabled={syncingTelegram}
@@ -2456,7 +2456,7 @@ Based on this data, provide a robust analysis using this exact markdown structur
               title="Sync your real portfolio holdings to Telegram for real-time Stop-Loss and Target alerts"
             >
               <Bell style={{ width: 13, height: 13 }} />
-              {syncingTelegram ? 'Syncing...' : '🔔 Sync to Telegram'}
+              {syncingTelegram ? 'Syncing...' : 'Sync to Telegram'}
             </button>
             <button
               onClick={() => setShowKeyModal(true)}
@@ -2491,7 +2491,7 @@ Based on this data, provide a robust analysis using this exact markdown structur
               style={{ display: 'flex', alignItems: 'center', gap: 4, background: 'rgba(59,130,246,0.12)', borderColor: 'rgba(59,130,246,0.35)', color: '#60a5fa', borderRadius: 8, padding: '5px 10px', fontWeight: 800 }}
               title="Import portfolio from MeroShare My Holdings table, TMS Trade Book, or CSV"
             >
-              <FileText style={{ width: 13, height: 13 }} /> 📋 Import MeroShare / CSV
+              <FileText style={{ width: 13, height: 13 }} /> Import MeroShare / CSV
             </button>
             {activeView !== 'meroshare' && (
               <button 
@@ -2530,8 +2530,10 @@ Based on this data, provide a robust analysis using this exact markdown structur
               {formatRs(totalValue)}
             </div>
             <div style={{ fontSize: 12, color: valuationMode === 'prevClose' ? 'var(--bull)' : valuationMode === 'ltp' ? '#38bdf8' : 'var(--primary-light)', fontWeight: 800, marginTop: 4, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-              <span style={{ display: 'inline-block', width: 7, height: 7, borderRadius: '50%', background: valuationMode === 'prevClose' ? 'var(--bull)' : valuationMode === 'ltp' ? '#38bdf8' : 'var(--primary-light)' }} />
-              Active Feed: {valuationDate ? `Historical Session (${valuationDate}) · ` : ''}{valuationMode === 'prevClose' ? 'MeroShare Official (Previous Close)' : valuationMode === 'ltp' ? 'MeroShare Official (LTP)' : 'Live NEPSE Market'}
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ display: 'inline-block', width: 7, height: 7, borderRadius: '50%', flexShrink: 0, background: valuationMode === 'prevClose' ? 'var(--bull)' : valuationMode === 'ltp' ? '#38bdf8' : 'var(--primary-light)' }} />
+                Active Feed: {valuationDate ? `Historical Session (${valuationDate}) · ` : ''}{valuationMode === 'prevClose' ? 'MeroShare Official (Previous Close)' : valuationMode === 'ltp' ? 'MeroShare Official (LTP)' : 'Live NEPSE Market'}
+              </span>
               {availableValuationDates.length > 0 && (
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginLeft: 4 }}>
                   <select
@@ -4171,7 +4173,7 @@ Based on this data, provide a robust analysis using this exact markdown structur
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
               <div>
                 <div style={{ fontSize: 16, fontWeight: 800, color: '#fff', display: 'flex', alignItems: 'center', gap: 7 }}>
-                  <span style={{ fontSize: 18 }}>📋</span> Import MeroShare / TMS Trade Book / CSV
+                  <FileText style={{ width: 16, height: 16, color: '#60a5fa', flexShrink: 0 }} /> Import MeroShare / TMS Trade Book / CSV
                 </div>
                 <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
                   Import holdings with automatic multi-lot WACC calculation (including SEBON commission & DP fees)

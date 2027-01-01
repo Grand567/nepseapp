@@ -510,7 +510,7 @@ export function NotificationCenterDrawer({
                       </span>
                     ) : item.type === 'BOOK_CLOSURE_ALERT' ? (
                       <span className="text-[10px] font-black uppercase px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30 flex items-center gap-1">
-                        📅 Book Closure
+                        Book Closure
                       </span>
                     ) : item.type === 'EARNINGS_ALERT' ? (
                       <span className="text-[10px] font-black uppercase px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30 flex items-center gap-1">

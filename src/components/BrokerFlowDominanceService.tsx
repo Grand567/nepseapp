@@ -625,7 +625,7 @@ export function BrokerFlowDominanceService({
     let text = '';
     if (brokerWiseTab === 'whole_day_net') {
       text = `🔥 TOP 10 NET BOUGHT STOCKS (WHOLE DAY)\n`;
-      text += `📅 As of ${sessionDate}\n`;
+      text += `As of ${sessionDate}\n`;
       text += `━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
       topNetBoughtWholeDay.slice(0, 10).forEach((st: any, idx: number) => {
         text += `${idx + 1}. ${String(st.symbol).padEnd(6)} | Net: +${Number(st.totalNetKitta).toLocaleString()} kitta (${st.lockPct}% locked) | Inflow: Rs. ${st.totalNetInflowCr} Cr\n`;
@@ -643,7 +643,7 @@ export function BrokerFlowDominanceService({
       const isSeller = brokerWiseTab === 'sellers' || brokerWiseTab === 'net_sellers';
       const isNet = brokerWiseTab === 'net_buyers' || brokerWiseTab === 'net_sellers';
       text = `🔥 TOP ${isNet ? 'NET ' : ''}${isSeller ? 'SELLER' : 'BUYER'} STOCKS BY BROKER-WISE\n`;
-      text += `📅 As of ${sessionDate}\n`;
+      text += `As of ${sessionDate}\n`;
       text += `━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
       brokerWiseLeaderboard.slice(0, 10).forEach((row: any, idx: number) => {
         const brokerId = isSeller ? row.sellerBroker : row.buyerBroker;
@@ -2014,7 +2014,7 @@ export function BrokerFlowDominanceService({
           </div>
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <span className="px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg text-[10px] sm:text-[11px] font-bold bg-purple-500/10 text-purple-300 border border-purple-500/30 font-mono">
-              📅 Session: {sessionDate}
+              Session: {sessionDate}
             </span>
             <span className="px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg text-[10px] sm:text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
               🟢 {instAccumulationCount} Accumulating
@@ -2073,7 +2073,7 @@ export function BrokerFlowDominanceService({
           {!hideSessionDatePicker && (
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-slate-400 font-bold flex items-center gap-1.5">
-                📅 Historical Session:
+                Historical Session:
               </span>
               <SessionDateDropdown
                 selectedSessionDate={sessionDateFilter}
@@ -2678,7 +2678,7 @@ export function BrokerFlowDominanceService({
               <div className="flex items-center gap-2.5 flex-wrap">
                 {!hideSessionDatePicker && (
                   <div className="flex items-center gap-1.5">
-                    <label className="text-[11px] font-semibold text-slate-400 shrink-0">📅 Session:</label>
+                    <label className="text-[11px] font-semibold text-slate-400 shrink-0">Session:</label>
                     <SessionDateDropdown
                       selectedSessionDate={sessionDateFilter}
                       value={sessionDateFilter}
@@ -3224,7 +3224,7 @@ export function BrokerFlowDominanceService({
                     : 'bg-slate-950/80 text-slate-400 hover:text-white border border-slate-800'
                 }`}
               >
-                📅 Date &amp; Time (Newest)
+                Date &amp; Time (Newest)
               </button>
               <button
                 type="button"
@@ -3420,7 +3420,7 @@ export function BrokerFlowDominanceService({
             {/* Right: Deduplication toggle + Session Date badge + Copy Social Card */}
             <div className="flex flex-wrap items-center gap-2">
               <span className="px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold bg-purple-500/10 text-purple-300 border border-purple-500/30">
-                📅 As of {sessionDate}
+                As of {sessionDate}
               </span>
 
               {brokerWiseTab !== 'whole_day_net' && (

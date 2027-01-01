@@ -7876,7 +7876,7 @@ export default function StockDetailModal({
                           selectedSessionDate={brokerDate}
                           onSelectDate={handleBrokerDateChange}
                           availableDates={Array.from(new Set([...availableTradingDates, ...((realBrokerAnalysis || ba)?.availableDates || [])])).filter(Boolean).sort((a, b) => String(b).localeCompare(String(a))).slice(0, 500)}
-                          label="📅 Session:"
+                          label="Session:"
                           latestLabel={`Latest / Aggregate (${(Array.from(new Set((realBrokerAnalysis || ba)?.availableDates || [])).filter(Boolean).sort((a, b) => String(b).localeCompare(String(a))))[0] || 'Today'})`}
                         />
                       )}
