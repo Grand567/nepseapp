@@ -12,7 +12,7 @@
 
 import Database from 'better-sqlite3';
 
-const DB_PATH   = 'proxy/proxy/data/drabyashree_ledger.db';
+const DB_PATH   = 'proxy/data/drabyashree_ledger.db';
 const PROXY_URL = 'http://localhost:5000';
 const CONCURRENCY = 5;
 const DELAY_MS    = 600;
@@ -84,17 +84,32 @@ async function main() {
   const upsert = db.prepare(`
     INSERT INTO scrip_fundamentals
       (symbol, sector, fiscal_quarter, eps_ttm, book_value_per_share,
-       paid_up_capital, promoter_share_pct, public_share_pct, updated_at)
+       roe_pct, npl_pct, car_pct, paid_up_capital,
+       promoter_share_pct, public_share_pct, release_date, updated_at)
     VALUES
-      (@symbol, @sector, 'Q4 2081/82', @eps, @bvps,
-       @paidUp, @promoterPct, @publicPct, datetime('now'))
+      (@symbol, @sector, @fiscalQuarter, @eps, @bvps,
+       @roe, @npl, @car, @paidUp,
+       @promoterPct, @publicPct, @releaseDate, datetime('now'))
     ON CONFLICT(symbol) DO UPDATE SET
-      sector = COALESCE(excluded.sector, scrip_fundamentals.sector),
-      eps_ttm = CASE WHEN excluded.eps_ttm > 0 THEN excluded.eps_ttm ELSE scrip_fundamentals.eps_ttm END,
+      sector = COALESCE(NULLIF(excluded.sector, 'Others'), scrip_fundamentals.sector),
+      fiscal_quarter = COALESCE(excluded.fiscal_quarter, scrip_fundamentals.fiscal_quarter),
+      eps_ttm = COALESCE(excluded.eps_ttm, scrip_fundamentals.eps_ttm),
       book_value_per_share = CASE WHEN excluded.book_value_per_share > 0 THEN excluded.book_value_per_share ELSE scrip_fundamentals.book_value_per_share END,
+      roe_pct = COALESCE(excluded.roe_pct, scrip_fundamentals.roe_pct),
+      npl_pct = CASE
+        WHEN excluded.npl_pct IS NOT NULL THEN excluded.npl_pct
+        WHEN excluded.fiscal_quarter IS NOT NULL AND excluded.fiscal_quarter != scrip_fundamentals.fiscal_quarter THEN NULL
+        ELSE scrip_fundamentals.npl_pct
+      END,
+      car_pct = CASE
+        WHEN excluded.car_pct IS NOT NULL THEN excluded.car_pct
+        WHEN excluded.fiscal_quarter IS NOT NULL AND excluded.fiscal_quarter != scrip_fundamentals.fiscal_quarter THEN NULL
+        ELSE scrip_fundamentals.car_pct
+      END,
       paid_up_capital = CASE WHEN excluded.paid_up_capital > 0 THEN excluded.paid_up_capital ELSE scrip_fundamentals.paid_up_capital END,
       promoter_share_pct = COALESCE(excluded.promoter_share_pct, scrip_fundamentals.promoter_share_pct),
       public_share_pct = COALESCE(excluded.public_share_pct, scrip_fundamentals.public_share_pct),
+      release_date = COALESCE(excluded.release_date, scrip_fundamentals.release_date),
       updated_at = datetime('now')
   `);
 
@@ -111,15 +126,23 @@ async function main() {
         continue;
       }
       const d = r.data || {};
-      const hasData = (d.eps > 0 || d.bookValue > 0);
+      const toNum = (v) => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
+      const eps = toNum(d.eps);
+      const bvps = toNum(d.bookValue);
+      const hasData = eps !== null || (bvps !== null && bvps > 0);
       upsert.run({
         symbol: r.symbol,
         sector: d.sector || SECTOR_MAP[r.symbol] || 'Others',
-        eps: d.eps || null,
-        bvps: d.bookValue || null,
-        paidUp: d.paidUpCapital || null,
+        fiscalQuarter: d.fiscalQuarter || d.fiscalYear || null,
+        eps,
+        bvps: bvps !== null && bvps > 0 ? bvps : null,
+        roe: toNum(d.roe),
+        npl: toNum(d.npl),
+        car: toNum(d.car),
+        paidUp: toNum(d.paidUpCapital) > 0 ? toNum(d.paidUpCapital) : null,
         promoterPct: null,
         publicPct: null,
+        releaseDate: d.reportDate || null,
       });
       if (hasData) { withData++; process.stdout.write(`✓${r.symbol}(EPS=${d.eps},BV=${d.bookValue}) `); }
       else         { empty++;    process.stdout.write(`·${r.symbol} `); }
