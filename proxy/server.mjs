@@ -8137,12 +8137,20 @@ export async function getDividendHistoryInternal(rawSymbol) {
             if (rightRows.length > 0) {
               for (const row of rightRows) {
                 let rightPct = 0;
-                // ratio_value can be "1:10" or "10" or "100%" or raw percentage
-                const ratioMatch = String(row.ratio_value || row.right_ratio || '').match(/1\s*:\s*([\d.]+)/);
-                if (ratioMatch) {
-                  rightPct = parseFloat(ratioMatch[1]) * 100;
+                const rawRatio = String(row.ratio_value || row.right_ratio || row.percentage || '').trim();
+                // Handle explicit ratio notation like "1:0.25", "10:2", "2:1" -> (new / existing) * 100
+                const abMatch = rawRatio.match(/(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)/);
+                if (abMatch) {
+                  const a = parseFloat(abMatch[1]);
+                  const b = parseFloat(abMatch[2]);
+                  if (a > 0 && b > 0) {
+                    rightPct = Number(((b / a) * 100).toFixed(2));
+                  }
                 } else {
-                  rightPct = parseFloat(row.ratio_value || row.right_ratio || row.percentage || '') || 0;
+                  const parsed = parseFloat(rawRatio.replace(/%/g, ''));
+                  if (Number.isFinite(parsed) && parsed > 0 && parsed <= 500) {
+                    rightPct = parsed;
+                  }
                 }
                 const opDate = row.opening_date || row.listing_date || row.closing_date || row.announcement_date || '';
                 const entry = getEntry(null, opDate);
@@ -8166,8 +8174,9 @@ export async function getDividendHistoryInternal(rawSymbol) {
       }
     }
 
-    // ── 2. Merolagani scraping (panel-targeted for clean cash, bonus, and rights) ──
-    if (fyMap.size === 0) try {
+    // ── 2. Merolagani scraping (run if no cash/bonus dividend records exist yet, even if a stale right-share row was returned) ──
+    const hasCashOrBonus = Array.from(fyMap.values()).some(e => (e.cashDividend > 0 || e.bonusShare > 0));
+    if (!hasCashOrBonus) try {
       const mlHtml = await axios.get(`https://merolagani.com/CompanyDetail.aspx?symbol=${symbol}`, {
         headers: HEADERS, timeout: 2500
       }).then(r => r.data).catch(() => null);
@@ -8247,7 +8256,8 @@ export async function getDividendHistoryInternal(rawSymbol) {
       .filter(e => (e.cashDividend > 0 || e.bonusShare > 0 || e.rightShare > 0))
       .map(e => ({
         ...e,
-        totalYield: Number((e.cashDividend + e.bonusShare + (e.rightShare || 0)).toFixed(4)),
+        // Rights issues are paid capital dilution, NOT dividend return — exclude from totalYield
+        totalYield: Number((e.cashDividend + e.bonusShare).toFixed(4)),
         source: e.source || 'sharesansar',
       }));
 

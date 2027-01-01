@@ -1339,7 +1339,7 @@ export const StockInformationHubModal: React.FC<StockInformationHubModalProps> =
                 }`}
                 title="Click to view 3:15 PM EOD Bhavsani Parity Audit"
               >
-                <span>{reconciliationAudit.status === 'CERTIFIED_AUTHENTIC' ? '🛡️ ३:१५ भब्सानी प्रमाणित (१००%)' : '⚠️ रिकन्सिलिएसन'}</span>
+                <span>{reconciliationAudit.status === 'CERTIFIED_AUTHENTIC' ? '🛡️ ३:१५ ईओडी प्रमाणित (१००%)' : '⚠️ रिकन्सिलिएसन'}</span>
               </button>
             )}
           </div>
@@ -1405,8 +1405,8 @@ export const StockInformationHubModal: React.FC<StockInformationHubModalProps> =
                   : "text-slate-400 hover:text-white"
               }`}
             >
-              <span className="w-2 h-2 rounded-full bg-rose-400 animate-pulse" />
-              T-0 Live (Forming)
+              <span className={`w-2 h-2 rounded-full ${telemetry?.isClosed || telemetry?.marketStatus === 'CLOSED' ? 'bg-slate-400' : 'bg-rose-400 animate-pulse'}`} />
+              {telemetry?.isClosed || telemetry?.marketStatus === 'CLOSED' ? 'T-0 Latest' : 'T-0 Live (Forming)'}
             </button>
 
             {[1, 2, 3, 4].map((offset) => {
@@ -3070,16 +3070,16 @@ export const StockInformationHubModal: React.FC<StockInformationHubModalProps> =
                     : "border-slate-800 bg-slate-900/60"
                 }`}
               >
-                <div className="flex justify-between mb-1">
-                  <span className="font-bold text-white">
-                    Rs {node.priceBucket}{" "}
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 mb-1">
+                  <span className="font-bold text-white inline-flex items-center gap-1.5 whitespace-nowrap">
+                    Rs {node.priceBucket}
                     {node.isPoc && (
-                      <span className="text-[10px] ml-1.5 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300">
-                        POC (Max Liquidity Node)
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold whitespace-nowrap">
+                        POC
                       </span>
                     )}
                   </span>
-                  <span className="text-slate-300">
+                  <span className="text-slate-300 text-xs">
                     {node.totalKitta.toLocaleString()} kitta ({node.pctOfTotalVolume}%) • Buy{" "}
                     {node.buyKitta.toLocaleString()} / Sell {node.sellKitta.toLocaleString()}
                   </span>

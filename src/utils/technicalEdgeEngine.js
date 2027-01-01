@@ -122,6 +122,20 @@ function buildPriceVolumeConfirmation({ candles, volumeAnalysis, obvData, mfi14,
     confirmed = false;
     convictionScore = 60;
     summary = `Tight price action (${dayChangePct >= 0 ? '+' : ''}${dayChangePct}%) on contracting volume (${rvol}x avg) suggests supply dry-up before a directional break.`;
+  } else if (rvol >= 1.3 && obvTrendingUp) {
+    verdict = 'HIGH_VOLUME_ABSORPTION';
+    label = 'Elevated Volume Accumulation / Absorption';
+    tone = 'bullish';
+    confirmed = true;
+    convictionScore = Math.min(86, Math.round(66 + Math.min(14, (rvol - 1.3) * 10)));
+    summary = `Volume is elevated (${rvol}x 20-day avg) while OBV trends up with contained price (${dayChangePct >= 0 ? '+' : ''}${dayChangePct}%) — consistent with active institutional absorption.`;
+  } else if (rvol >= 1.3 && !obvTrendingUp) {
+    verdict = 'HIGH_VOLUME_CHURN';
+    label = 'Elevated Volume Churn / Distribution Risk';
+    tone = 'warning';
+    confirmed = false;
+    convictionScore = 42;
+    summary = `Volume spiked (${rvol}x 20-day avg) without rising OBV confirmation (${dayChangePct >= 0 ? '+' : ''}${dayChangePct}%). Watch for overhead supply or churn before chasing.`;
   } else if (obvTrendingUp && mfi14 != null && mfi14 >= 55 && dayChangePct >= 0) {
     verdict = 'STEADY_DEMAND';
     label = 'Steady Buying Participation';

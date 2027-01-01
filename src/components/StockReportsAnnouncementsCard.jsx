@@ -15,6 +15,7 @@ export default function StockReportsAnnouncementsCard({ symbol = '', companyName
   const [loadingReports, setLoadingReports] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [lastUpdated, setLastUpdated] = useState(null);
+  const userPickedTabRef = useRef(false);
   const newsSeqRef = useRef(0);
   const reportsSeqRef = useRef(0);
 
@@ -142,6 +143,7 @@ export default function StockReportsAnnouncementsCard({ symbol = '', companyName
 
   // Reset symbol-scoped state and fetch fresh news & filings on symbol switch
   useEffect(() => {
+    userPickedTabRef.current = false;
     setRealNews([]);
     setRealReports([]);
     loadNewsAndAlerts(false);
@@ -152,8 +154,16 @@ export default function StockReportsAnnouncementsCard({ symbol = '', companyName
     };
   }, [loadNewsAndAlerts, loadReports]);
 
+  // Auto-switch to Financial Reports when Company News is empty and filings exist
+  useEffect(() => {
+    if (!userPickedTabRef.current && !loadingNews && !loadingReports && realNews.length === 0 && realReports.length > 0 && activeTab === 'news') {
+      setActiveTab('reports');
+    }
+  }, [loadingNews, loadingReports, realNews.length, realReports.length, activeTab]);
+
   // Tab switch auto-update: if switching to reports and reports empty, fetch fresh; if news and news empty, fetch fresh
   const handleTabSwitch = (newTab) => {
+    userPickedTabRef.current = true;
     setActiveTab(newTab);
     if (newTab === 'reports' && realReports.length === 0) {
       loadReports(true);
@@ -349,7 +359,7 @@ export default function StockReportsAnnouncementsCard({ symbol = '', companyName
               { id: 'all', label: 'All', count: filterCounts.all },
               { id: 'DIVIDEND', label: '💰 लाभांश / Bonus', count: filterCounts.DIVIDEND },
               { id: 'RIGHT_SHARE', label: '📈 हकप्रद / Rights', count: filterCounts.RIGHT_SHARE },
-              { id: 'BOOK_CLOSURE', label: '📅 बुक क्लोज / AGM', count: filterCounts.BOOK_CLOSURE },
+              { id: 'BOOK_CLOSURE', label: 'बुक क्लोज / AGM', count: filterCounts.BOOK_CLOSURE },
               { id: 'FINANCIAL', label: '📊 वित्तीय / Q-Reports', count: filterCounts.FINANCIAL }
             ].map(f => {
               const isSelected = newsFilter === f.id;
@@ -482,7 +492,7 @@ export default function StockReportsAnnouncementsCard({ symbol = '', companyName
                     )}
 
                     <div style={{ fontSize: 11, color: '#38bdf8', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                      <span style={{ color: '#94a3b8' }}>📅 {n.pubDate || n.date || 'Recent'}</span>
+                      <span style={{ color: '#94a3b8' }}>{n.pubDate || n.date || 'Recent'}</span>
                       {isClickable && (
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, fontWeight: 700 }}>
                           • पूरा समाचार पढ्नुहोस् <ExternalLink style={{ width: 12, height: 12 }} />
@@ -635,7 +645,7 @@ export default function StockReportsAnnouncementsCard({ symbol = '', companyName
                               )}
                             </div>
                             <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 3, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                              <span>📅 {r.date}</span>
+                              <span>{r.date}</span>
                               {r.source && <span style={{ color: '#64748b' }}>• {r.source}</span>}
                             </div>
                           </div>

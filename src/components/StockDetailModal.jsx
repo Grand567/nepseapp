@@ -2341,6 +2341,26 @@ export default function StockDetailModal({
       roe,
       bookValue,
       bvps: bookValue,
+      npl: (() => {
+        const raw = liveDetail?.npl ?? liveDetail?.nplPct ?? liveDetail?.npl_pct ?? s.npl ?? cachedFundObj?.npl ?? (Array.isArray(quarterlyReports) ? quarterlyReports[0]?.npl : null);
+        return raw != null && raw !== '' && Number.isFinite(Number(raw)) ? Number(raw) : null;
+      })(),
+      car: (() => {
+        const raw = liveDetail?.car ?? liveDetail?.carPct ?? liveDetail?.car_pct ?? s.car ?? cachedFundObj?.car ?? (Array.isArray(quarterlyReports) ? quarterlyReports[0]?.car : null);
+        return raw != null && raw !== '' && Number.isFinite(Number(raw)) ? Number(raw) : null;
+      })(),
+      cdRatio: (() => {
+        const raw = liveDetail?.cdRatio ?? liveDetail?.cd_ratio ?? s.cdRatio ?? cachedFundObj?.cdRatio ?? (Array.isArray(quarterlyReports) ? quarterlyReports[0]?.cdRatio : null);
+        return raw != null && raw !== '' && Number.isFinite(Number(raw)) ? Number(raw) : null;
+      })(),
+      distributableEps: (() => {
+        const raw = liveDetail?.distributableEps ?? liveDetail?.distributable_eps ?? s.distributableEps ?? (Array.isArray(quarterlyReports) ? quarterlyReports[0]?.distributableEps : null);
+        return raw != null && raw !== '' && Number.isFinite(Number(raw)) ? Number(raw) : null;
+      })(),
+      epsGrowth: (() => {
+        const raw = liveDetail?.epsGrowth ?? liveDetail?.epsGrowthPct ?? s.epsGrowth ?? null;
+        return raw != null && raw !== '' && Number.isFinite(Number(raw)) ? Number(raw) : null;
+      })(),
       isBenchmarkEstimate,
       hasAuthenticFundamentals: !isBenchmarkEstimate,
       high52w,
@@ -3813,12 +3833,12 @@ export default function StockDetailModal({
       { label: 'Positive Return on Equity (ROE > 0%)', pass: hasRoe && roe > 0, val: hasRoe ? `${roe}%` : 'No data', hasData: hasRoe },
       { label: 'Healthy Price-to-Book Ratio (PBV < 3.0x)', pass: hasPb && pb > 0 && pb < 3.0, val: hasPb ? `${pb}x` : 'No data', hasData: hasPb },
       { label: 'Reasonable Valuation Multiple (P/E < 30x)', pass: hasPe && pe > 0 && pe < 30, val: hasPe ? `${pe}x` : 'No data', hasData: hasPe },
-      { label: `Peter Lynch Archetype (${lynch.archetype})`, pass: lynch.isGarp || lynch.archetype === 'Stalwarts', val: lynch.peg > 0 ? `PEG ${lynch.peg}x` : lynch.archetype, hasData: true },
-      { label: 'Graham Margin of Safety (LTP ≤ V*)', pass: graham.isUndervalued, val: graham.intrinsicValue > 0 ? `Rs. ${graham.intrinsicValue} (${graham.marginOfSafetyPct > 0 ? '+' : ''}${graham.marginOfSafetyPct}%)` : 'Data pending', hasData: graham.intrinsicValue > 0 },
+      { label: `Peter Lynch Archetype (${lynch.archetype})`, pass: Boolean(lynch.hasRealGrowth && lynch.isGarp), val: lynch.hasRealGrowth && lynch.peg > 0 ? `PEG ${lynch.peg}x` : 'No YoY growth', hasData: Boolean(lynch.hasRealGrowth) },
+      { label: 'Graham Margin of Safety (LTP ≤ V*)', pass: graham.isUndervalued, val: graham.intrinsicValue > 0 ? (graham.isUndervalued ? `Rs. ${graham.intrinsicValue} (+${graham.marginOfSafetyPct}% MoS)` : `Rs. ${graham.intrinsicValue} (${graham.downsideFromPricePct}% vs LTP)`) : 'Data pending', hasData: graham.intrinsicValue > 0 },
       ...(nrb.isBfi ? [{ label: 'NRB Regulatory Dividend Safety', pass: nrb.passSafetyGate, val: nrb.dividendRisk, hasData: Boolean(nrb.isVerified || nrb.npl !== null || nrb.car !== null) }] : []),
       { label: 'Adequate Liquidity & Free Float', pass: hasFloat && Number(pubPct) >= 20, val: hasFloat ? `${Number(pubPct).toFixed(1)}% Public` : 'No float data', hasData: hasFloat },
       { label: 'Dividend & Bonus Payout History', pass: hasDividend && bonusPayout > 0, val: bonusPayout > 0 ? `${bonusPayout}%` : (hasDividend ? 'No payout' : 'No data'), hasData: hasDividend },
-      { label: 'Trend Above 200-Day SMA Support', pass: sma200Ref != null && ltp > 0 && ltp >= sma200Ref, val: sma200Ref != null ? (ltp >= sma200Ref ? 'Bullish' : 'Below SMA') : 'No 200-day data', hasData: sma200Ref != null }
+      { label: 'Trend Above 200-Day SMA Support', pass: sma200Ref != null && ltp > 0 && ltp >= sma200Ref, val: sma200Ref != null ? (ltp >= sma200Ref ? `Above SMA200 (Rs. ${Number(sma200Ref).toFixed(1)})` : `Below SMA200 (Rs. ${Number(sma200Ref).toFixed(1)})`) : 'No 200-day data', hasData: sma200Ref != null }
     ];
 
     let score = 0;
@@ -4683,7 +4703,7 @@ export default function StockDetailModal({
 
           // ── INSTITUTIONAL OPERATOR FLOOR & SAFE ENTRY RADAR DATA ──
           const cumLedger = realBrokerAnalysis?.cumulative || getCumulativeBrokerData(d.symbol);
-          const operatorFloor = cumLedger?.institutionalCostBasis || Number(d.institutionalCostBasis || 0);
+          const operatorFloor = cumLedger?.institutionalCostBasis || Number(d.institutionalCostBasis || 0) || Number(realBrokerAnalysis?.vwap || 0) || Number(realBrokerAnalysis?.sessionVwap || 0) || 0;
           const netCashBreakeven = Number(cumLedger?.netCashBreakeven || operatorFloor);
           const validLtp = Number(d.ltp || 0);
           const hasValidLtp = validLtp > 0;
@@ -4704,7 +4724,8 @@ export default function StockDetailModal({
           const overviewEntryZone = horizonTargets?.entryZone || null;
           const isOrderFlowVeto = Boolean(overviewOrderFlowVeto?.isVetoed);
           const isLiquidityVeto = !isOrderFlowVeto && String(entryExitPlan?.verdict || '').toUpperCase().includes('LOW LIQUIDITY');
-          const isVetoed = Boolean(isOrderFlowVeto || modalIsAvoid);
+          const isHardVeto = Boolean(isOrderFlowVeto || (modalIsAvoid && !isLiquidityVeto));
+          const isVetoed = Boolean(isHardVeto);
           const isOverextended = overviewEntryZone?.isOverextended === true || operatorPremiumPct > 10.0;
           const overviewStopLoss = hasValidLtp ? (entryExitPlan?.levels?.stopLoss || horizonTargets?.stopLoss || null) : null;
           const overviewTarget1 = hasValidLtp ? (entryExitPlan?.levels?.target1 || horizonTargets?.target1 || null) : null;
@@ -5042,8 +5063,8 @@ export default function StockDetailModal({
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       <span style={{
-                        background: isVetoed ? '#ef4444' : (!hasValidLtp ? '#475569' : (isOverextended ? '#f59e0b' : '#10b981')),
-                        color: (isVetoed || !hasValidLtp) ? '#ffffff' : '#0f172a',
+                        background: isOrderFlowVeto || isHardVeto ? '#ef4444' : (isLiquidityVeto ? '#f59e0b' : (!hasValidLtp ? '#475569' : (isOverextended ? '#f59e0b' : '#10b981'))),
+                        color: (isOrderFlowVeto || isHardVeto || !hasValidLtp) ? '#ffffff' : '#0f172a',
                         fontWeight: 900,
                         fontSize: 11,
                         padding: '3px 8px',
@@ -5054,8 +5075,8 @@ export default function StockDetailModal({
                         {isOrderFlowVeto
                           ? '🚨 VETOED BY WHALE DUMP — DO NOT ACCUMULATE'
                           : (isLiquidityVeto
-                              ? '🛑 ENTRY BLOCKED — LOW LIQUIDITY'
-                              : (isVetoed
+                              ? '⚠️ LIQUIDITY CAUTION — CAP SIZE'
+                              : (isHardVeto
                                   ? '🛑 ENTRY VETOED — RISK GATE ACTIVE'
                                   : (!hasValidLtp
                                       ? '⏳ SYNCING MARKET QUOTE'
@@ -5066,7 +5087,11 @@ export default function StockDetailModal({
                       </span>
                     </div>
                     <div style={{ fontSize: 11.5, color: '#94a3b8' }}>
-                      Cumulative Accumulators ({cumWindowTag}): <strong style={{ color: '#e2e8f0' }}>{leadBrokerStr}</strong>
+                      {topAccumulators.length > 0 ? (
+                        <>Cumulative Accumulators ({cumWindowTag}): <strong style={{ color: '#e2e8f0' }}>{leadBrokerStr}</strong></>
+                      ) : (
+                        <>Accumulators ({cumWindowTag}): <strong style={{ color: '#94a3b8' }}>Awaiting multi-session data</strong></>
+                      )}
                     </div>
                   </div>
 
@@ -5095,7 +5120,7 @@ export default function StockDetailModal({
                     <div>
                       <div style={{ fontSize: 11, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Operator Floor (Cumulative VWAP)</div>
                       <div style={{ fontSize: 16, fontWeight: 900, color: '#38bdf8', fontFamily: 'var(--font-mono)', marginTop: 2 }}>
-                        {operatorFloor > 0 ? `Rs. ${fmt(operatorFloor)}` : 'Computing...'}
+                        {operatorFloor > 0 ? `Rs. ${fmt(operatorFloor)}` : 'Pending'}
                       </div>
                       <div style={{ fontSize: 10.5, color: operatorPremiumPct > 10 ? '#f59e0b' : '#38bdf8', fontWeight: 600 }}>
                         {operatorFloor > 0 && hasValidLtp ? `${operatorPremiumPct >= 0 ? '+' : ''}${operatorPremiumPct.toFixed(1)}% vs cost` : 'Multi-session VWAP'}
@@ -5128,15 +5153,15 @@ export default function StockDetailModal({
                         {hasValidLtp ? `Rs. ${fmt(overviewTarget1?.price || (validLtp * 1.10))}` : '—'}
                       </div>
                       <div style={{ fontSize: 10.5, color: '#86efac', fontWeight: 600 }}>
-                        {hasValidLtp ? `+${overviewTarget1?.pct || 10.0}% (${overviewTarget1?.horizon || '1-2 Weeks'})` : 'Awaiting quote'}
+                        {hasValidLtp ? `+${overviewTarget1?.pct || 10.0}% • ${String(overviewTarget1?.horizon || '1-2 Weeks').replace(/\s*\(([^)]+)\)/, ' · $1')}` : 'Awaiting quote'}
                       </div>
                     </div>
                   </div>
 
                   {/* Action Banner */}
                   <div style={{
-                    background: isVetoed ? 'rgba(239, 68, 68, 0.20)' : (!hasValidLtp ? 'rgba(100, 116, 139, 0.14)' : (isOverextended ? 'rgba(245, 158, 11, 0.15)' : 'rgba(16, 185, 129, 0.15)')),
-                    borderLeft: isVetoed ? '4px solid #ef4444' : (!hasValidLtp ? '4px solid #64748b' : (isOverextended ? '4px solid #f59e0b' : '4px solid #10b981')),
+                    background: isHardVeto ? 'rgba(239, 68, 68, 0.20)' : (isLiquidityVeto ? 'rgba(245, 158, 11, 0.14)' : (!hasValidLtp ? 'rgba(100, 116, 139, 0.14)' : (isOverextended ? 'rgba(245, 158, 11, 0.15)' : 'rgba(16, 185, 129, 0.15)'))),
+                    borderLeft: isHardVeto ? '4px solid #ef4444' : (isLiquidityVeto ? '4px solid #f59e0b' : (!hasValidLtp ? '4px solid #64748b' : (isOverextended ? '4px solid #f59e0b' : '4px solid #10b981'))),
                     borderRadius: '4px 8px 8px 4px',
                     padding: '10px 14px',
                     display: 'flex',
@@ -5146,15 +5171,15 @@ export default function StockDetailModal({
                     gap: 8
                   }}>
                     <div>
-                      <div style={{ fontSize: 11, fontWeight: 800, color: isVetoed ? '#fca5a5' : (!hasValidLtp ? '#cbd5e1' : (isOverextended ? '#fcd34d' : '#6ee7b7')), textTransform: 'uppercase' }}>
+                      <div style={{ fontSize: 11, fontWeight: 800, color: isHardVeto ? '#fca5a5' : (isLiquidityVeto ? '#fcd34d' : (!hasValidLtp ? '#cbd5e1' : (isOverextended ? '#fcd34d' : '#6ee7b7'))), textTransform: 'uppercase' }}>
                         Safe Entry Action
                       </div>
                       <div style={{ fontSize: 13, fontWeight: 700, color: '#f8fafc', marginTop: 2 }}>
                         {isOrderFlowVeto
                           ? `Order Flow Veto Law Active: Heavy institutional distribution detected. All accumulation signals are strictly overridden. DO NOT BUY!`
                           : (isLiquidityVeto
-                              ? `Fresh Entry Blocked (${entryExitPlan?.verdict || 'LOW LIQUIDITY'}): 20-day median turnover is below the Rs. 60L liquidity floor. Existing holders are not flagged for whale dump — stand aside on new entries until liquidity recovers.`
-                              : (isVetoed
+                              ? `Liquidity Caution (${String(entryExitPlan?.verdict || 'LOW LIQUIDITY')}): 20D median turnover is below Rs. 60L. Use limit orders & smaller size — not a whale-dump signal.`
+                              : (isHardVeto
                                   ? `Avoid Entry: ${entryExitPlan?.verdict || 'Unfavorable quantitative risk-reward or consolidation'}. Await confirmed setup.`
                                   : (!hasValidLtp
                                       ? `Awaiting Live / EOD Quote for ${d.symbol}. Targets and entry zones will populate once market price hydrates.`
@@ -5169,15 +5194,15 @@ export default function StockDetailModal({
                       </div>
                     </div>
                     <div style={{
-                      background: isVetoed ? '#ef444422' : (!hasValidLtp ? '#64748b22' : (isOverextended ? '#f59e0b22' : '#10b98122')),
-                      border: isVetoed ? '1px solid #ef444466' : (!hasValidLtp ? '1px solid #64748b66' : (isOverextended ? '1px solid #f59e0b66' : '1px solid #10b98166')),
+                      background: isHardVeto ? '#ef444422' : (isLiquidityVeto ? '#f59e0b22' : (!hasValidLtp ? '#64748b22' : (isOverextended ? '#f59e0b22' : '#10b98122'))),
+                      border: isHardVeto ? '1px solid #ef444466' : (isLiquidityVeto ? '1px solid #f59e0b66' : (!hasValidLtp ? '1px solid #64748b66' : (isOverextended ? '1px solid #f59e0b66' : '1px solid #10b98166'))),
                       borderRadius: 8,
                       padding: '5px 10px',
                       fontSize: 12,
                       fontWeight: 800,
-                      color: isVetoed ? '#ef4444' : (!hasValidLtp ? '#cbd5e1' : (isOverextended ? '#f59e0b' : '#10b981'))
+                      color: isHardVeto ? '#ef4444' : (isLiquidityVeto ? '#f59e0b' : (!hasValidLtp ? '#cbd5e1' : (isOverextended ? '#f59e0b' : '#10b981')))
                     }}>
-                      {overviewOrderFlowVeto?.isVetoed ? '🚨 AVOID ENTRY (VETOED)' : (isVetoed ? '🛑 AVOID ENTRY' : (!hasValidLtp ? '⏳ SYNCING' : (isOverextended ? '⚠️ DO NOT CHASE' : '🟢 SAFE TO ACCUMULATE')))}
+                      {overviewOrderFlowVeto?.isVetoed ? '🚨 AVOID ENTRY (VETOED)' : (isLiquidityVeto ? '⚠️ CAP SIZE / LIMIT BID' : (isHardVeto ? '🛑 AVOID ENTRY' : (!hasValidLtp ? '⏳ SYNCING' : (isOverextended ? '⚠️ DO NOT CHASE' : '🟢 SAFE TO ACCUMULATE'))))}
                     </div>
                   </div>
                 </div>
@@ -7443,25 +7468,21 @@ export default function StockDetailModal({
                   <div style={{ fontSize: 15, fontWeight: 900, color: '#ffffff', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <span>Level-2 Market Depth Order Book</span>
                     {!marketDepth?.isOffMarket && !marketDepth?.isSynthetic && marketDepth?.source !== 'floorsheet_vap_depth' ? (
-                      <span style={{ fontSize: 11, fontWeight: 800, padding: '3px 8px', borderRadius: 6, background: 'rgba(56, 189, 248, 0.15)', color: '#38bdf8', border: '1px solid rgba(56, 189, 248, 0.3)' }}>
-                        Live Point-in-Time Order Queue (Unfilled Limit Orders)
-                      </span>
+                      <>
+                        <span style={{ fontSize: 11, fontWeight: 800, padding: '3px 8px', borderRadius: 6, background: 'rgba(56, 189, 248, 0.15)', color: '#38bdf8', border: '1px solid rgba(56, 189, 248, 0.3)' }}>
+                          Live Point-in-Time Order Queue (Unfilled Limit Orders)
+                        </span>
+                        <span style={{ fontSize: 11, fontWeight: 800, padding: '3px 8px', borderRadius: 6, background: 'rgba(16, 185, 129, 0.15)', color: '#10b981', border: '1px solid rgba(16, 185, 129, 0.3)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                          <span className="relative flex h-2 w-2">
+                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                            <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.9)]" />
+                          </span>
+                          Live NOTS Order Book
+                        </span>
+                      </>
                     ) : (
                       <span style={{ fontSize: 11, fontWeight: 800, padding: '3px 8px', borderRadius: 6, background: 'rgba(245, 158, 11, 0.15)', color: '#fbbf24', border: '1px solid rgba(245, 158, 11, 0.3)' }}>
-                        {marketDepth?.isSynthetic || marketDepth?.source === 'floorsheet_vap_depth' ? 'Synthetic VAP Liquidity Fallback' : 'Closing Session Depth'}
-                      </span>
-                    )}
-                    {marketDepth?.isOffMarket ? (
-                      <span style={{ fontSize: 11, fontWeight: 800, padding: '3px 8px', borderRadius: 6, background: 'rgba(245, 158, 11, 0.15)', color: '#f59e0b', border: '1px solid rgba(245, 158, 11, 0.3)' }}>
-                        🌙 {marketDepth?.sessionLabel || 'Closing Session Snapshot (3:00 PM NPT)'}
-                      </span>
-                    ) : (
-                      <span style={{ fontSize: 11, fontWeight: 800, padding: '3px 8px', borderRadius: 6, background: 'rgba(16, 185, 129, 0.15)', color: '#10b981', border: '1px solid rgba(16, 185, 129, 0.3)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                        <span className="relative flex h-2 w-2">
-                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                          <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.9)]" />
-                        </span>
-                        Live NOTS Order Book
+                        🌙 {(marketDepth?.isSynthetic || marketDepth?.source === 'floorsheet_vap_depth') ? 'Settled VAP Liquidity Walls (L2 Closed)' : (marketDepth?.sessionLabel || 'Closing Session Snapshot (3:00 PM NPT)')}
                       </span>
                     )}
                   </div>
@@ -9153,7 +9174,7 @@ export default function StockDetailModal({
                         onClick={() => handleBrokerDateChange(b.date)}
                         style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 10px', background: 'rgba(255,255,255,0.02)', borderRadius: 8, fontSize: 12, alignItems: 'center', cursor: 'pointer' }}
                       >
-                        <span style={{ fontWeight: 800, color: '#ffffff' }}>📅 {b.date || `Session ${idx + 1}`}</span>
+                        <span style={{ fontWeight: 800, color: '#ffffff' }}>{b.date || `Session ${idx + 1}`}</span>
                         <span style={{ color: (b.netFlow || 0) >= 0 ? 'var(--bull)' : '#F43F5E', fontWeight: 800 }}>
                           {(b.netFlow || 0) >= 0 ? '+' : ''}{(Number(b.netFlow) || 0).toLocaleString()} Net Qty
                         </span>
@@ -9206,7 +9227,7 @@ export default function StockDetailModal({
                       </span>
                     </div>
                     <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.7)', fontWeight: 700 }}>
-                      📅 {dispDate}
+                      {dispDate}
                     </div>
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, textAlign: 'center' }}>

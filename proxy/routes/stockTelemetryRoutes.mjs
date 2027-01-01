@@ -658,8 +658,12 @@ export function handleStockTelemetry(req, res) {
     const roePct = safeNum(rf.roe_pct ?? rf.roePct, (epsTtm / bookValuePerShare) * 100);
     const nplPct = rf.npl_pct !== undefined && rf.npl_pct !== null ? safeNum(rf.npl_pct, null) : null;
     const carPct = rf.car_pct !== undefined && rf.car_pct !== null ? safeNum(rf.car_pct, 11.5) : null;
-    const promoterSharePct = safeNum(rf.promoter_share_pct ?? rf.promoterSharePct, 51.0);
-    const publicSharePct = safeNum(rf.public_share_pct ?? rf.publicSharePct, 100 - promoterSharePct);
+    const rawPromoterPct = rf.promoter_share_pct ?? rf.promoterSharePct;
+    const promoterSharePct = rawPromoterPct !== undefined && rawPromoterPct !== null && Number.isFinite(Number(rawPromoterPct)) ? Number(rawPromoterPct) : null;
+    const rawPublicPct = rf.public_share_pct ?? rf.publicSharePct;
+    const publicSharePct = rawPublicPct !== undefined && rawPublicPct !== null && Number.isFinite(Number(rawPublicPct))
+      ? Number(rawPublicPct)
+      : (promoterSharePct !== null ? Number((100 - promoterSharePct).toFixed(2)) : null);
     const paidUpCapital = safeNum(rf.paid_up_capital ?? rf.paidUpCapital, 5_000_000_000);
     const paidUpCapitalCr = Number((paidUpCapital / 10_000_000).toFixed(2));
 

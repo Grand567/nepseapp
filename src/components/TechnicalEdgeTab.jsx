@@ -511,13 +511,13 @@ function TechnicalEdgeContent({
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6, marginBottom: 14 }}>
             {[
-              { k: 'R3', v: report.levels?.pivots?.R3, c: '#FB7185' },
-              { k: 'R2', v: report.levels?.pivots?.R2, c: '#FB7185' },
-              { k: 'R1', v: report.levels?.pivots?.R1, c: '#FDA4AF' },
+              { k: 'P-R3', v: report.levels?.pivots?.R3, c: '#FB7185' },
+              { k: 'P-R2', v: report.levels?.pivots?.R2, c: '#FB7185' },
+              { k: 'P-R1', v: report.levels?.pivots?.R1, c: '#FDA4AF' },
               { k: 'PP', v: report.levels?.pivots?.PP ?? report.levels?.pivots?.P, c: '#38BDF8' },
-              { k: 'S1', v: report.levels?.pivots?.S1, c: '#6EE7B7' },
-              { k: 'S2', v: report.levels?.pivots?.S2, c: '#34D399' },
-              { k: 'S3', v: report.levels?.pivots?.S3, c: '#10B981' },
+              { k: 'P-S1', v: report.levels?.pivots?.S1, c: '#6EE7B7' },
+              { k: 'P-S2', v: report.levels?.pivots?.S2, c: '#34D399' },
+              { k: 'P-S3', v: report.levels?.pivots?.S3, c: '#10B981' },
             ].map((item) => (
               <div key={item.k} style={{ background: 'rgba(255,255,255,0.03)', borderRadius: 8, padding: '6px 8px', textAlign: 'center' }}>
                 <div style={{ fontSize: 10.5, fontWeight: 800, color: item.c }}>{item.k}</div>
