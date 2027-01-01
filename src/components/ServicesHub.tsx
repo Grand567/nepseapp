@@ -293,7 +293,7 @@ interface ServiceDef { id: string; name: string; icon: LucideIcon; color: string
 
 const ALL_SERVICES: ServiceDef[] = [
   // ── 1. Flagship Analytical Suites (15 Tools) ──
-  { id: 'swing-trade-selector',       name: '🎯 Short-Term Swing Selector & Edge Validator', icon: Target,             color: 'rose',    cat: 'flagship', star: true },
+  { id: 'swing-trade-selector',       name: 'Short-Term Swing Selector & Edge Validator', icon: Target,             color: 'rose',    cat: 'flagship', star: true },
   { id: 'alpha-sniper',               name: 'Alpha Sniper · 15D SM13',                      icon: Crosshair,          color: 'emerald', cat: 'flagship', star: true },
   { id: 'master-100-profit',          name: '👑 Master Quantitative Alpha Engine',          icon: Crown,              color: 'emerald', cat: 'flagship', star: true },
   { id: 'multibagger-hunter',         name: '🎯 8-Gate Multibagger Hunter Screener',        icon: Target,             color: 'rose',    cat: 'flagship', star: true },
@@ -318,7 +318,7 @@ const ALL_SERVICES: ServiceDef[] = [
   { id: 'alpha-playbook',             name: '⚡ Alpha Playbook: 5-Step Edge Execution Plan',  icon: BookOpen,           color: 'emerald', cat: 'flagship', star: true },
 
   // ── 2. Smart Money & Institutional Flow (10 Flagship Tools) ──
-  { id: 'broker-smart-flow',          name: '⚡ Broker Smart Flow & Early Ignition Workstation', icon: Zap,    color: 'emerald', cat: 'smart-money', star: true },
+  { id: 'broker-smart-flow',          name: 'Broker Smart Flow & Early Ignition Workstation', icon: Zap,    color: 'emerald', cat: 'smart-money', star: true },
   { id: 'bulk-transactions',          name: '🏛️ Bulk Market Transactions (Self-Cross Guard)', icon: Layers,     color: 'amber',   cat: 'smart-money', star: true },
   { id: 'whale-daily-archive',        name: 'Daily Top 5 Whale Archive (दैनिक ह्वेल)',       icon: Calendar,           color: 'emerald', cat: 'smart-money', star: true },
   { id: 'unusual-trades',             name: '⚡ Unusual Trades Anomaly Radar (Z ≥ 2.5σ)',     icon: Zap,                color: 'yellow',  cat: 'smart-money', star: true },
@@ -383,7 +383,7 @@ const ALL_SERVICES: ServiceDef[] = [
   { id: 'pe-ranking',                 name: 'P/E & PBV Sector Valuation Ranking',           icon: Percent,            color: 'blue',    cat: 'valuation', star: true },
   { id: 'lynch-garp',                 name: 'Peter Lynch Growth-At-A-Reasonable-Price',     icon: Target,             color: 'purple',  cat: 'valuation', star: true },
   { id: 'equity-risk-premium',        name: 'Equity Risk Premium vs Bank FD (> 7.5%)',      icon: Scale,              color: 'cyan',    cat: 'valuation', star: true },
-  { id: 'promoter-shares',            name: '🔒 Promoter Share Lock-in Expiry Countdown', icon: Lock,               color: 'rose',    cat: 'valuation', star: true },
+  { id: 'promoter-shares',            name: 'Promoter Share Lock-in Expiry Countdown',    icon: Lock,               color: 'rose',    cat: 'valuation', star: true },
   { id: 'mutual-funds-unlock',        name: '🔓 Mutual Funds 6M Unlock & Lock-In Calendar', icon: Lock,               color: 'purple',  cat: 'valuation', star: true },
   { id: 'mutual-funds-nav',           name: 'Mutual Funds Portfolio & NAV Analysis',        icon: PieChart,           color: 'cyan',    cat: 'valuation', star: true },
   { id: 'float-analytics',            name: 'Public Float & Free-Float Turnover Analysis',  icon: PieChart,           color: 'teal',    cat: 'valuation', star: true },

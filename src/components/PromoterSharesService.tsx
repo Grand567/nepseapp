@@ -266,26 +266,45 @@ export function PromoterSharesService() {
           <table className="w-full text-left text-xs">
             <thead className="sticky top-0 z-10 border-b border-slate-800 bg-slate-900/95 text-[11px] font-bold uppercase tracking-wider text-slate-400 backdrop-blur">
               <tr>
-                <th className="p-3">Symbol &amp; Company</th>
-                <th className="p-3 text-right">LTP</th>
-                <th className="p-3">Holding Ratio</th>
-                <th className="p-3 text-right">Promoter %</th>
-                <th className="p-3 text-right">Public %</th>
-                <th className="p-3 text-center">Lock-In Expiry</th>
-                <th className="p-3 text-right">Supply Risk</th>
+                <th className="p-2.5 sm:p-3">Symbol</th>
+                <th className="p-2.5 sm:p-3 text-center">Lock-In</th>
+                <th className="p-2.5 sm:p-3 text-right">LTP</th>
+                <th className="p-2.5 sm:p-3">Ratio (Prom / Pub)</th>
+                <th className="p-2.5 sm:p-3 text-right hidden sm:table-cell">Promoter %</th>
+                <th className="p-2.5 sm:p-3 text-right hidden sm:table-cell">Public %</th>
+                <th className="p-2.5 sm:p-3 text-right">Supply Risk</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/40 font-mono">
               {filteredStocks.map((s) => (
                 <tr key={s.symbol} className="transition hover:bg-slate-900/40">
-                  <td className="p-3">
+                  <td className="p-2.5 sm:p-3">
                     <div className="font-bold text-white text-sm tracking-wide">{s.symbol}</div>
-                    <div className="text-[10px] text-slate-400 font-sans truncate max-w-[170px]">{s.name}</div>
+                    <div className="text-[10px] text-slate-400 font-sans truncate max-w-[110px] sm:max-w-[170px]">{s.name}</div>
                   </td>
-                  <td className="p-3 text-right font-black text-white">
+                  <td className="p-2.5 sm:p-3 text-center font-sans whitespace-nowrap">
+                    {s.lockInStatus === 'Critical Supply Shock' ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-rose-600/30 border border-rose-500/60 px-2 py-0.5 text-[10px] font-black text-rose-300 animate-pulse">
+                        <AlertTriangle size={10} /> {s.daysRemaining}d
+                      </span>
+                    ) : s.lockInStatus === 'Expiring Soon' ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-300">
+                        <AlertTriangle size={10} /> {s.daysRemaining}d left
+                      </span>
+                    ) : s.lockInStatus === 'Locked' ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                        <Lock size={10} /> {s.lockInExpiryDate || 'Locked'}
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-400">
+                        <Unlock size={10} /> Unlocked
+                      </span>
+                    )}
+                  </td>
+                  <td className="p-2.5 sm:p-3 text-right font-black text-white whitespace-nowrap">
                     {s.ltp > 0 ? `Rs. ${s.ltp.toLocaleString()}` : '—'}
                   </td>
-                  <td className="p-3 w-40">
+                  <td className="p-2.5 sm:p-3 min-w-[110px] sm:w-40">
                     {s.promoterPct != null && s.publicPct != null ? (
                       <>
                         <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
@@ -300,41 +319,22 @@ export function PromoterSharesService() {
                             title={`Public: ${s.publicPct}%`}
                           />
                         </div>
-                        <div className="flex justify-between text-[9px] text-slate-400 mt-1 font-sans">
-                          <span className="text-blue-400">Promoter {s.promoterPct}%</span>
-                          <span className="text-emerald-400">Public {s.publicPct}%</span>
+                        <div className="flex justify-between gap-2 text-[9px] text-slate-400 mt-1 font-sans whitespace-nowrap">
+                          <span className="text-blue-400">Prom {s.promoterPct}%</span>
+                          <span className="text-emerald-400">Pub {s.publicPct}%</span>
                         </div>
                       </>
                     ) : (
                       <div className="text-[10px] text-slate-500 font-sans italic">Disclosure N/A</div>
                     )}
                   </td>
-                  <td className="p-3 text-right font-bold text-blue-400">
+                  <td className="p-2.5 sm:p-3 text-right font-bold text-blue-400 hidden sm:table-cell">
                     {s.promoterPct != null ? `${s.promoterPct}%` : 'N/A'}
                   </td>
-                  <td className="p-3 text-right font-bold text-emerald-400">
+                  <td className="p-2.5 sm:p-3 text-right font-bold text-emerald-400 hidden sm:table-cell">
                     {s.publicPct != null ? `${s.publicPct}%` : 'N/A'}
                   </td>
-                  <td className="p-3 text-center font-sans">
-                    {s.lockInStatus === 'Critical Supply Shock' ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-rose-600/30 border border-rose-500/60 px-2 py-0.5 text-[10px] font-black text-rose-300 animate-pulse">
-                        <AlertTriangle size={10} /> {s.daysRemaining}d CRITICAL
-                      </span>
-                    ) : s.lockInStatus === 'Expiring Soon' ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-300">
-                        <AlertTriangle size={10} /> {s.daysRemaining} days left
-                      </span>
-                    ) : s.lockInStatus === 'Locked' ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-300">
-                        <Lock size={10} /> Locked ({s.lockInExpiryDate})
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-400">
-                        <Unlock size={10} /> Free Float
-                      </span>
-                    )}
-                  </td>
-                  <td className="p-3 text-right">
+                  <td className="p-2.5 sm:p-3 text-right whitespace-nowrap">
                     <div>
                       <span className={`text-[11px] font-bold ${s.riskLevel === 'High' ? 'text-rose-400' : s.riskLevel === 'Medium' ? 'text-amber-400' : 'text-emerald-400'}`}>
                         {s.riskLevel} Risk
