@@ -10,6 +10,7 @@
  */
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { getProxyBase } from '../utils/liveData';
 import { formatNptDateIso } from '../utils/nepseCalendar';
 
@@ -132,12 +133,37 @@ export function NRBMacroWidget({ compact = false }) {
 
     setLoading(true);
     try {
-      const base = getProxyBase();
-      const res = await fetch(`${base}/api/macro/nrb-indicators`, { signal: controller.signal });
-      const json = await res.json();
+      const primary = getProxyBase();
+      const bases = [primary];
+      const renderFallback = 'https://drabyashree-nepse-hub.onrender.com';
+      if (primary !== renderFallback) bases.push(renderFallback);
+
+      const isNative = typeof Capacitor !== 'undefined' && typeof Capacitor.isNativePlatform === 'function' && Capacitor.isNativePlatform();
+      let loaded = null;
+      for (const base of bases) {
+        try {
+          const url = `${base}/api/macro/nrb-indicators`;
+          let json = null;
+          if (isNative && typeof CapacitorHttp !== 'undefined' && typeof CapacitorHttp.request === 'function') {
+            const res = await CapacitorHttp.request({ url, method: 'GET', connectTimeout: 10000, readTimeout: 10000 });
+            if (res && res.status >= 200 && res.status < 300) {
+              json = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
+            }
+          } else {
+            const res = await fetch(url, { signal: controller.signal });
+            if (res.ok) json = await res.json();
+          }
+          if (json && json.success && json.data?.macroRegime) {
+            loaded = json.data;
+            break;
+          }
+        } catch (_) {
+          // Try next proxy base
+        }
+      }
       if (!isMountedRef.current) return;
-      if (json && json.success && json.data?.macroRegime) {
-        setMacroData(buildBaselineNrbMacroData(json.data));
+      if (loaded) {
+        setMacroData(buildBaselineNrbMacroData(loaded));
       } else {
         setMacroData(prev => prev || buildBaselineNrbMacroData());
       }

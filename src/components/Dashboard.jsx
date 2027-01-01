@@ -1992,23 +1992,17 @@ function Dashboard({
                 setHeroHistory(intraday);
               }
             } else if (!forceRefresh) {
-              // Authentic 1D intraday ticks unavailable: fall back to real multi-session closes (never synthesize a 2-point straight line)
-              let fallbackDaily = [];
+              // Authentic 1D intraday ticks unavailable: retry once directly against Render before clearing (never disguise 5-day closes as 1D)
+              let recovered = null;
               try {
-                const hist = await fetchPriceHistory('NEPSE', 30);
-                if (Array.isArray(hist) && hist.length >= 3) {
-                  fallbackDaily = hist.map(item => ({
-                    date: item.date || item.time,
-                    time: item.date || item.time,
-                    open: Number(item.open) || Number(item.close),
-                    high: Number(item.high) || Number(item.close),
-                    low: Number(item.low) || Number(item.close),
-                    close: Number(item.close),
-                    volume: Number(item.volume) || 0,
-                  }));
-                }
+                recovered = await servicesApi.fetchNepseIntradayGraph(sym, true);
               } catch (_) {}
-              if (active && fallbackDaily.length > 0) setHeroHistory(fallbackDaily);
+              if (!active) return;
+              if (Array.isArray(recovered) && recovered.length > 1) {
+                setHeroHistory(recovered);
+              } else {
+                setHeroHistory([]);
+              }
             }
 
             if (!forceRefresh && officialNepse) {

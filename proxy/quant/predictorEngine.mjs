@@ -441,18 +441,18 @@ export async function predictIndexDirection(options = {}) {
 
   // 1. Moving average structural position
   if (features.is_above_50_ema === true) {
-    explanationParts.push(`NEPSE (Rs. ${close.toFixed(1)}) is structurally sustained above its 50-day EMA (${features.ema_50 ? 'Rs. ' + features.ema_50.toFixed(1) : 'support'}), confirming intact primary trend.`);
+    explanationParts.push(`NEPSE (${close.toFixed(1)} pts) is structurally sustained above its 50-day EMA (${features.ema_50 ? features.ema_50.toFixed(1) + ' pts' : 'support'}), confirming intact primary trend.`);
   } else if (features.is_above_50_ema === false) {
-    explanationParts.push(`NEPSE (Rs. ${close.toFixed(1)}) is trading below its critical 50-day EMA (${features.ema_50 ? 'Rs. ' + features.ema_50.toFixed(1) : 'overhead resistance'}), enforcing a Hard Trend Ceiling where rallies face selling pressure.`);
+    explanationParts.push(`NEPSE (${close.toFixed(1)} pts) is trading below its critical 50-day EMA (${features.ema_50 ? features.ema_50.toFixed(1) + ' pts' : 'overhead resistance'}), enforcing a Hard Trend Ceiling where rallies face selling pressure.`);
   } else {
-    explanationParts.push(`NEPSE benchmark stands near Rs. ${close.toFixed(1)} testing intermediate moving averages.`);
+    explanationParts.push(`NEPSE benchmark stands near ${close.toFixed(1)} pts testing intermediate moving averages.`);
   }
 
   // 2. 200 EMA status
   if (features.is_above_200_ema === true && features.golden_cross === true) {
     explanationParts.push(`Long-term Golden Cross (50 EMA > 200 EMA) remains in force.`);
   } else if (features.is_above_200_ema === false) {
-    explanationParts.push(`Benchmark remains below the 200-day EMA (${features.ema_200 ? 'Rs. ' + features.ema_200.toFixed(1) : 'long-term pivot'}), indicating macro caution.`);
+    explanationParts.push(`Benchmark remains below the 200-day EMA (${features.ema_200 ? features.ema_200.toFixed(1) + ' pts' : 'long-term pivot'}), indicating macro caution.`);
   }
 
   // 3. MACD Momentum (truthful strictly based on signal)
