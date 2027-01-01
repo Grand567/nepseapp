@@ -4,6 +4,7 @@ import { db } from '../db/ledgerStore.js';
 import { calculateNepseNetReturn, isExcludedInstrument } from '../db/signalTrackerStore.js';
 import { safeNum, resolveValidNepseSymbol } from './aiGuruRoutes.mjs';
 import { formatNptDateIso } from '../../src/utils/nepseCalendar.js';
+import { computeLiveSignalScorecard } from '../utils/liveSignalScorecard.mjs';
 
 const router = express.Router();
 
@@ -573,6 +574,22 @@ export function handleSignalTrackRecordEnriched(req, res) {
     });
   }
 }
+
+router.get('/live-scorecard', (req, res) => {
+  try {
+    const strategy = req.query.strategy ? String(req.query.strategy) : null;
+    const maxSignals = Number(req.query.limit || 250);
+    const data = computeLiveSignalScorecard(db, { strategy, maxSignals });
+    return res.status(200).json({ success: data.ok, ...data });
+  } catch (err) {
+    console.error('[signalTrackRecordRoutes] live-scorecard error:', err);
+    return res.status(200).json({
+      success: false,
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to compute live signal scorecard',
+    });
+  }
+});
 
 router.get(['/track-record', '/active', '/'], handleSignalTrackRecordEnriched);
 

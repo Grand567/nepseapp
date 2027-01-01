@@ -28,6 +28,7 @@ import {
   recordAlphaSniperDispatch,
 } from './alphaSniperEngine.mjs';
 import { stepH8PaperTrack } from './h8PaperTrackEngine.mjs';
+import { computeLiveSignalScorecard, formatLiveScorecardTelegramLine } from './liveSignalScorecard.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2038,8 +2039,9 @@ export function formatUnifiedEodTelegramHtml(selection) {
       } else if (fundBits.length > 0) {
         healthTag = `\n• 📊 ${escapeHtml(fundQLabel)}: ${escapeHtml(fundBits.join(' • '))}`;
       }
+      const deepUrl = `https://drabyashree-nepse-hub.onrender.com/?stock=${encodeURIComponent(p.symbol)}&tab=overview`;
       lines.push(
-        `<b>#${idx + 1} <code>$${escapeHtml(p.symbol)}</code></b> (${escapeHtml(p.sector)})${hydroTag}${vetoHeaderTag}`,
+        `<b>#${idx + 1} <a href="${deepUrl}"><code>$${escapeHtml(p.symbol)}</code></a></b> (${escapeHtml(p.sector)})${hydroTag}${vetoHeaderTag}`,
         `• ${escapeHtml(p.engineLabel)} (${wrDisp}${ssdTag}${churnTag}${buyersTag})${conf}`,
         `• <b>${planLabel}:</b> Rs. ${p.ltp}${chaseTag} | SL ${p.slPrice}${tp1Tag}${trailPxTag} | TP ${p.tpPrice}${rrTag}${mathLine}${dipLine}${sizingLine}${freshTag}${healthTag}`,
         ``
@@ -2117,8 +2119,10 @@ export function formatUnifiedEodTelegramHtml(selection) {
     );
   }
 
+  const scorecardLine = formatLiveScorecardTelegramLine(selection?.liveScorecard);
   lines.push(
     `──────────────────────────`,
+    ...(scorecardLine ? [scorecardLine] : []),
     hasLegacyStacks
       ? `<i>P1: ${selection?.counts?.p1Dot || 0} | P2: ${selection?.counts?.p2TwoPillar || 0} | P3: ${selection?.counts?.p3SixStage || 0} • Post T+2 Lockup</i>`
       : `<i>#5 Dots: ${selection?.counts?.p1Dot || 0} | #8 Tier-B S_SD: ${selection?.counts?.tierBSsd85 || 0} | #9 Clean S_SD: ${selection?.counts?.cleanSsd || 0} • T+2 Lockup</i>`
@@ -2276,6 +2280,11 @@ export async function dispatchUnifiedEodStrategy({
       selection.alphaSniper = selectAlphaSniperPicks(activeDb, { ignoreCooldown: Boolean(chatId || dryRun) });
     } catch (asErr) {
       console.warn('[UnifiedEod] Alpha Sniper P0 evaluation notice:', asErr?.message || asErr);
+    }
+    try {
+      selection.liveScorecard = computeLiveSignalScorecard(activeDb, { maxSignals: 250 });
+    } catch (scErr) {
+      console.warn('[UnifiedEod] Live scorecard computation notice:', scErr?.message || scErr);
     }
     const html = formatUnifiedEodTelegramHtml(selection);
 

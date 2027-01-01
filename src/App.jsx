@@ -493,6 +493,23 @@ function AppInner() {
     const consumePendingNativeNotification = () => {
       if (typeof window === 'undefined') return;
       try {
+        // Support Telegram / web deep-links: ?stock=GBBL&tab=market_depth
+        const urlParams = new URLSearchParams(window.location.search || '');
+        const deepStock = String(urlParams.get('stock') || '').trim().toUpperCase();
+        if (deepStock && /^[A-Z0-9]{2,15}$/.test(deepStock)) {
+          const deepTab = String(urlParams.get('tab') || 'overview').trim().toLowerCase();
+          urlParams.delete('stock');
+          urlParams.delete('tab');
+          const nextSearch = urlParams.toString();
+          const cleanUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash || ''}`;
+          window.history.replaceState({}, '', cleanUrl);
+          routeNotificationClick({
+            action: deepTab === 'broker_analysis' ? 'OPEN_BROKER' : 'OPEN_STOCK_DETAIL',
+            symbol: deepStock,
+            title: deepStock,
+          });
+          return;
+        }
         if (window.__DRAVYASHREE_PENDING_NOTIFICATION__) {
           const inlinePending = window.__DRAVYASHREE_PENDING_NOTIFICATION__;
           window.__DRAVYASHREE_PENDING_NOTIFICATION__ = null;

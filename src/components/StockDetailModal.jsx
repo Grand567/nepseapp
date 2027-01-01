@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ChevronLeft, X, Layers, CheckCircle2, TrendingUp, TrendingDown,
@@ -8,9 +8,9 @@ import {
   Target, Flame, Award, Crosshair, ArrowRight, Bell, Sparkles
 } from 'lucide-react';
 import ShareHubChart from './ShareHubChart';
-import AdvancedChartModal from './AdvancedChartModal';
+const AdvancedChartModal = lazy(() => import('./AdvancedChartModal'));
 import BreakoutAlertDialog from './BreakoutAlertDialog';
-import StockInformationHubModal from './StockInformationHubModal';
+const StockInformationHubModal = lazy(() => import('./StockInformationHubModal'));
 import SessionFreshnessBadge from './SessionFreshnessBadge.jsx';
 import { getWatchlistAlertConfig, calculateStockRvol } from '../utils/watchlistAlerts';
 import { calculatePivotPoints, calculateFibonacci, calculateRSI, calculateMACD, calculateBollingerBands, calculateEMA, calculateSMA } from '../utils/indicators';
@@ -100,7 +100,7 @@ import {
 import { getCumulativeBrokerData } from '../utils/historyCache';
 import StockSignalsCard from './StockSignalsCard';
 import StockFundamentalsTab from './StockFundamentalsTab';
-import StockBrokerAnalysisTab from './StockBrokerAnalysisTab';
+const StockBrokerAnalysisTab = lazy(() => import('./StockBrokerAnalysisTab'));
 import BrokerDominanceTab from './BrokerDominanceTab';
 import TechnicalEdgeTab from './TechnicalEdgeTab';
 import { SessionDateDropdown } from './SessionDateDropdown';
@@ -9102,22 +9102,24 @@ export default function StockDetailModal({
               </div>
             </div>
             <div style={{ minHeight: 320 }}>
-              <StockInformationHubModal
-                key={`hub-${d.symbol}`}
-                symbol={d.symbol}
-                initialTab="VOLUME_PROFILE"
-                selectedScrip={d}
-                quoteData={d}
-                historicalCandles={realPriceHistory || history || []}
-                ledgerTelemetry={ledgerTelemetry}
-                rawFloorsheetContracts={realFloorsheet?.rows || []}
-                liveDepth={marketDepth}
-                broker5DPayload={realBrokerAnalysis}
-                rawFundamentals={rawFundamentalsForHub}
-                corporateActions={liveDetail?.corporateActions || []}
-                peerStocks={allStocks || peerStocks || []}
-                selectedDate={brokerDate || modalSessionDate}
-              />
+              <Suspense fallback={<div style={{ padding: 24, textAlign: 'center', color: '#94a3b8', fontSize: 12 }}>Loading telemetry hub…</div>}>
+                <StockInformationHubModal
+                  key={`hub-${d.symbol}`}
+                  symbol={d.symbol}
+                  initialTab="VOLUME_PROFILE"
+                  selectedScrip={d}
+                  quoteData={d}
+                  historicalCandles={realPriceHistory || history || []}
+                  ledgerTelemetry={ledgerTelemetry}
+                  rawFloorsheetContracts={realFloorsheet?.rows || []}
+                  liveDepth={marketDepth}
+                  broker5DPayload={realBrokerAnalysis}
+                  rawFundamentals={rawFundamentalsForHub}
+                  corporateActions={liveDetail?.corporateActions || []}
+                  peerStocks={allStocks || peerStocks || []}
+                  selectedDate={brokerDate || modalSessionDate}
+                />
+              </Suspense>
             </div>
           </div>
         )}
@@ -9129,20 +9131,22 @@ export default function StockDetailModal({
               {/* ── Share Hub Parity: Interactive Broker Cards, Top Holdings/Buyers/Sellers Chart & Date-Wise Flow ── */}
               <div style={{ marginBottom: 16 }}>
                 <CardLocalErrorBoundary>
-                  <StockBrokerAnalysisTab
-                    key={`broker-${d.symbol}`}
-                    brokerData={realBrokerAnalysis}
-                    allTimeHoldingData={allTimeBrokerAnalysis}
-                    floorsheetData={realFloorsheet}
-                    symbol={d.symbol}
-                    ltp={d.ltp}
-                    selectedDays={brokerDays}
-                    selectedDate={brokerDate}
-                    onDaysChange={handleBrokerDaysChange}
-                    onDateChange={handleBrokerDateChange}
-                    loading={brokerAnalysisLoading}
-                    availableDates={availableTradingDates}
-                  />
+                  <Suspense fallback={<div style={{ padding: 24, textAlign: 'center', color: '#94a3b8', fontSize: 12 }}>Loading broker analysis…</div>}>
+                    <StockBrokerAnalysisTab
+                      key={`broker-${d.symbol}`}
+                      brokerData={realBrokerAnalysis}
+                      allTimeHoldingData={allTimeBrokerAnalysis}
+                      floorsheetData={realFloorsheet}
+                      symbol={d.symbol}
+                      ltp={d.ltp}
+                      selectedDays={brokerDays}
+                      selectedDate={brokerDate}
+                      onDaysChange={handleBrokerDaysChange}
+                      onDateChange={handleBrokerDateChange}
+                      loading={brokerAnalysisLoading}
+                      availableDates={availableTradingDates}
+                    />
+                  </Suspense>
                 </CardLocalErrorBoundary>
               </div>
 
@@ -10405,15 +10409,17 @@ export default function StockDetailModal({
 
       {/* ── Fullscreen Advanced Technical Chart Modal ── */}
       {showAdvancedModal && (
-        <AdvancedChartModal
-          symbol={d.symbol}
-          stock={d}
-          initialTimeframe={chartTimeframe}
-          entryExitPlan={entryExitPlan}
-          brokerAnalysis={realBrokerAnalysis}
-          floorsheetData={realFloorsheet}
-          onClose={() => setShowAdvancedModal(false)}
-        />
+        <Suspense fallback={<div style={{ position: 'fixed', inset: 0, zIndex: 100000, background: 'rgba(0,0,0,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#cbd5e1', fontSize: 13 }}>Loading chart…</div>}>
+          <AdvancedChartModal
+            symbol={d.symbol}
+            stock={d}
+            initialTimeframe={chartTimeframe}
+            entryExitPlan={entryExitPlan}
+            brokerAnalysis={realBrokerAnalysis}
+            floorsheetData={realFloorsheet}
+            onClose={() => setShowAdvancedModal(false)}
+          />
+        </Suspense>
       )}
 
       {/* ── Watchlist Breakout Alert Configuration Modal ── */}
@@ -10431,21 +10437,23 @@ export default function StockDetailModal({
       {showHubModal && (
         <div style={{ position: 'fixed', inset: 0, zIndex: 100000, background: 'rgba(0,0,0,0.85)', backdropFilter: 'blur(8px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
           <div style={{ width: '100%', maxWidth: 1050, height: '90vh' }}>
-            <StockInformationHubModal
-              symbol={d.symbol}
-              selectedScrip={d}
-              quoteData={d}
-              historicalCandles={realPriceHistory || history || []}
-              ledgerTelemetry={ledgerTelemetry}
-              rawFloorsheetContracts={realFloorsheet?.rows || []}
-              liveDepth={marketDepth}
-              broker5DPayload={realBrokerAnalysis}
-              rawFundamentals={rawFundamentalsForHub}
-              corporateActions={liveDetail?.corporateActions || []}
-              peerStocks={allStocks || peerStocks || []}
-              selectedDate={brokerDate || modalSessionDate}
-              onClose={() => setShowHubModal(false)}
-            />
+            <Suspense fallback={<div style={{ padding: 24, textAlign: 'center', color: '#cbd5e1', fontSize: 13 }}>Loading telemetry hub…</div>}>
+              <StockInformationHubModal
+                symbol={d.symbol}
+                selectedScrip={d}
+                quoteData={d}
+                historicalCandles={realPriceHistory || history || []}
+                ledgerTelemetry={ledgerTelemetry}
+                rawFloorsheetContracts={realFloorsheet?.rows || []}
+                liveDepth={marketDepth}
+                broker5DPayload={realBrokerAnalysis}
+                rawFundamentals={rawFundamentalsForHub}
+                corporateActions={liveDetail?.corporateActions || []}
+                peerStocks={allStocks || peerStocks || []}
+                selectedDate={brokerDate || modalSessionDate}
+                onClose={() => setShowHubModal(false)}
+              />
+            </Suspense>
           </div>
         </div>
       )}

@@ -118,7 +118,7 @@ export function buildBaselineNrbMacroData(overrides = {}) {
 }
 
 export function NRBMacroWidget({ compact = false }) {
-  const [macroData, setMacroData] = useState(() => buildBaselineNrbMacroData());
+  const [macroData, setMacroData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState(false);
   const abortRef = useRef(null);
@@ -166,6 +166,20 @@ export function NRBMacroWidget({ compact = false }) {
   const mp = activeData.monetaryPolicy;
 
   if (compact) {
+    if (loading && !macroData) {
+      return (
+        <div
+          style={{
+            display: 'inline-flex', alignItems: 'center', gap: 6,
+            background: 'rgba(148,163,184,0.08)', border: '1px solid rgba(148,163,184,0.22)',
+            borderRadius: 20, padding: '4px 12px', fontSize: 12, color: '#94a3b8', fontWeight: 700
+          }}
+        >
+          <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#64748b', display: 'inline-block' }} />
+          Syncing NRB policy…
+        </div>
+      );
+    }
     return (
       <div
         onClick={() => setExpanded(e => !e)}
@@ -237,6 +251,17 @@ export function NRBMacroWidget({ compact = false }) {
             </div>
           </div>
         )}
+      </div>
+    );
+  }
+
+  if (loading && !macroData) {
+    return (
+      <div style={{
+        background: 'rgba(148,163,184,0.08)', border: '1px solid rgba(148,163,184,0.22)',
+        borderRadius: 16, padding: '16px 18px', marginBottom: 16, color: '#94a3b8', fontSize: 12, fontWeight: 700
+      }}>
+        Syncing live NRB monetary policy indicators…
       </div>
     );
   }
