@@ -86,7 +86,7 @@ test.describe('Drabyashree NEPSE - Flowchart v3.0 Screener Integration', () => {
     expect(dualJson.success).toBe(true);
 
     await expect(page.getByText('EOD Dual-Tier Sniper Desk')).toBeVisible({ timeout: 15000 });
-    await expect(page.getByText('Tier-1: 87.5% WR (6.68x PF)')).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText('Tier-1: 87.5% WR (n=8, 6.68x PF)')).toBeVisible({ timeout: 10000 });
     await expect(page.getByText('4-Step Execution Rule:')).toBeVisible({ timeout: 10000 });
 
     // Dispatch synthetic intraday early-warning alert and confirm SmartAlertBanner distinguishes it from Prime Buy

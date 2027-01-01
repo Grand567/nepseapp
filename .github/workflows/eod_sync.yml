@@ -152,6 +152,17 @@ jobs:
           "
           node scripts/dispatchUnifiedEod.mjs --date "${{ steps.session.outputs.target_date }}"
 
+      - name: Run EOD Reconciliation (official_exchange_benchmarks)
+        if: steps.session.outputs.should_run == 'true' && steps.verify.outputs.matrix_ready == 'true'
+        env:
+          TARGET_DATE: ${{ steps.session.outputs.target_date }}
+        run: |
+          node --input-type=module -e "
+            import { runEodReconciliation } from './proxy/utils/eodReconciliationEngine.mjs';
+            const res = runEodReconciliation(process.env.TARGET_DATE || null);
+            console.log('[EOD Reconciliation]', res.tradeDate, res.status, 'parity=' + res.parityPercentage + '%', 'contracts=' + res.contractsCount);
+          "
+
       - name: Pack & upload SQLite ledger snapshot to R2 (drabyashree_ledger.db.gz)
         if: steps.session.outputs.should_run == 'true' && steps.verify.outputs.matrix_ready == 'true'
         env:
@@ -198,6 +209,10 @@ jobs:
 
           if [ -f proxy/data/unified_eod_dispatch_state.json ]; then
             git add proxy/data/unified_eod_dispatch_state.json
+          fi
+
+          if [ -f proxy/data/eod_reconciliation_audits.json ]; then
+            git add proxy/data/eod_reconciliation_audits.json
           fi
 
           if git diff --cached --quiet; then
