@@ -31,6 +31,7 @@ import { runBacktest, quantMultiFactorStrategy } from '../utils/backtest';
 import { analyzePriceAction, analyzeCandlestickPattern, analyzeMarketStructure } from '../utils/priceActionEngine';
 import { generateNepseAiContent } from '../services/aiService';
 import { readCanonicalPortfolioSymbolsSync } from '../utils/profileVaultStorage';
+import { isMarketOpen } from '../utils/nepseCalendar';
 
 
 import {
@@ -2310,42 +2311,52 @@ Format as plain text (not JSON) for this conversational response.`;
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{
-              display: 'flex', alignItems: 'center', gap: 6,
-              borderRadius: 20,
-              background: 'rgba(16, 185, 129, 0.12)',
-              border: '1px solid rgba(16, 185, 129, 0.25)',
-              padding: '3px 10px',
-              fontSize: 12,
-              fontWeight: 700,
-              color: '#10B981'
-            }}>
-              <span style={{ width: 6, height: 6, borderRadius: '50%', backgroundColor: '#10B981', display: 'inline-block' }} />
-              LIVE NOTS
-            </span>
-            <span style={{
-              borderRadius: 20,
-              background: 'rgba(255, 255, 255, 0.04)',
-              border: '1px solid rgba(255, 255, 255, 0.07)',
-              padding: '3px 10px',
-              fontSize: 12,
-              fontFamily: 'var(--font-mono)',
-              fontWeight: 700,
-              color: '#cbd5e1'
-            }}>
-              NEPSE: {marketData?.data?.nepseIndex ? Number(marketData.data.nepseIndex).toFixed(2) : '...'}
-            </span>
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+            {(() => {
+              const marketLive = isMarketOpen();
+              return (
+                <span style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 5,
+                  whiteSpace: 'nowrap',
+                  borderRadius: 20,
+                  background: marketLive ? 'rgba(16, 185, 129, 0.12)' : 'rgba(148, 163, 184, 0.12)',
+                  border: marketLive ? '1px solid rgba(16, 185, 129, 0.25)' : '1px solid rgba(148, 163, 184, 0.25)',
+                  padding: '4px 10px',
+                  fontSize: 11,
+                  fontWeight: 700,
+                  color: marketLive ? '#10B981' : '#94a3b8'
+                }}>
+                  <span style={{ width: 6, height: 6, borderRadius: '50%', backgroundColor: marketLive ? '#10B981' : '#64748b', display: 'inline-block', flexShrink: 0 }} />
+                  {marketLive ? 'LIVE NOTS' : 'EOD / Closed'}
+                </span>
+              );
+            })()}
+            {marketData?.data?.nepseIndex && (
+              <span style={{
+                whiteSpace: 'nowrap',
+                borderRadius: 20,
+                background: 'rgba(255, 255, 255, 0.04)',
+                border: '1px solid rgba(255, 255, 255, 0.07)',
+                padding: '4px 10px',
+                fontSize: 11,
+                fontFamily: 'var(--font-mono)',
+                fontWeight: 700,
+                color: '#cbd5e1'
+              }}>
+                NEPSE: {Number(marketData.data.nepseIndex).toFixed(2)}
+              </span>
+            )}
             <button
               type="button"
               onClick={() => setShowGuideModal(true)}
               style={{
-                display: 'flex', alignItems: 'center', gap: 5,
+                display: 'inline-flex', alignItems: 'center', gap: 5,
+                whiteSpace: 'nowrap',
                 borderRadius: 20,
                 background: 'rgba(16, 185, 129, 0.15)',
                 border: '1px solid rgba(16, 185, 129, 0.35)',
-                padding: '3px 10px',
-                fontSize: 12,
+                padding: '4px 10px',
+                fontSize: 11,
                 fontWeight: 700,
                 color: '#34d399',
                 cursor: 'pointer'
@@ -2359,12 +2370,13 @@ Format as plain text (not JSON) for this conversational response.`;
               type="button"
               onClick={() => setShowKeyModal(true)}
               style={{
-                display: 'flex', alignItems: 'center', gap: 5,
+                display: 'inline-flex', alignItems: 'center', gap: 5,
+                whiteSpace: 'nowrap',
                 borderRadius: 20,
                 background: (glmKey || geminiKey) ? 'rgba(56, 117, 246, 0.15)' : 'rgba(255, 255, 255, 0.05)',
                 border: (glmKey || geminiKey) ? '1px solid rgba(56, 117, 246, 0.4)' : '1px solid rgba(255, 255, 255, 0.1)',
-                padding: '3px 10px',
-                fontSize: 12,
+                padding: '4px 10px',
+                fontSize: 11,
                 fontWeight: 700,
                 color: (glmKey || geminiKey) ? '#60a5fa' : '#94a3b8',
                 cursor: 'pointer'
@@ -2380,7 +2392,7 @@ Format as plain text (not JSON) for this conversational response.`;
         {/* Tab Navigation */}
         <div style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingTop: 10, paddingBottom: 2, scrollbarWidth: 'none' }}>
           {[
-            { id: 'agent', label: '🤖 NEPSE Agent (3.1 Pro)', icon: Sparkles },
+            { id: 'agent', label: 'NEPSE Agent (3.1 Pro)', icon: Sparkles },
             { id: 'stock', label: 'Stock Analysis', icon: BarChart2, isPro: true },
             { id: 'sandbox', label: 'Virtual Sandbox', icon: Wallet },
             { id: 'market', label: 'Market Outlook', icon: Globe, isPro: true },
@@ -2495,7 +2507,7 @@ Format as plain text (not JSON) for this conversational response.`;
                   }
                 }}
                 stocks={marketStocks}
-                placeholder="Search 540 NEPSE stocks…"
+                placeholder="Search stock…"
               />
             </div>
             <button

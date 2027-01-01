@@ -1452,7 +1452,7 @@ export const StockInformationHubModal: React.FC<StockInformationHubModalProps> =
                 🛡️ NEPSE EOD RECONCILIATION
               </span>
               <span className="font-bold text-white text-sm">
-                दैनिक ३:१५ भब्सानी डाटा अडिट ({reconciliationAudit.tradeDate})
+                दैनिक ३:१५ ईओडी डाटा अडिट ({reconciliationAudit.tradeDate})
               </span>
               <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-mono font-bold text-[10px]">
                 {reconciliationAudit.status === 'CERTIFIED_AUTHENTIC' ? '१००% एकरूपता प्रमाणित' : reconciliationAudit.status}
@@ -1481,7 +1481,7 @@ export const StockInformationHubModal: React.FC<StockInformationHubModalProps> =
                 {reconciliationAudit.ledgerMetrics?.totalVolume?.toLocaleString()}
               </div>
               <div className="text-[10px] text-slate-400">
-                भब्सानी: {reconciliationAudit.bhavsaniMetrics?.totalVolume?.toLocaleString()} (फरक: ०)
+                भावसूची: {reconciliationAudit.bhavsaniMetrics?.totalVolume?.toLocaleString()} (फरक: ०)
               </div>
             </div>
             <div className="p-2.5 rounded bg-slate-950 border border-slate-800">
@@ -1490,7 +1490,7 @@ export const StockInformationHubModal: React.FC<StockInformationHubModalProps> =
                 रु. {((reconciliationAudit.ledgerMetrics?.totalTurnover || 0) / 1e7).toFixed(2)} करोड
               </div>
               <div className="text-[10px] text-slate-400">
-                भब्सानी: रु. {((reconciliationAudit.bhavsaniMetrics?.totalTurnover || 0) / 1e7).toFixed(2)} करोड
+                भावसूची: रु. {((reconciliationAudit.bhavsaniMetrics?.totalTurnover || 0) / 1e7).toFixed(2)} करोड
               </div>
             </div>
             <div className="p-2.5 rounded bg-slate-950 border border-slate-800">

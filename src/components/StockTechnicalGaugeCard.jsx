@@ -427,7 +427,7 @@ export default function StockTechnicalGaugeCard({ stock: rawStock = {}, history:
                     >
                       <div>
                         <div style={{ fontWeight: 800, color: '#f8fafc', fontFamily: 'var(--font-mono)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <span>📅 {row.date}</span>
+                          <span>{row.date}</span>
                           {row.pattern && (
                             <span style={{ fontSize: 10.5, fontWeight: 800, padding: '1px 6px', borderRadius: 5, background: 'rgba(168,85,247,0.18)', color: '#c084fc' }}>
                               {row.pattern.name}
@@ -532,7 +532,7 @@ export default function StockTechnicalGaugeCard({ stock: rawStock = {}, history:
                       {primaryPattern.type.toUpperCase()} • {primaryPattern.candles}C
                     </span>
                     <span style={{ fontSize: 11, color: '#38bdf8', fontFamily: 'var(--font-mono)', fontWeight: 700 }}>
-                      📅 {primaryPattern.date}
+                      {primaryPattern.date}
                     </span>
                   </div>
                 </div>
@@ -580,7 +580,7 @@ export default function StockTechnicalGaugeCard({ stock: rawStock = {}, history:
                           <div>
                             <div style={{ fontWeight: 800, color: '#f8fafc' }}>{pat.name}</div>
                             <div style={{ fontSize: 11, color: '#94a3b8', fontFamily: 'var(--font-mono)' }}>
-                              📅 {pat.date} • {pat.candles}-Candle {pat.reliability} Reliability
+                              {pat.date} • {pat.candles}-Candle {pat.reliability} Reliability
                             </div>
                           </div>
                         </div>
