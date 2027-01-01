@@ -331,11 +331,11 @@ export function MinerviniLeaderboard({ stocks: rawStocks = [], indices, onSelect
                         {s.mScore}/6
                       </span>
                     </td>
-                    <td className="py-2.5 px-2">
-                      <div className="flex items-center gap-0.5 flex-wrap max-w-[130px]">
+                    <td className="py-2.5 px-2 align-middle">
+                      <div className="flex items-center gap-1 flex-wrap min-w-[155px]">
                         {s.mChecks.map((pass: boolean, i: number) => (
                           <span key={i} title={MINERVINI_CHECKS[i].desc}
-                            className={`text-[9px] px-1 py-0.5 rounded font-semibold ${pass ? 'bg-emerald-900/40 text-emerald-400' : 'bg-slate-800 text-slate-600'}`}>
+                            className={`text-[9px] px-1.5 py-0.5 rounded font-semibold whitespace-nowrap ${pass ? 'bg-emerald-900/40 text-emerald-400' : 'bg-slate-800 text-slate-500'}`}>
                             {pass ? '✓' : '·'} {MINERVINI_CHECKS[i].label}
                           </span>
                         ))}

@@ -285,7 +285,7 @@ export function getIntradayExecutionState(): {
   return {
     state: 'AFTER_HOURS',
     title: 'Post-Market / Evening Blueprint',
-    description: 'Trading session closed. Quantitative calculations verified for tomorrow morning 10:30 AM execution.',
+    description: 'Trading session closed. Quantitative calculations verified for the next trading session (11:00 AM NPT open; pre-open 10:30 AM).',
     badgeColor: '#6366f1',
     canExecuteNow: false
   };

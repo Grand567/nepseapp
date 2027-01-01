@@ -295,9 +295,9 @@ const ALL_SERVICES: ServiceDef[] = [
   // ── 1. Flagship Analytical Suites (15 Tools) ──
   { id: 'swing-trade-selector',       name: 'Short-Term Swing Selector & Edge Validator', icon: Target,             color: 'rose',    cat: 'flagship', star: true },
   { id: 'alpha-sniper',               name: 'Alpha Sniper · 15D SM13',                      icon: Crosshair,          color: 'emerald', cat: 'flagship', star: true },
-  { id: 'master-100-profit',          name: '👑 Master Quantitative Alpha Engine',          icon: Crown,              color: 'emerald', cat: 'flagship', star: true },
-  { id: 'multibagger-hunter',         name: '🎯 8-Gate Multibagger Hunter Screener',        icon: Target,             color: 'rose',    cat: 'flagship', star: true },
-  { id: 'minervini-leaderboard',      name: '🏆 Minervini Stage 2 Leader Board + OAMI',     icon: Award,              color: 'purple',  cat: 'flagship', star: true },
+  { id: 'master-100-profit',          name: 'Master Quantitative Alpha Engine',             icon: Crown,              color: 'emerald', cat: 'flagship', star: true },
+  { id: 'multibagger-hunter',         name: '8-Gate Multibagger Hunter Screener',           icon: Target,             color: 'rose',    cat: 'flagship', star: true },
+  { id: 'minervini-leaderboard',      name: 'Minervini Stage 2 Leader Board + OAMI',        icon: Award,              color: 'purple',  cat: 'flagship', star: true },
   { id: 'daily-prime-pick',           name: 'Daily Prime Breakout & Buy-Zone Pick',          icon: Flame,              color: 'emerald', cat: 'flagship', star: true },
   { id: 'short-term-profit-plan',     name: '1–2W Short-Term Profit Plan',                  icon: Zap,                color: 'yellow',  cat: 'flagship', star: true },
   { id: 'entry-exit-analyzer',        name: 'Entry/Exit Analyzer & Target Matrix',          icon: Target,             color: 'emerald', cat: 'flagship', star: true },
@@ -315,7 +315,7 @@ const ALL_SERVICES: ServiceDef[] = [
   { id: 'watchlist-entry-alerts',     name: 'Watchlist Entry & Risk Alerts',                icon: BellRing,           color: 'rose',    cat: 'flagship', star: true },
   { id: 'ai-agent-dossier',           name: 'Autonomous AI Scrip Intelligence Agent',      icon: Bot,                color: 'emerald', cat: 'flagship', star: true },
   { id: 'signals-track-record',       name: 'Algorithmic Signal Track Record & Audit',       icon: ShieldCheck,        color: 'teal',    cat: 'flagship', star: true },
-  { id: 'alpha-playbook',             name: '⚡ Alpha Playbook: 5-Step Edge Execution Plan',  icon: BookOpen,           color: 'emerald', cat: 'flagship', star: true },
+  { id: 'alpha-playbook',             name: 'Alpha Playbook: 5-Step Edge Execution Plan',   icon: BookOpen,           color: 'emerald', cat: 'flagship', star: true },
 
   // ── 2. Smart Money & Institutional Flow (10 Flagship Tools) ──
   { id: 'broker-smart-flow',          name: 'Broker Smart Flow & Early Ignition Workstation', icon: Zap,    color: 'emerald', cat: 'smart-money', star: true },
