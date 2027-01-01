@@ -60,6 +60,38 @@ export const CDSC_IPO_BASE = isNativeMobile
   ? 'https://iporesult.cdsc.com.np'
   : `${getProxyBase()}/cdsc-ipo`;
 
+// ─── Authenticated CDSC Request Helper (raw JWT first, Bearer fallback) ──────
+// MeroShare Web Angular client sends raw JWT without "Bearer " prefix.
+// Omits Content-Type on GET requests to avoid F5 WAF rejections.
+export async function cdscAuthRequest({ url, method = 'GET', rawToken, preferredAuth = null, data = undefined }) {
+  const clean = String(rawToken || '').trim().replace(/^Bearer\s+/i, '');
+  const bearer = `Bearer ${clean}`;
+  const candidates = preferredAuth === bearer
+    ? [bearer, clean]
+    : [clean, bearer];
+
+  let lastRes = null;
+  let usedAuth = candidates[0];
+  for (const authHeader of candidates) {
+    usedAuth = authHeader;
+    const headers = {
+      'Authorization': authHeader,
+      'Origin': 'https://meroshare.cdsc.com.np',
+      'Referer': 'https://meroshare.cdsc.com.np/',
+      'Accept': 'application/json, text/plain, */*',
+    };
+    if (method !== 'GET' && data !== undefined) {
+      headers['Content-Type'] = 'application/json';
+    }
+    const res = await cdscRequest({ url, method, headers, data });
+    lastRes = res;
+    if (res.ok || (res.status !== 401 && res.status !== 403)) {
+      return { res, authHeader };
+    }
+  }
+  return { res: lastRes, authHeader: usedAuth };
+}
+
 // ─── Unified Cross-Platform CDSC HTTP Client ─────────────────────────────────
 export async function cdscRequest(options) {
   const method = options.method || 'GET';
@@ -1093,15 +1125,10 @@ export async function fetchUserApplicationReports(account) {
 
   // 1. Fetch recent & active application reports (up to 200)
   try {
-    const res = await cdscRequest({
+    const { res } = await cdscAuthRequest({
       url: `${MEROSHARE_BASE}/applicantForm/active/search/`,
       method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${rawToken}`,
-        'Origin': 'https://meroshare.cdsc.com.np',
-        'Referer': 'https://meroshare.cdsc.com.np/',
-        'Content-Type': 'application/json'
-      },
+      rawToken,
       data: {
         filterFieldParams: [],
         page: 1,
@@ -1120,15 +1147,10 @@ export async function fetchUserApplicationReports(account) {
 
   // 2. Fetch older / migrated past application reports
   try {
-    const migRes = await cdscRequest({
+    const { res: migRes } = await cdscAuthRequest({
       url: `${MEROSHARE_BASE}/migrated/applicantForm/search/`,
       method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${rawToken}`,
-        'Origin': 'https://meroshare.cdsc.com.np',
-        'Referer': 'https://meroshare.cdsc.com.np/',
-        'Content-Type': 'application/json'
-      },
+      rawToken,
       data: {
         filterFieldParams: [],
         page: 1,
@@ -1153,14 +1175,10 @@ export async function fetchApplicantFormDetail(account, applicantFormId) {
   if (!auth.success || !auth.token) return null;
   const rawToken = auth.token.trim().replace(/^Bearer\s+/i, '');
   try {
-    const res = await cdscRequest({
+    const { res } = await cdscAuthRequest({
       url: `${MEROSHARE_BASE}/applicantForm/report/detail/${applicantFormId}`,
       method: 'GET',
-      headers: {
-        'Authorization': `Bearer ${rawToken}`,
-        'Origin': 'https://meroshare.cdsc.com.np',
-        'Referer': 'https://meroshare.cdsc.com.np/'
-      }
+      rawToken
     });
     if (res.ok && res.data) {
       return res.data;
@@ -1715,14 +1733,7 @@ export async function applyIpoDirect(account, companyShareId, appliedKitta = 10,
   }
 
   const rawToken = auth.token.trim().replace(/^Bearer\s+/i, '');
-  const bearerToken = `Bearer ${rawToken}`;
-  const cdscHeaders = {
-    'Authorization': bearerToken,
-    'Origin': 'https://meroshare.cdsc.com.np',
-    'Referer': 'https://meroshare.cdsc.com.np/',
-    'Content-Type': 'application/json',
-    'Accept': 'application/json, text/plain, */*'
-  };
+  let preferredAuth = rawToken; // MeroShare Web Angular sends raw JWT without "Bearer " prefix
 
   try {
     const cleanTokenStr = (s) => String(s || '')
@@ -1734,10 +1745,11 @@ export async function applyIpoDirect(account, companyShareId, appliedKitta = 10,
     // 3. Resolve exact companyShareId directly from user's active applicable issues on CDSC
     let targetCompanyShareId = cleanCompanyShareId;
     try {
-      const issuesRes = await cdscRequest({
+      const issuesOut = await cdscAuthRequest({
         url: `${MEROSHARE_BASE}/companyShare/applicableIssue/`,
         method: 'POST',
-        headers: cdscHeaders,
+        rawToken,
+        preferredAuth,
         data: {
           filterFieldParams: [],
           page: 1,
@@ -1746,6 +1758,8 @@ export async function applyIpoDirect(account, companyShareId, appliedKitta = 10,
           filterDateParams: []
         }
       });
+      preferredAuth = issuesOut.authHeader;
+      const issuesRes = issuesOut.res;
       if (issuesRes.ok && issuesRes.data?.object && Array.isArray(issuesRes.data.object)) {
         const list = issuesRes.data.object;
         const targetScrip = String(companyObj?.scrip || '').trim().toUpperCase();
@@ -1774,20 +1788,76 @@ export async function applyIpoDirect(account, companyShareId, appliedKitta = 10,
       console.warn('[applyIpoDirect] applicableIssue auto-resolve note:', err.message);
     }
 
-    // 4. Fetch user's registered C-ASBA bank list
+    // 4. Fetch user's registered C-ASBA bank list (try raw JWT first, then Bearer; no Content-Type on GET)
     let banks = [];
+    let lastBankRes = null;
+    let lastBankErr = null;
     try {
-      const bankRes = await cdscRequest({
+      const bankOut = await cdscAuthRequest({
         url: `${MEROSHARE_BASE}/bank/`,
         method: 'GET',
-        headers: cdscHeaders
+        rawToken,
+        preferredAuth
       });
-      if (bankRes.ok && Array.isArray(bankRes.data) && bankRes.data.length > 0) {
-        banks = bankRes.data;
+      preferredAuth = bankOut.authHeader;
+      lastBankRes = bankOut.res;
+      if (bankOut.res?.ok) {
+        const bd = bankOut.res.data;
+        const list = Array.isArray(bd)
+          ? bd
+          : (Array.isArray(bd?.object) ? bd.object : (Array.isArray(bd?.data) ? bd.data : []));
+        if (list.length > 0) banks = list;
       }
-    } catch {}
+    } catch (e) {
+      lastBankErr = e;
+    }
+
+    // Fallback: retry via backend reverse proxy on native mobile if direct CDSC GET /bank/ failed
+    if (banks.length === 0 && isNativeMobile && (!lastBankRes || !lastBankRes.ok)) {
+      try {
+        const proxyBase = getProxyBase();
+        if (proxyBase) {
+          const pRes = await cdscRequest({
+            url: `${proxyBase}/api/meroShare/bank/`,
+            method: 'GET',
+            headers: {
+              'Authorization': preferredAuth,
+              'Accept': 'application/json, text/plain, */*'
+            }
+          });
+          if (pRes.ok) {
+            const bd = pRes.data;
+            const list = Array.isArray(bd)
+              ? bd
+              : (Array.isArray(bd?.object) ? bd.object : (Array.isArray(bd?.data) ? bd.data : []));
+            if (list.length > 0) {
+              banks = list;
+              lastBankRes = pRes;
+            }
+          } else {
+            lastBankRes = pRes;
+          }
+        }
+      } catch (pe) {
+        if (!lastBankErr) lastBankErr = pe;
+      }
+    }
 
     if (banks.length === 0) {
+      if (lastBankRes && !lastBankRes.ok) {
+        const status = lastBankRes.status;
+        const detail = lastBankRes.data?.message || lastBankRes.data?.error || '';
+        if (status === 401) {
+          return { success: false, message: `CDSC rejected session while loading C-ASBA bank (HTTP 401${detail ? `: ${detail}` : ''}). Please retry or verify MeroShare password.` };
+        }
+        if (status === 403) {
+          return { success: false, message: `CDSC firewall/access denied while loading C-ASBA bank (HTTP 403${detail ? `: ${detail}` : ''}). Please retry shortly.` };
+        }
+        return { success: false, message: `Could not load C-ASBA bank list from CDSC (HTTP ${status}${detail ? `: ${detail}` : ''}).` };
+      }
+      if (lastBankErr) {
+        return { success: false, message: `Network error fetching C-ASBA bank list: ${lastBankErr.message || lastBankErr}` };
+      }
       return { success: false, message: 'No registered C-ASBA bank account found on CDSC for this DEMAT account.' };
     }
 
@@ -1811,11 +1881,14 @@ export async function applyIpoDirect(account, companyShareId, appliedKitta = 10,
     // 5. Fetch customer account details for this bank
     let customer = null;
     try {
-      const custRes = await cdscRequest({
+      const custOut = await cdscAuthRequest({
         url: `${MEROSHARE_BASE}/bank/${bankId}`,
         method: 'GET',
-        headers: cdscHeaders
+        rawToken,
+        preferredAuth
       });
+      preferredAuth = custOut.authHeader;
+      const custRes = custOut.res;
       const custData = custRes.data;
       if (custRes.ok) {
         if (Array.isArray(custData) && custData.length > 0) {
@@ -1833,13 +1906,15 @@ export async function applyIpoDirect(account, companyShareId, appliedKitta = 10,
     // 6. Fetch active company share details / criteria if required
     let shareCriteriaId = null;
     try {
-      const actRes = await cdscRequest({
+      const actOut = await cdscAuthRequest({
         url: `${MEROSHARE_BASE}/active/${targetCompanyShareId}`,
         method: 'GET',
-        headers: cdscHeaders
+        rawToken,
+        preferredAuth
       });
-      if (actRes.ok && actRes.data?.shareCriteria?.id) {
-        shareCriteriaId = actRes.data.shareCriteria.id;
+      preferredAuth = actOut.authHeader;
+      if (actOut.res.ok && actOut.res.data?.shareCriteria?.id) {
+        shareCriteriaId = actOut.res.data.shareCriteria.id;
       }
     } catch {}
 
@@ -1881,21 +1956,24 @@ export async function applyIpoDirect(account, companyShareId, appliedKitta = 10,
     };
 
     // 8. Submit application to official CDSC endpoint: /applicantForm/share/apply
-    let applyRes = await cdscRequest({
+    let { res: applyRes, authHeader: applyAuth } = await cdscAuthRequest({
       url: `${MEROSHARE_BASE}/applicantForm/share/apply`,
       method: 'POST',
-      headers: cdscHeaders,
+      rawToken,
+      preferredAuth,
       data: applyPayload
     });
+    preferredAuth = applyAuth;
 
     // Fallback: If 404 on share/apply, try legacy endpoint
     if (applyRes.status === 404) {
-      applyRes = await cdscRequest({
+      ({ res: applyRes } = await cdscAuthRequest({
         url: `${MEROSHARE_BASE}/applicantForm/`,
         method: 'POST',
-        headers: cdscHeaders,
+        rawToken,
+        preferredAuth,
         data: applyPayload
-      });
+      }));
     }
 
     if (applyRes.ok && applyRes.data) {
