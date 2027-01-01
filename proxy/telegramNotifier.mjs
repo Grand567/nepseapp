@@ -716,7 +716,7 @@ export async function sendTelegramMessage(text, optionsOrParseMode = 'HTML') {
         console.log('[TelegramNotifier] Retrying message in plain-text mode to prevent dropped alert...');
         const plainText = text
           .replace(/<br\s*\/?>/gi, '\n')
-          .replace(/<[^>]+>/g, '')
+          .replace(/<\/?(?:b|i|u|s|code|pre|a|blockquote|em|strong|span|tg-spoiler)(?:\s[^<>]*)?>/gi, '')
           .replace(/&amp;/g, '&')
           .replace(/&lt;/g, '<')
           .replace(/&gt;/g, '>')
@@ -733,6 +733,8 @@ export async function sendTelegramMessage(text, optionsOrParseMode = 'HTML') {
           console.log('[TelegramNotifier] ✅ Plain-text fallback dispatched to Telegram.');
           return { success: true, messageId: fallbackData.result?.message_id, fallbackPlain: true };
         }
+        console.warn('[TelegramNotifier] ❌ Plain-text fallback also failed:', fallbackData.description || fallbackData.error_code || 'unknown error');
+        return { success: false, error: fallbackData.description || data.description };
       }
 
       return { success: false, error: data.description };

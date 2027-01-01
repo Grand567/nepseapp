@@ -1,0 +1,15 @@
+{
+  "_comment": "Verified NEPSE merger/acquisition swap ratio events used for parity-premium risk warnings. Only add entries backed by official AGM/SGM/NRB notices.",
+  "events": [
+    {
+      "targetSymbol": "SINDU",
+      "acquirerSymbol": "MNBBL",
+      "swapRatio": 0.6,
+      "eventType": "ACQUISITION",
+      "sgmDate": "2027-01-12",
+      "bookClosureDate": "2027-01-01",
+      "source": "Merolagani / Nepsebit SGM Notice (2026-12-23)",
+      "active": true
+    }
+  ]
+}

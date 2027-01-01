@@ -815,7 +815,7 @@ export function computeNepseBounceRadar({
     statusBadge = `🟡 Day 1 > MA20 (${ma20}) — needs 1 more close > ${ma20} to confirm`;
   } else if (isSupportBreach) {
     status = 'SUPPORT_BREACH';
-    statusBadge = `🔴 Support Breach (< ${supportFloor})`;
+    statusBadge = `🔴 Support Breach (&lt; ${supportFloor})`;
   }
 
   const detailBits = [];
