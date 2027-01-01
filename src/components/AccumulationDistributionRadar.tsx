@@ -1791,7 +1791,7 @@ export function AccumulationDistributionRadar({
                 Wyckoff & NEPSE Microstructure
               </span>
               <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-500/20 text-blue-400 border border-blue-500/30">
-                Floor Sheet Floor Flow
+                Floorsheet Order Flow
               </span>
             </div>
             <h1 className="text-xl sm:text-3xl font-extrabold text-white tracking-tight flex items-center gap-2">
@@ -1842,7 +1842,7 @@ export function AccumulationDistributionRadar({
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              <Shield className="w-3.5 h-3.5" /> 🛡️ Portfolio Shield
+              <Shield className="w-3.5 h-3.5 shrink-0" /> Portfolio Shield
             </button>
             <button
               onClick={() => {
@@ -1888,7 +1888,7 @@ export function AccumulationDistributionRadar({
 
         {/* ── Sub-Millisecond Progress Bar Shimmer Line for Acc/Dist Radar ── */}
         <LoadingShimmerBar active={Boolean(loading || isRecalculatingTimeframe || (!radarDate && isBackfilling))} />
-        {(loading || isRecalculatingTimeframe) && (
+        {(loading || (isRecalculatingTimeframe && stats.step4AccumulationCount === 0)) && (
           <div className="mt-2 flex items-center gap-2 px-3 py-1.5 rounded-lg bg-sky-950/40 border border-sky-500/30 text-xs text-sky-300 font-semibold">
             <RefreshCw className="w-3.5 h-3.5 animate-spin text-sky-400" />
             <span>{radarDate ? `Loading session ${radarDate} smart money radar...` : `Calculating ${radarDays}D smart money accumulation...`}</span>

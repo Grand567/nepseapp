@@ -157,7 +157,7 @@ export function FlowchartV3Panel({ onSelectSymbol = null, onSelectStock = null }
               <Target size={11} /> Flowchart v3.0 • 7–10D Engine
             </span>
             <span className="rounded-md bg-cyan-500/15 px-2 py-0.5 text-[10px] font-bold text-cyan-300 border border-cyan-500/25">
-              Watchlist Radar (44.4%–45.9% 1Y WR) • Verify via /analyze
+              Watchlist Radar (44.4%–45.9% 1Y WR) • Tap card to inspect
             </span>
             {data?.asOfDate && (
               <span className="text-[10px] font-mono text-slate-400">Session: {data.asOfDate}</span>
@@ -369,7 +369,7 @@ export function FlowchartV3Panel({ onSelectSymbol = null, onSelectStock = null }
                     <span className="text-slate-400">Buy: <strong className="text-white">{c.entryLow}–{c.entryHigh}</strong></span>
                     <span className="text-slate-400">SL: <strong className="text-rose-400">{c.stopLoss}</strong></span>
                     <span className="text-slate-400">T1/T2: <strong className="text-emerald-400">{c.target1}/{c.target2}</strong></span>
-                    <span className="text-slate-400">R:R: <strong className="text-emerald-300">{c.riskRewardRatio}:1</strong></span>
+                    <span className="text-slate-400">T2 R:R: <strong className="text-emerald-300">{c.riskRewardRatio}:1</strong></span>
                   </div>
                 </button>
               ))}

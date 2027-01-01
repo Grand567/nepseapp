@@ -6,6 +6,7 @@ import {
   Clock, Coins, Flame, Info, Lock
 } from 'lucide-react';
 import { loadNepseData, fetchFloorSheet, getCachedRealPriceHistory, fetchPriceHistory, fetchRealBrokerAnalysis } from '../utils/liveData';
+import { isPureNepseEquity } from '../utils/nepseEquityFilter';
 import {
   calculateConfluenceSR,
   calculateBreakoutQuality,
@@ -98,9 +99,11 @@ export function BreakoutTrapRadar({
     }
   }, [selectedStockSymbol]);
 
-  // Compute Breakout & Trap Analysis for each stock
+  // Compute Breakout & Trap Analysis for pure NEPSE equities only (exclude bonds, debentures, promoter shares, mutual funds)
   const analyzedStocks = useMemo(() => {
-    return stocks.map((s) => {
+    return stocks
+      .filter((s) => isPureNepseEquity({ symbol: s?.symbol, sector: s?.sector, name: s?.companyName || s?.name }))
+      .map((s) => {
       const price = Number(s.ltp || s.closePrice || 100);
       const sym = s.symbol;
       const rawPropHist = Array.isArray(s.history)
@@ -307,10 +310,10 @@ export function BreakoutTrapRadar({
           </div>
           <div className="p-2 sm:p-3 rounded-xl bg-slate-950/50 border border-slate-800/80">
             <div className="text-[11px] sm:text-xs font-semibold text-slate-300 flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-orange-400" /> Exit Trap / Zero-Bid Risk
+              <span className="w-2 h-2 rounded-full bg-orange-400" /> Thin-Liquidity / Exit Risk
             </div>
-            <div className="text-lg sm:text-xl font-black text-orange-400 mt-0.5">{stats.exitTrapCount} <span className="text-xs text-slate-400 font-normal">stocks</span></div>
-            <div className="text-[10px] sm:text-[10.5px] text-slate-400 mt-0.5">Illiquid book, drop hazard</div>
+            <div className="text-lg sm:text-xl font-black text-orange-400 mt-0.5">{stats.exitTrapCount} <span className="text-xs text-slate-400 font-normal">equities</span></div>
+            <div className="text-[10px] sm:text-[10.5px] text-slate-400 mt-0.5">Turnover &lt; Rs. 25L or vol &lt; 5k</div>
           </div>
         </div>
       </div>
@@ -327,7 +330,7 @@ export function BreakoutTrapRadar({
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                placeholder="Search symbol, company or sector (e.g. NABIL, HIDCL, NRIC)..."
+                placeholder="Search symbol or sector..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="w-full bg-slate-950 border border-slate-800 rounded-lg pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-purple-500"
@@ -340,8 +343,8 @@ export function BreakoutTrapRadar({
                 { id: 'ALL', label: 'All' },
                 { id: 'RETEST', label: '🟢 Prime Retest', color: 'emerald' },
                 { id: 'BREAKOUT', label: '⚡ Breakout', color: 'blue' },
-                { id: 'TRAP', label: '🚨 Bull Trap Warning', color: 'red' },
-                { id: 'BREAKDOWN', label: '🔴 Exit Trap Risk', color: 'orange' },
+                { id: 'TRAP', label: '🚨 Bull Trap', color: 'red' },
+                { id: 'BREAKDOWN', label: '🔴 Exit Risk', color: 'orange' },
                 { id: 'COIL', label: '💤 Coiling', color: 'slate' }
               ].map((btn) => (
                 <button
@@ -414,8 +417,15 @@ export function BreakoutTrapRadar({
                           }}
                         >
                           <td className="py-3 px-4">
-                            <div className="font-extrabold text-white group-hover:text-purple-400 transition-colors">
-                              {stock.symbol}
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-extrabold text-white group-hover:text-purple-400 transition-colors">
+                                {stock.symbol}
+                              </span>
+                              {Number(stock.eps) < 0 && (
+                                <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 whitespace-nowrap">
+                                  LOSS (EPS {Number(stock.eps).toFixed(1)})
+                                </span>
+                              )}
                             </div>
                             <div className="text-[10px] text-slate-400 truncate max-w-[140px]">
                               {stock.companyName || stock.name || stock.symbol}

@@ -191,7 +191,7 @@ export default function SwingTradeSelectorView({
           }`}
         >
           <BarChart3 size={16} className={activeTab === 'backtest-audit' ? 'text-rose-400' : 'text-slate-400'} />
-          Legacy 7-Gate Audit (NO EDGE)
+          Legacy Audit (Archived)
         </button>
         <button
           onClick={() => setActiveTab('paper-trading')}
