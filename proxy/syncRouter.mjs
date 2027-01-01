@@ -319,17 +319,19 @@ const saveVault = async (key, vaultData) => {
   }
 };
 
-const getVault = async (key) => {
-  if (memoryVaults.has(key)) {
+const getVault = async (key, { refreshFromR2 = false } = {}) => {
+  if (!refreshFromR2 && memoryVaults.has(key)) {
     return memoryVaults.get(key);
   }
-  const fp = getFilePath(key);
-  if (fs.existsSync(fp)) {
-    try {
-      const data = JSON.parse(fs.readFileSync(fp, 'utf8'));
-      memoryVaults.set(key, data);
-      return data;
-    } catch (_) {}
+  if (!refreshFromR2) {
+    const fp = getFilePath(key);
+    if (fs.existsSync(fp)) {
+      try {
+        const data = JSON.parse(fs.readFileSync(fp, 'utf8'));
+        memoryVaults.set(key, data);
+        return data;
+      } catch (_) {}
+    }
   }
   if (pool) {
     try {
@@ -554,7 +556,10 @@ router.post(['/login', '/firebase-login'], async (req, res) => {
     }
 
     const key = getSafeKey(cleanApp, cleanEmail);
-    const vault = await getVault(key);
+    let vault = await getVault(key);
+    if (vault && !vault.passwordHash && shouldUseR2ForSync()) {
+      vault = (await getVault(key, { refreshFromR2: true })) || vault;
+    }
 
     if (!vault) {
       return res.status(404).json({
@@ -757,7 +762,10 @@ router.post('/pull', async (req, res) => {
     }
 
     const key = getSafeKey(cleanApp, cleanEmail);
-    const vault = await getVault(key);
+    let vault = await getVault(key);
+    if (vault && !vault.passwordHash && shouldUseR2ForSync()) {
+      vault = (await getVault(key, { refreshFromR2: true })) || vault;
+    }
 
     if (!vault) {
       return res.status(404).json({
