@@ -1421,11 +1421,11 @@ export function buildUnifiedEodSelection({
   const filterStats = { highPriceCount: 0, lowSsdCount: 0, fundamentalVetoCount: 0, lockinVetoCount: 0, churnVetoCount: 0 };
   const fundamentalVetoes = [];
   const seenVetoSyms = new Set();
-  const recordVeto = (symbol, reason, extra = {}) => {
+  const recordVeto = (symbol, reason, extra = {}, category = 'FUNDAMENTAL') => {
     const sym = String(symbol || '').toUpperCase().trim();
     if (!sym || seenVetoSyms.has(sym)) return;
     seenVetoSyms.add(sym);
-    fundamentalVetoes.push({ symbol: sym, reasons: Array.isArray(reason) ? reason : [reason], ...extra });
+    fundamentalVetoes.push({ symbol: sym, category, reasons: Array.isArray(reason) ? reason : [reason], ...extra });
   };
 
   // Shared safety gate for #5, #8, #9 (fundamental health FAIL + promoter lock-in cliff + Broker Churn <35% guard)
@@ -1434,14 +1434,14 @@ export function buildUnifiedEodSelection({
     if (!sym) return false;
     if (isInLockinCliff(sym, refDate, lockinMap)) {
       filterStats.lockinVetoCount += 1;
-      recordVeto(sym, 'Promoter lock-in cliff', extra);
+      recordVeto(sym, 'Promoter lock-in cliff', extra, 'LOCKIN');
       return false;
     }
     if (checkChurn && maxBrokerChurnPct > 0) {
       const churnVal = s?.brokerChurn5dPct ?? s?.broker?.brokerChurn5dPct ?? null;
       if (churnVal !== null && Number.isFinite(Number(churnVal)) && Number(churnVal) >= maxBrokerChurnPct) {
         filterStats.churnVetoCount += 1;
-        recordVeto(sym, `High 5D broker churn (${round(churnVal, 1)}% >= ${maxBrokerChurnPct}%)`, extra);
+        recordVeto(sym, `High 5D broker churn (${round(churnVal, 1)}% >= ${maxBrokerChurnPct}%)`, extra, 'CHURN');
         return false;
       }
     }
@@ -1449,7 +1449,7 @@ export function buildUnifiedEodSelection({
       const fh = s.fundamentalHealth || (s.fundamentals ? evaluateFundamentalHealthGate(s.fundamentals) : null);
       if (fh?.status === 'FAIL') {
         filterStats.fundamentalVetoCount += 1;
-        recordVeto(sym, (fh.vetoes || []).concat(fh.warnings || []), extra);
+        recordVeto(sym, (fh.vetoes || []).concat(fh.warnings || []), extra, 'FUNDAMENTAL');
         return false;
       }
     }
@@ -1847,11 +1847,38 @@ export function formatUnifiedEodTelegramHtml(selection) {
   }
 
   if (Array.isArray(selection?.fundamentalVetoes) && selection.fundamentalVetoes.length > 0) {
-    const vetoStr = selection.fundamentalVetoes
-      .slice(0, 4)
-      .map((v) => `<code>$${escapeHtml(v.symbol)}</code> [FUNDAMENTAL VETO]${v.reasons?.length ? ` (${escapeHtml(v.reasons[0])})` : ''}`)
-      .join(', ');
-    lines.push(`🚫 <b>Vetoed (Fundamental Risk):</b> ${vetoStr}`);
+    const inferCat = (v) => {
+      if (v.category) return v.category;
+      const msg = (v.reasons || []).join(' ').toLowerCase();
+      if (msg.includes('churn')) return 'CHURN';
+      if (msg.includes('lock-in') || msg.includes('lockin')) return 'LOCKIN';
+      return 'FUNDAMENTAL';
+    };
+    const fundList = selection.fundamentalVetoes.filter((v) => inferCat(v) === 'FUNDAMENTAL');
+    const lockList = selection.fundamentalVetoes.filter((v) => inferCat(v) === 'LOCKIN');
+    const churnList = selection.fundamentalVetoes.filter((v) => inferCat(v) === 'CHURN');
+
+    if (fundList.length > 0) {
+      const vetoStr = fundList
+        .slice(0, 4)
+        .map((v) => `<code>$${escapeHtml(v.symbol)}</code> [FUNDAMENTAL VETO]${v.reasons?.length ? ` (${escapeHtml(v.reasons[0])})` : ''}`)
+        .join(', ');
+      lines.push(`🚫 <b>Vetoed (Fundamental Risk):</b> ${vetoStr}`);
+    }
+    if (lockList.length > 0) {
+      const lockStr = lockList
+        .slice(0, 4)
+        .map((v) => `<code>$${escapeHtml(v.symbol)}</code> [LOCK-IN VETO]${v.reasons?.length ? ` (${escapeHtml(v.reasons[0])})` : ''}`)
+        .join(', ');
+      lines.push(`🔒 <b>Vetoed (Lock-In Cliff):</b> ${lockStr}`);
+    }
+    if (churnList.length > 0) {
+      const churnStr = churnList
+        .slice(0, 4)
+        .map((v) => `<code>$${escapeHtml(v.symbol)}</code>${v.reasons?.length ? ` (${escapeHtml(v.reasons[0])})` : ''}`)
+        .join(', ');
+      lines.push(`🔄 <b>Held Back (Churn ≥35% — re-qualifies if &lt;35%):</b> ${churnStr}`);
+    }
   }
 
   if (Array.isArray(selection?.tierBSsd85) && selection.tierBSsd85.length > 0) {
