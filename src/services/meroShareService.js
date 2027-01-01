@@ -85,7 +85,8 @@ export async function cdscAuthRequest({ url, method = 'GET', rawToken, preferred
     }
     const res = await cdscRequest({ url, method, headers, data });
     lastRes = res;
-    if (res.ok || (res.status !== 401 && res.status !== 403)) {
+    // Never retry auth header variants when CDSC WAF blocked the request (avoids double-hitting rate limits)
+    if (res.ok || res.isWafBlocked || (res.status !== 401 && res.status !== 403)) {
       return { res, authHeader };
     }
   }
@@ -148,11 +149,13 @@ export async function cdscRequest(options) {
 
     const isWafBlocked = typeof text === 'string' && (text.includes('Request Rejected') || text.includes('The requested URL was rejected') || text.includes('support ID is:'));
 
+    const wafMsg = 'CDSC firewall (F5 WAF) blocked automated submission from this network/device. This is not caused by wrong password or CRN — please apply directly via the official MeroShare app or website.';
     return {
       status: isWafBlocked ? 403 : status,
       ok: (status >= 200 && status < 300) && !isWafBlocked,
-      data: isWafBlocked ? { message: 'CDSC security firewall rejected the request (WAF). Please check bank details and credentials.' } : data,
-      text: isWafBlocked ? 'CDSC security firewall rejected the request (WAF). Please check bank details and credentials.' : text,
+      isWafBlocked,
+      data: isWafBlocked ? { message: wafMsg } : data,
+      text: isWafBlocked ? wafMsg : text,
       headers: headersMap
     };
   } else {

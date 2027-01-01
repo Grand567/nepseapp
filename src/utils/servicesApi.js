@@ -74,7 +74,8 @@ const _proxyFetch = async (path, options = {}, ttlMs = 60000, forceRefresh = fal
     : Math.min(ttlMs, 24 * 3600 * 1000);
 
   const primary = getProxy();
-  const isLocal = typeof window !== 'undefined' && (
+  const isNativePlatform = typeof Capacitor !== 'undefined' && typeof Capacitor.isNativePlatform === 'function' && Capacitor.isNativePlatform();
+  const isLocal = !isNativePlatform && typeof window !== 'undefined' && (
     window.location.hostname === 'localhost' ||
     window.location.hostname === '127.0.0.1' ||
     window.location.hostname === '0.0.0.0' ||
@@ -312,7 +313,7 @@ export const fetchNepseIntradayGraph = async (symbol, forceRefresh = false) => {
   // Tier 1: Query proxy intraday route (supports NEPSE, sub-indices, and equities)
   const basePath = sym === 'NEPSE' ? '/api/nepse/intraday-graph' : `/api/nepse/intraday-graph/${encodeURIComponent(sym)}`;
   const path = forceRefresh ? `${basePath}?refresh=true` : basePath;
-  const res = await _proxyFetch(path, { cacheKey: basePath }, 15000, forceRefresh);
+  const res = await _proxyFetch(path, { cacheKey: basePath, timeout: 15000 }, 15000, forceRefresh);
   const data = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : []);
   const hasTicks = Array.isArray(data) && data.length > 1 && data.some(d => d && (d.timestamp || d.time || Array.isArray(d)));
   if (hasTicks) {
