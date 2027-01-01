@@ -30,10 +30,10 @@ test('1. Sniper Mode preference helper exports canonical IDs and defaults safely
     'promoter-shares',
   ]);
   assert.deepEqual(SNIPER_STOCK_TAB_IDS, [
-    'broker_analysis',
+    'overview',
+    'broker_dominance',
+    'technicals',
     'market_depth',
-    'dividends',
-    'ai_calc',
   ]);
   assert.equal(getSniperFocusMode(), false);
   assert.equal(setSniperFocusMode(true), true);

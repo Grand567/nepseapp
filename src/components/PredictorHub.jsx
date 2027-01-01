@@ -1357,11 +1357,11 @@ export default function PredictorHub({
         {/* ── Subtabs Controller ── */}
         <div className="predictor-subtabs-wrap">
           {[
-            { id: 'nepse_agent', label: '🤖 NEPSE Agent (3.1 Pro)', icon: Sparkles },
-            { id: 'master_100_profit', label: '👑 100% Master Guide', icon: Crown },
-            { id: 'empirical_dots', label: '🧬 Empirical Dots (6Y)', icon: Activity },
+            { id: 'nepse_agent', label: 'NEPSE Agent (3.1 Pro)', icon: Sparkles },
+            { id: 'master_100_profit', label: 'Master Playbook', icon: Crown },
+            { id: 'empirical_dots', label: 'Empirical Dots (6Y)', icon: Activity },
             { id: 'nepse', label: 'Index Predictor', icon: Target },
-            { id: 'short_term_plan', label: '⚡ 1–2W Profit Plan', icon: Zap, isPro: true },
+            { id: 'short_term_plan', label: '1–2W Profit Plan', icon: Zap, isPro: true },
             { id: 'stocks', label: 'Stock Screener', icon: Flame, badge: scoredStocks.length, isPro: true },
             { id: 'entry_exit', label: 'Entry/Exit Analyzer', icon: Crosshair, isPro: true },
             { id: 'macro_sentiment', label: 'Macro & Sentiment', icon: Globe, isPro: true },
@@ -1548,7 +1548,22 @@ export default function PredictorHub({
 
             {/* Primary Direction Card */}
             {loading && !indexPrediction && (
-              <LoadingShimmerBar active className="loading-shimmer-bar mb-2" />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <LoadingShimmerBar active className="loading-shimmer-bar mb-2" />
+                <div style={{
+                  borderRadius: 20,
+                  border: '1px solid rgba(148, 163, 184, 0.16)',
+                  background: 'rgba(15, 23, 42, 0.72)',
+                  padding: '20px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10
+                }}>
+                  <div style={{ height: 12, width: '55%', borderRadius: 6, background: 'rgba(148, 163, 184, 0.16)' }} />
+                  <div style={{ height: 28, width: '40%', borderRadius: 8, background: 'rgba(56, 189, 248, 0.14)' }} />
+                  <div style={{ fontSize: 12, color: '#94a3b8' }}>Syncing NEPSE regime &amp; index forecast…</div>
+                </div>
+              </div>
             )}
             {indexPrediction && (
               <div style={{
