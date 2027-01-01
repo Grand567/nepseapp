@@ -28,10 +28,10 @@ export default function StockRightShareCard({ stock: rawStock = {}, rightShareDa
         gap: 6
       }}>
         <div style={{ fontSize: 13.5, fontWeight: 800, color: '#e2e8f0' }}>
-          No Verified Right Share Issue on Record{sym ? ` (${sym})` : ''}
+          No Active / Upcoming Right Share Issue{sym ? ` (${sym})` : ''}
         </div>
         <div style={{ fontSize: 12, color: '#94a3b8' }}>
-          Official CDSC / SEBON right-share filing data is not active or pending verification for this security.
+          No open or upcoming CDSC / SEBON right-share filing for this security (historical rights appear in the table below).
         </div>
       </div>
     );

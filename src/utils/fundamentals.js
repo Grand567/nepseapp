@@ -484,7 +484,7 @@ export function formatDataAgeLabel(stock) {
     return `${q} ${fy}`;
   }
   if (q) return q;
-  if (fy) return `FY ${fy} (Annual)`;
+  if (fy) return stock.isAnnual ? `FY ${fy} (Annual)` : `FY ${fy}`;
   return 'Historic Audited Filing';
 }
 
@@ -523,7 +523,8 @@ export function computeSectorComparison(allStocks, targetSymbol) {
 
   const rankMetric = (val, metric, lowerIsBetter = false) => {
     if (!val || isNaN(val)) return { rank: null, percentile: null, peerCount: peers.length };
-    const peerVals = peers.map(p => Number(p[metric] || 0)).filter(v => v > 0);
+    const peerVals = peers.map(p => Number(p[metric] || 0)).filter(v => Number.isFinite(v) && v > 0);
+    if (peerVals.length < 3) return { rank: null, percentile: null, peerCount: peerVals.length };
     const allVals = [...peerVals, val];
     const sorted = [...allVals].sort((a, b) => lowerIsBetter ? a - b : b - a);
     const rank = sorted.indexOf(val) + 1;

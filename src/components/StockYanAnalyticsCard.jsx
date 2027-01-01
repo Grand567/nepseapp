@@ -132,8 +132,12 @@ export default function StockYanAnalyticsCard({
       .filter(s => s.id && s.id !== '?' && s.sellQty > 0)
       .sort((a, b) => b.sellQty - a.sellQty);
 
-    const totalBuy = buyers.reduce((sum, b) => sum + b.buyQty, 0);
-    const totalSell = sellers.reduce((sum, s) => sum + s.sellQty, 0);
+    const listTotalBuy = buyers.reduce((sum, b) => sum + b.buyQty, 0);
+    const listTotalSell = sellers.reduce((sum, s) => sum + s.sellQty, 0);
+    const sessionVol = Number(brokerData.totalVolume || brokerData.volume || 0);
+    // Use full session volume as denominator when larger than a truncated broker slice
+    const totalBuy = Math.max(listTotalBuy, sessionVol);
+    const totalSell = Math.max(listTotalSell, sessionVol);
     const top3Buy = buyers.slice(0, 3).reduce((sum, b) => sum + b.buyQty, 0);
     const top5Buy = buyers.slice(0, 5).reduce((sum, b) => sum + b.buyQty, 0);
     const top3Sell = sellers.slice(0, 3).reduce((sum, s) => sum + s.sellQty, 0);
@@ -401,7 +405,7 @@ export default function StockYanAnalyticsCard({
           alignItems: 'center',
           gap: 4
         }}>
-          <Unlock style={{ width: 12, height: 12 }} /> 100% Unlocked Free
+          <Unlock style={{ width: 12, height: 12 }} /> Live Analytics
         </span>
       </div>
 
@@ -440,7 +444,7 @@ export default function StockYanAnalyticsCard({
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
                     <span style={{ fontWeight: 800, color: '#f59e0b', fontFamily: 'var(--font-mono)' }}>#{b.id}</span>
                     <span style={{ color: '#cbd5e1', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 120 }}>
-                      {b.name}
+                      {String(b.name || '').replace(new RegExp(`\\s*\\(#?${String(b.id || '').trim()}\\)\\s*$`, 'i'), '').trim()}
                     </span>
                   </div>
                   <div style={{ textAlign: 'right' }}>
@@ -474,7 +478,7 @@ export default function StockYanAnalyticsCard({
               Broker Dominance (BDI)
             </div>
             <span style={{ fontSize: 11.5, fontWeight: 800, color: brokerDominance.color }}>
-              BCR₃: {brokerDominance.bcr3}%
+              Top-3 Gross: {brokerDominance.bcr3}%
             </span>
           </div>
 

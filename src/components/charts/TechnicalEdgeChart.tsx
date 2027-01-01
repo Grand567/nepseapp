@@ -99,6 +99,17 @@ export default function TechnicalEdgeChart({
         rightOffset: 3,
         fixRightEdge: false,
       },
+      handleScroll: {
+        mouseWheel: false,
+        pressedMouseMove: true,
+        horzTouchDrag: true,
+        vertTouchDrag: false,
+      },
+      handleScale: {
+        mouseWheel: false,
+        axisPressedMouseMove: false,
+        pinch: true,
+      },
     });
     chartRef.current = chart;
 
@@ -364,6 +375,7 @@ export default function TechnicalEdgeChart({
           minHeight: 280,
           borderRadius: 10,
           overflow: 'hidden',
+          touchAction: 'pan-y',
         }}
       />
     </div>
