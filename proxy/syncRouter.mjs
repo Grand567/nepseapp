@@ -14,6 +14,18 @@ import {
   issueSyncSessionToken,
   verifySyncSessionToken
 } from './utils/syncSessionToken.mjs';
+import {
+  isR2Configured,
+  uploadSystemJsonToR2,
+  downloadSystemJsonFromR2
+} from './utils/cloudFloorsheetVault.mjs';
+
+const R2_SYNC_VAULT_PREFIX = 'system/sync_vaults/';
+const shouldUseR2ForSync = () => (
+  process.env.NODE_ENV !== 'test' &&
+  !process.env.NODE_TEST_CONTEXT &&
+  isR2Configured()
+);
 
 const GOOGLE_SECURETOKEN_CERTS_URL = 'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
 const DEFAULT_FIREBASE_PROJECT_IDS = [
@@ -294,6 +306,17 @@ const saveVault = async (key, vaultData) => {
       console.warn(`[SyncRouter] DB upsert failed for ${key}:`, dbErr.message);
     }
   }
+
+  if (shouldUseR2ForSync()) {
+    try {
+      const r2Res = await uploadSystemJsonToR2(`${R2_SYNC_VAULT_PREFIX}${key}.json`, sanitizedVault);
+      if (!r2Res?.success) {
+        console.warn(`[SyncRouter] R2 vault upload skipped/failed for ${key}:`, r2Res?.reason || 'unknown');
+      }
+    } catch (r2Err) {
+      console.warn(`[SyncRouter] R2 vault upload notice for ${key}:`, r2Err?.message || r2Err);
+    }
+  }
 };
 
 const getVault = async (key) => {
@@ -329,6 +352,30 @@ const getVault = async (key) => {
       }
     } catch (err) {
       console.warn('[SyncRouter] DB getVault notice:', err.message);
+    }
+  }
+  if (shouldUseR2ForSync()) {
+    try {
+      const r2Res = await downloadSystemJsonFromR2(`${R2_SYNC_VAULT_PREFIX}${key}.json`);
+      const row = r2Res?.success ? r2Res.data : null;
+      if (row && typeof row === 'object' && row.email) {
+        const vault = {
+          ...row,
+          data: stripSensitiveCredentials(row.data || {})
+        };
+        memoryVaults.set(key, vault);
+        try {
+          const vaultDir = resolveVaultDir();
+          if (!fs.existsSync(vaultDir)) fs.mkdirSync(vaultDir, { recursive: true });
+          const target = getFilePath(key);
+          const tmp = `${target}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+          fs.writeFileSync(tmp, JSON.stringify(vault, null, 2), 'utf8');
+          fs.renameSync(tmp, target);
+        } catch (_) {}
+        return vault;
+      }
+    } catch (r2Err) {
+      console.warn('[SyncRouter] R2 getVault notice:', r2Err?.message || r2Err);
     }
   }
   return null;

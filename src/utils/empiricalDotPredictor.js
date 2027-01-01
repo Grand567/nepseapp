@@ -753,9 +753,21 @@ export function evaluateEmpiricalStockPrediction({
 
   const epsVal = Number(fundamentals?.eps);
   const roeVal = Number(fundamentals?.roe);
-  const earningsBadge = Number.isFinite(epsVal) && epsVal > 0
-    ? (epsVal >= 20 && Number.isFinite(roeVal) && roeVal >= 12 ? 'STRONG_EARNINGS' : 'PROFITABLE')
-    : (Number.isFinite(epsVal) && epsVal < 0 ? 'LOSS_MAKING' : null);
+  const isFundamentalsStale = Boolean(fundamentals?.isStale);
+  const fundamentalsFreshness = fundamentals?.fiscalQuarter
+    ? {
+        fiscalQuarter: fundamentals.fiscalQuarter,
+        ageDays: fundamentals.ageDays ?? null,
+        ageMonths: fundamentals.ageMonths ?? null,
+        isStale: isFundamentalsStale,
+        label: fundamentals.freshnessLabel || fundamentals.fiscalQuarter,
+      }
+    : null;
+  const earningsBadge = isFundamentalsStale
+    ? 'FUNDAMENTALS_STALE'
+    : (Number.isFinite(epsVal) && epsVal > 0
+      ? (epsVal >= 20 && Number.isFinite(roeVal) && roeVal >= 12 ? 'STRONG_EARNINGS' : 'PROFITABLE')
+      : (Number.isFinite(epsVal) && epsVal < 0 ? 'LOSS_MAKING' : null));
 
   const ltp = price.rawLtp || price.ltp;
   // Tight +4%/+7.5% BE ratchet empirically shook out OOS winners; disabled in Combo B3/A1
@@ -788,6 +800,7 @@ export function evaluateEmpiricalStockPrediction({
     preBookClose,
     repeatDefyCount: Number(repeatDefyCount || 0),
     earningsBadge,
+    fundamentalsFreshness,
     vetoReasons,
     distributionExit: exitCheck,
     broker,

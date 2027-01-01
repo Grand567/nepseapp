@@ -705,6 +705,30 @@ export function EmpiricalDotWorkstation({ onSelectSymbol }: EmpiricalDotWorkstat
                       Strong EPS/ROE
                     </span>
                   )}
+                  {row.earningsBadge === 'FUNDAMENTALS_STALE' && (
+                    <span
+                      title={row.fundamentalsFreshness?.label || 'Fundamentals quarter is stale'}
+                      style={{ fontSize: 11, fontWeight: 700, padding: '2px 7px', borderRadius: 6, background: 'rgba(245,158,11,0.16)', color: '#fcd34d' }}
+                    >
+                      Stale Fundamentals ({row.fundamentalsFreshness?.fiscalQuarter || 'Old Qtr'})
+                    </span>
+                  )}
+                  {row.brokerFlip?.flipped && (
+                    <span
+                      title={row.brokerFlip.warning}
+                      style={{ fontSize: 11, fontWeight: 700, padding: '2px 7px', borderRadius: 6, background: 'rgba(244,63,94,0.18)', color: '#fda4af' }}
+                    >
+                      Defender #{row.brokerFlip.brokerId} Flipped Sell
+                    </span>
+                  )}
+                  {row.swapParity?.isOverParityTrap && (
+                    <span
+                      title={row.swapParity.warning}
+                      style={{ fontSize: 11, fontWeight: 700, padding: '2px 7px', borderRadius: 6, background: 'rgba(239,68,68,0.2)', color: '#fca5a5' }}
+                    >
+                      +{row.swapParity.premiumPct.toFixed(0)}% vs Swap Parity
+                    </span>
+                  )}
                 </div>
 
                 {/* Exit Warning / Trap / Rotation Reason */}

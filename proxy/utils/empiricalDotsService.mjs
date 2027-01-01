@@ -12,6 +12,12 @@ import { calculateNepseNetReturn } from '../db/signalTrackerStore.js';
 import { loadLocalNepseIndexHistory } from './nepseIndexFallback.mjs';
 import { atomicWriteFileSync } from './snapshotGuard.mjs';
 import { getEvaluatedPromoterLockinList } from './promoterLockinEngine.mjs';
+import { evaluateFundamentalFreshness } from './liveFundamentalsFetcher.mjs';
+import {
+  detectDefendingBrokerFlip,
+  detectExtremeCapitulationSqueeze,
+  evaluateCorporateSwapParity,
+} from './capitulationAndFlipDetector.mjs';
 import { getTelegramStatus, sendTelegramMessage, sendTelegramExitAlert } from '../telegramNotifier.mjs';
 import { isPureNepseEquity } from '../../src/utils/nepseEquityFilter.js';
 import { adjustPricesForCorporateActions } from '../../src/utils/priceAdjustment.js';
@@ -224,7 +230,7 @@ function loadFundamentalsMap(db) {
   const fundMap = {};
   try {
     const rows = db.prepare(`
-      SELECT symbol, sector, eps_ttm, roe_pct, npl_pct, car_pct
+      SELECT symbol, sector, fiscal_quarter, eps_ttm, roe_pct, npl_pct, car_pct
       FROM scrip_fundamentals
     `).all();
     for (const r of rows) {
@@ -634,6 +640,8 @@ export function buildEmpiricalDotsSnapshot(options = {}) {
     const dailyRollup = rollupBySym.get(item.sym) || {};
     const churn5d = compute5dBrokerChurnMetrics(dailyRollup, asOfDate || maxSessionDate || null);
     const ssdRank = ssdRankMap.get(item.sym) || null;
+    const effectiveAsOf = asOfDate || maxSessionDate || null;
+    const fundFresh = evaluateFundamentalFreshness(item.fund.fiscal_quarter, effectiveAsOf);
     const pred = evaluateEmpiricalStockPrediction({
       symbol: item.sym,
       candles: item.adjusted,
@@ -645,6 +653,11 @@ export function buildEmpiricalDotsSnapshot(options = {}) {
         roe: item.fund.roe_pct,
         npl: item.fund.npl_pct,
         car: item.fund.car_pct,
+        fiscalQuarter: fundFresh.fiscalQuarter,
+        ageDays: fundFresh.ageDays,
+        ageMonths: fundFresh.ageMonths,
+        isStale: fundFresh.isStale,
+        freshnessLabel: fundFresh.label,
       },
       sectorAlpha20Pct: sectorAlphaMap[item.sector] ?? 0,
       marketRegime: nepse.marketRegime,
@@ -654,12 +667,34 @@ export function buildEmpiricalDotsSnapshot(options = {}) {
       fastGate: fastGatePublic,
     });
 
+    const brokerFlip = detectDefendingBrokerFlip(dailyRollup, { asOfDate: effectiveAsOf });
+    if (brokerFlip?.flipped && brokerFlip.warning) {
+      if (!pred.distributionExit) {
+        pred.distributionExit = { shouldExit: false, reasons: [], softWarnings: [] };
+      }
+      if (!Array.isArray(pred.distributionExit.softWarnings)) {
+        pred.distributionExit.softWarnings = [];
+      }
+      pred.distributionExit.softWarnings.push(brokerFlip.warning);
+    }
+
+    const avgTurn20 = Number(pred.price?.avgTurnover20 || 0);
+    const squeezeWatch = detectExtremeCapitulationSqueeze({
+      symbol: item.sym,
+      candles: item.adjusted,
+      brokerFlip,
+      avgTurnover20: avgTurn20,
+    });
+
     const record = {
       ...pred,
       sector: item.sector,
       sectorAlpha20Pct: sectorAlphaMap[item.sector] ?? 0,
       brokerChurn5dPct: churn5d.brokerChurn5dPct,
       nb3_5dPct: churn5d.nb3_5dPct,
+      brokerFlip,
+      extremeSqueeze: squeezeWatch,
+      swapParity: null,
     };
 
     counts.scannedCount += 1;
@@ -746,6 +781,40 @@ export function buildEmpiricalDotsSnapshot(options = {}) {
     .filter((p) => p.stance === 'EXIT_DISTRIBUTION')
     .sort((a, b) => (a.broker?.bcr3Net10Pct ?? 0) - (b.broker?.bcr3Net10Pct ?? 0))
     .slice(0, 25);
+  // Annotate active merger/acquisition swap parity traps across scanned stocks
+  for (const record of allPredictions) {
+    const swap = evaluateCorporateSwapParity(
+      record.symbol,
+      record.ltp,
+      (sym) => stocksMap[sym]?.ltp ?? null
+    );
+    if (swap) {
+      record.swapParity = swap;
+      if (swap.isOverParityTrap && swap.warning) {
+        if (!record.distributionExit) {
+          record.distributionExit = { shouldExit: false, reasons: [], softWarnings: [] };
+        }
+        if (!Array.isArray(record.distributionExit.softWarnings)) {
+          record.distributionExit.softWarnings = [];
+        }
+        record.distributionExit.softWarnings.push(swap.warning);
+      }
+    }
+  }
+
+  // Read-only experimental watchlist for extreme forced-exhaustion squeezes (NEVER in topSignals)
+  const extremeSqueezeWatchlist = allPredictions
+    .filter((p) => p.extremeSqueeze?.isSqueezeWatch)
+    .map((p) => ({
+      ...p.extremeSqueeze,
+      swapParity: p.swapParity || null,
+      stance: p.stance,
+      earningsBadge: p.earningsBadge,
+    }))
+    .sort((a, b) => (a.worstRet3dPct - b.worstRet3dPct))
+    .slice(0, 15);
+  counts.extremeSqueezeWatchCount = extremeSqueezeWatchlist.length;
+
   const trapWarnings = allPredictions
     .filter((p) => p.isTrapSpike)
     .sort((a, b) => (b.price?.dayRetPct ?? 0) - (a.price?.dayRetPct ?? 0))
@@ -769,6 +838,7 @@ export function buildEmpiricalDotsSnapshot(options = {}) {
     watchList,
     distributionWarnings,
     trapWarnings,
+    extremeSqueezeWatchlist,
     stocks: stocksMap,
   };
 
@@ -1231,6 +1301,18 @@ export function formatEmpiricalDotSingleSymbolTelegram(result) {
   ];
   if (Array.isArray(p.vetoReasons) && p.vetoReasons.length > 0) {
     lines.push(`⛔ <b>Vetoes:</b> ${p.vetoReasons.map(escapeTgHtml).join(' | ')}`);
+  }
+  if (p.earningsBadge === 'FUNDAMENTALS_STALE') {
+    lines.push(`⚠️ <b>Fundamentals Stale:</b> ${escapeTgHtml(p.fundamentalsFreshness?.label || p.fundamentalsFreshness?.fiscalQuarter || 'Outdated quarter')} — verify latest quarterly report manually.`);
+  }
+  if (p.brokerFlip?.flipped && p.brokerFlip.warning) {
+    lines.push(`🚨 <b>Exit Warning (Broker Flip):</b> ${escapeTgHtml(p.brokerFlip.warning)}`);
+  }
+  if (p.swapParity?.isOverParityTrap && p.swapParity.warning) {
+    lines.push(`⚖️ <b>Swap-Parity Trap:</b> ${escapeTgHtml(p.swapParity.warning)}`);
+  }
+  if (p.extremeSqueeze?.isSqueezeWatch) {
+    lines.push(`🧪 <b>Experimental Squeeze Watch:</b> ${escapeTgHtml(p.extremeSqueeze.worstRet3dPct)}% 3D drop, RVOL ${fmtNum(p.extremeSqueeze.peakRvol, 2)}x (${escapeTgHtml(p.extremeSqueeze.horizon)})`);
   }
   if (p.isTrapSpike) {
     lines.push(`⚠️ <b>Trap Spike Warning:</b> Price spike without fresh 1d institutional buying.`);
