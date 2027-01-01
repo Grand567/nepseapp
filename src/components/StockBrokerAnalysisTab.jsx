@@ -3272,14 +3272,30 @@ function StockBrokerAnalysisTabInner({
             </div>
             <div style={{ padding: 10, borderRadius: 12, background: 'rgba(245, 158, 11, 0.08)', border: '1px solid rgba(245, 158, 11, 0.2)' }}>
               <div style={{ fontSize: 11, color: '#fbbf24', fontWeight: 700 }}>A/D Signal ({activeBrokerData?.period || (String(effectiveDays).toLowerCase() === 'all' ? 'All-Time' : `${effectiveDays}D`)})</div>
-              <div style={{ fontSize: 15, fontWeight: 900, color: '#ffffff', fontFamily: 'var(--font-mono)', marginTop: 2 }}>
+              <div style={{ fontSize: 14.5, fontWeight: 900, color: '#ffffff', fontFamily: 'var(--font-mono)', marginTop: 2 }}>
                 {(() => {
                   const baseSig = activeBrokerData?.adSignal || 'Neutral';
                   const isThin1D = (effectiveDays === 1 || Number(effectiveDays) === 1 || Boolean(effectiveDate)) && totalAmount > 0 && totalAmount < 6000000;
                   const labelSig = (isThin1D && (baseSig === 'Accumulation' || baseSig === 'Distribution')) ? `Thin Vol — ${baseSig}` : baseSig;
-                  return `${labelSig}${activeBrokerData?.adStrength ? ` (${activeBrokerData.adStrength})` : ''}`;
+                  const edgeSign = safeNum(activeBrokerData?.adRatio) > 0 ? '+' : (safeNum(activeBrokerData?.adRatio) < 0 ? '-' : '');
+                  const rawStr = activeBrokerData?.adStrength ? String(activeBrokerData.adStrength).replace(/^[+-]/, '') : '';
+                  return `${labelSig}${rawStr ? ` (Edge ${edgeSign}${rawStr})` : ''}`;
                 })()}
               </div>
+              {(() => {
+                const b3 = safeNum(activeBrokerData?.bcr3BuyPct);
+                const s3 = safeNum(activeBrokerData?.scr3SellPct ?? activeBrokerData?.bcr3SellPct);
+                const acc5 = (brokerRecords || []).filter(b => safeNum(b.signedHoldQty ?? b.netQty) > 0).sort((a, b) => safeNum(b.signedHoldQty ?? b.netQty) - safeNum(a.signedHoldQty ?? a.netQty)).slice(0, 5).reduce((sum, b) => sum + safeNum(b.signedHoldQty ?? b.netQty), 0);
+                const dst5 = (brokerRecords || []).filter(b => safeNum(b.signedHoldQty ?? b.netQty) < 0).sort((a, b) => safeNum(a.signedHoldQty ?? a.netQty) - safeNum(b.signedHoldQty ?? b.netQty)).slice(0, 5).reduce((sum, b) => sum + Math.abs(safeNum(b.signedHoldQty ?? b.netQty)), 0);
+                const bal5 = (acc5 + dst5) > 0 ? Math.round((acc5 / (acc5 + dst5)) * 100) : null;
+                if (b3 <= 0 && s3 <= 0 && bal5 == null) return null;
+                return (
+                  <div style={{ fontSize: 10, color: '#cbd5e1', marginTop: 2, fontFamily: 'var(--font-mono)' }}>
+                    {b3 > 0 || s3 > 0 ? `Top-3 Conc: ${b3.toFixed(1)}% B vs ${s3.toFixed(1)}% S` : ''}
+                    {bal5 != null ? `${(b3 > 0 || s3 > 0) ? ' • ' : ''}Net Bal: ${bal5}% B` : ''}
+                  </div>
+                );
+              })()}
             </div>
           </div>
 

@@ -974,6 +974,15 @@ function BeginnerConfidenceCard({
       (grossSellPct >= 35 && isSellDominant && nbar != null && nbar <= 0.70)
     );
 
+    const top1NetBuyVol = netAccList.length > 0 ? Math.max(0, getBrokerNetQty(netAccList[0])) : 0;
+    const top1NetSellVol = netDistList.length > 0 ? Math.abs(Math.min(0, getBrokerNetQty(netDistList[0]))) : 0;
+    const isTop1WhaleAbsorption = Boolean(
+      !cardOrderFlowVeto.isVetoed &&
+      top1NetBuyVol > 0 &&
+      top1NetBuyVol >= top1NetSellVol * 1.25 &&
+      accumulationPressurePct >= 54
+    );
+
     const isStrongAccumulation = Boolean(
       !isDistributionOrTrap && !isPhaseDistributionFlag && (
         accumulationPressurePct >= 62 ||
@@ -988,8 +997,9 @@ function BeginnerConfidenceCard({
       (grossSellPct >= 42 && grossSellPct > grossBuyPct * 1.3 && nbar != null && nbar <= 0.8)
     );
 
+    const edgeDisp = realBrokerAnalysis?.adStrength ? ` • Net Edge ${realBrokerAnalysis.adRatio >= 0 ? '+' : ''}${realBrokerAnalysis.adStrength}` : '';
     const flowBasisLabel = hasNetFlowGauge
-      ? `Net Top-5 flow: ${accumulationPressurePct}% accumulation vs ${100 - accumulationPressurePct}% distribution`
+      ? `Top-5 Net Balance: ${accumulationPressurePct}% Buy / ${100 - accumulationPressurePct}% Sell${edgeDisp} (Top-3 Conc: ${grossBuyPct.toFixed(1)}% Buy vs ${grossSellPct.toFixed(1)}% Sell)`
       : `Top 3 broker concentration: ${grossBuyPct.toFixed(1)}% buy vs ${grossSellPct.toFixed(1)}% sell`;
 
     if (isStrongDistribution) {
@@ -1010,10 +1020,20 @@ function BeginnerConfidenceCard({
       check2Border = 'rgba(245, 158, 11, 0.30)';
     } else if (isStrongAccumulation) {
       check2Badge = '🟢 Big Players Accumulating';
-      check2Desc = `${cohortLabel} absorbed ${grossBuyPct.toFixed(1)}% of buy volume vs ${grossSellPct.toFixed(1)}% sell concentration${whaleVwap ? ` at Big Broker VWAP of Rs. ${whaleVwap}` : ''}.`;
+      check2Desc = `${cohortLabel} absorbed ${grossBuyPct.toFixed(1)}% of buy volume vs ${grossSellPct.toFixed(1)}% sell concentration${whaleVwap ? ` at Big Broker VWAP of Rs. ${whaleVwap}` : ''}. (${flowBasisLabel})`;
       check2Color = '#10b981';
       check2Bg = 'rgba(16, 185, 129, 0.08)';
       check2Border = 'rgba(16, 185, 129, 0.25)';
+    } else if (isTop1WhaleAbsorption) {
+      const leadBuyer = netAccList[0];
+      const leadSeller = netDistList[0];
+      const lbId = leadBuyer?.broker || leadBuyer?.brokerId || leadBuyer?.id || '?';
+      const lsId = leadSeller?.broker || leadSeller?.brokerId || leadSeller?.id || '?';
+      check2Badge = `🔵 Whale Absorption (${accumulationPressurePct}% Buy Bal)`;
+      check2Desc = `Lead buyer #${lbId} (+${Math.round(top1NetBuyVol).toLocaleString()} sh) absorbed ${(top1NetBuyVol / Math.max(1, top1NetSellVol)).toFixed(1)}x lead seller #${lsId} (-${Math.round(top1NetSellVol).toLocaleString()} sh). ${flowBasisLabel}.`;
+      check2Color = '#38bdf8';
+      check2Bg = 'rgba(56, 189, 248, 0.09)';
+      check2Border = 'rgba(56, 189, 248, 0.30)';
     } else {
       check2Badge = '⚖️ Balanced Two-Way Rotation';
       check2Desc = `${flowBasisLabel}. Two-way inventory rotation without directional cornering.`;
@@ -6549,7 +6569,7 @@ export default function StockDetailModal({
           const currentLtp = Number(d?.ltp || 0);
           const diffFromVwap = (liveWhaleVwap > 0 && currentLtp > 0) ? +(((currentLtp - liveWhaleVwap) / liveWhaleVwap) * 100).toFixed(1) : 0;
           const liveBcr3Buy = Number(pure1DBa?.bcr3BuyPct ?? liveBc?.bcr3BuyPct ?? 0);
-          const liveBcr3Sell = Number(pure1DBa?.bcr3SellPct ?? liveBc?.bcr3SellPct ?? liveBc?.scr3SellPct ?? 0);
+          const liveBcr3Sell = Number(pure1DBa?.scr3SellPct ?? pure1DBa?.bcr3SellPct ?? liveBc?.scr3SellPct ?? liveBc?.bcr3SellPct ?? 0);
 
           // Order Flow Veto & Whale Dumping Radar
           const orderFlowVeto = evaluateOrderFlowVeto(pure1DBa || {
@@ -6560,16 +6580,29 @@ export default function StockDetailModal({
             topSellers: liveDists
           }, d);
 
+          const topAccum = liveAccums[0] || null;
+          const topAccumNetShares = topAccum ? Math.max(0, Number(topAccum.netQty !== undefined ? topAccum.netQty : ((topAccum.buyQty || topAccum.volume || 0) - (topAccum.sellQty || 0)))) : 0;
           const topDist = liveDists[0] || null;
           const topDistNetShares = topDist ? Math.abs(Number(topDist.netQty !== undefined ? topDist.netQty : ((topDist.sellQty || topDist.volume || 0) - (topDist.buyQty || 0)))) : 0;
           // Clamp displayed share to [0, 100%]
           const topDistShareOfVol = sessionTradedVol > 0 ? Math.min(100, Math.max(0, +((topDistNetShares / sessionTradedVol) * 100).toFixed(1))) : 0;
+          const isSellerAbsorbedByWhale = Boolean(
+            !orderFlowVeto.isVetoed &&
+            topAccumNetShares > 0 &&
+            topAccumNetShares >= topDistNetShares * 1.1 &&
+            (liveBuyPct == null || liveBuyPct >= 52)
+          );
 
-          // Never fire real-time "Active Dumping Right Now" vetoes when cross-session or synthetic
+          // Never fire real-time "Active Dumping Right Now" vetoes when cross-session, synthetic, or absorbed by a larger institutional buyer
           const isRealTimeEligible = !isCrossSessionPure1D && !isSyntheticOrderFlow;
-          const isWhaleDump = isRealTimeEligible && (orderFlowVeto.isVetoed || topDistShareOfVol >= 15.0 || (liveBcr3Sell >= 45 && liveBcr3Sell > liveBcr3Buy + 10));
-          const isLiveDist = isRealTimeEligible && !isWhaleDump && ((liveSellPct != null && liveSellPct >= 55) || (pure1DBa?.adSignal === 'Distribution') || (liveBcr3Sell > liveBcr3Buy + 5));
-          const isLiveAccum = isRealTimeEligible && !isWhaleDump && !isLiveDist && ((liveBuyPct != null && liveBuyPct >= 55) || (pure1DBa?.adSignal === 'Accumulation') || (liveBcr3Buy > liveBcr3Sell + 5));
+          const isWhaleDump = isRealTimeEligible && !isSellerAbsorbedByWhale && (
+            orderFlowVeto.isVetoed ||
+            (topDistShareOfVol >= 15.0 && topDistNetShares > topAccumNetShares) ||
+            (liveBcr3Sell >= 45 && liveBcr3Sell > liveBcr3Buy + 10)
+          );
+          const isWhaleAbsorption = isRealTimeEligible && !isWhaleDump && isSellerAbsorbedByWhale && topDistShareOfVol >= 15.0;
+          const isLiveDist = isRealTimeEligible && !isWhaleDump && !isWhaleAbsorption && ((liveSellPct != null && liveSellPct >= 55) || (pure1DBa?.adSignal === 'Distribution') || (liveBcr3Sell > liveBcr3Buy + 5));
+          const isLiveAccum = isRealTimeEligible && !isWhaleDump && !isLiveDist && (isWhaleAbsorption || (liveBuyPct != null && liveBuyPct >= 55) || (pure1DBa?.adSignal === 'Accumulation') || (liveBcr3Buy > liveBcr3Sell + 5));
 
           // Order Book (Level 2) Metrics
           const bookBuyQty = Number(marketDepth?.totalBuyQty || 0);
@@ -6672,6 +6705,24 @@ export default function StockDetailModal({
               glow: '0 4px 22px rgba(244, 63, 94, 0.25)',
               reason: `Active selling pressure outweighs buying (${liveSellPct != null ? `${liveSellPct}% sell flow vs ${liveBuyPct}% buy flow` : `top 3 sell concentration ${liveBcr3Sell}%`}). Top distributing brokers (${liveDists.slice(0, 2).map(s => '#' + (s.broker || s.brokerId)).join(', ') || 'Major Sellers'}) are liquidating inventory into the market. Downward momentum is prevalent.`,
               tacticalTip: `Avoid fresh long positions. Wait for institutional selling volume to subside and an authentic consolidation base to form.`
+            };
+          } else if (isWhaleAbsorption) {
+            const buyId = topAccum?.broker || topAccum?.brokerId || topAccum?.id || '?';
+            const buyName = topAccum?.brokerName || topAccum?.name || getBrokerName(buyId);
+            const sellId = topDist?.broker || topDist?.brokerId || topDist?.id || '?';
+            const sellName = topDist?.brokerName || topDist?.name || getBrokerName(sellId);
+            investVerdict = {
+              badge: '🔵 Whale Absorption (NOT Dumping)',
+              badgeBg: 'rgba(56, 189, 248, 0.16)',
+              badgeColor: '#38bdf8',
+              badgeBorder: 'rgba(56, 189, 248, 0.42)',
+              cardBg: 'linear-gradient(135deg, rgba(12, 74, 110, 0.42), rgba(15, 23, 42, 0.94))',
+              cardBorder: 'rgba(56, 189, 248, 0.45)',
+              verdictTitle: 'INSTITUTIONAL ABSORPTION — BIG BUYER SOAKING UP SUPPLY',
+              verdictColor: '#7dd3fc',
+              glow: '0 4px 22px rgba(56, 189, 248, 0.28)',
+              reason: `Large seller #${sellId} (${sellName}: -${topDistNetShares.toLocaleString()} sh, ${topDistShareOfVol}% of vol) is being absorbed by larger buyer #${buyId} (${buyName}: +${topAccumNetShares.toLocaleString()} sh, ${(topAccumNetShares / Math.max(1, topDistNetShares)).toFixed(1)}x larger). Top-5 Net Balance: ${liveBuyPct ?? 50}% Buy / ${liveSellPct ?? 50}% Sell (Top-3 Conc: ${liveBcr3Buy}% Buy vs ${liveBcr3Sell}% Sell).`,
+              tacticalTip: `Not a dumping trap — monitor Whale VWAP support (Rs. ${liveWhaleVwap.toFixed(1)}). Enter only on dips near VWAP if seller #${sellId} eases off.`
             };
           } else if (isLiveAccum) {
             if (diffFromVwap <= 2.5 && diffFromVwap >= -3.0) {
