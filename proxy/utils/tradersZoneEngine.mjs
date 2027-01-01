@@ -1399,12 +1399,24 @@ export function queryPlayersChoices(db, opts = {}) {
   }
 
   const cs = computeCrossSectionalAnalytics(db);
+  const fundMap = new Map();
+  try {
+    const fRows = db.prepare(`SELECT symbol, eps_ttm, book_value_per_share, roe_pct, npl_pct, car_pct FROM scrip_fundamentals`).all();
+    for (const r of fRows) fundMap.set(String(r.symbol).toUpperCase(), r);
+  } catch (_) {}
+  const includeLossMakers = Boolean(opts.includeLossMakers);
   const choices = [];
 
   for (const [sym, brokers] of bySym.entries()) {
     const csEntry = cs.bySymbol[sym];
     if (!csEntry || !isPureNepseEquity({ symbol: sym, sector: csEntry.sector })) continue;
     if ((csEntry.avgTurnover20 || 0) < minAvgTurnover && (csEntry.turnover || 0) < minAvgTurnover) continue;
+    const fund = fundMap.get(sym) || null;
+    const epsVal = fund?.eps_ttm != null && Number.isFinite(Number(fund.eps_ttm)) ? Number(fund.eps_ttm) : null;
+    const nplVal = fund?.npl_pct != null && Number.isFinite(Number(fund.npl_pct)) ? Number(fund.npl_pct) : null;
+    const carVal = fund?.car_pct != null && Number.isFinite(Number(fund.car_pct)) ? Number(fund.car_pct) : null;
+    // Hard solvency gate: exclude verified loss-making scrips from Players Choices
+    if (!includeLossMakers && epsVal !== null && epsVal < 0) continue;
 
     const extBuyTotal = brokers.reduce((s, b) => s + Math.max(0, b.buy_vol - b.cross_vol), 0);
     const extSellTotal = brokers.reduce((s, b) => s + Math.max(0, b.sell_vol - b.cross_vol), 0);
@@ -1456,12 +1468,18 @@ export function queryPlayersChoices(db, opts = {}) {
     if (nbar < 1.1 || bcr3BuyPct < 22 || lead.buyDays < Math.min(2, sessionDates.length)) continue;
 
     const corneringRisk = bcr3BuyPct >= 60 ? 'HIGH_CORNERING_RISK' : (bcr3BuyPct >= 48 ? 'MODERATE_CONCENTRATION' : 'HEALTHY_INSTITUTIONAL');
-    const playerScore = Math.min(99, Math.round(
+    const nplPenalty = nplVal !== null && nplVal > 5.0 ? -12 : 0;
+    const lowEpsPenalty = epsVal !== null && epsVal < 5 ? -6 : 0;
+    const strongFundBonus = epsVal !== null && epsVal >= 20 && (nplVal === null || nplVal <= 4.5) ? 6 : 0;
+    const playerScore = Math.max(10, Math.min(99, Math.round(
       Math.min(35, bcr3BuyPct * 0.6) +
       Math.min(25, (nbar - 0.8) * 18) +
       Math.min(25, persistencePct * 0.25) +
-      (ltpVsVwapPct != null && ltpVsVwapPct >= -3 && ltpVsVwapPct <= 5 ? 14 : 4)
-    ));
+      (ltpVsVwapPct != null && ltpVsVwapPct >= -3 && ltpVsVwapPct <= 5 ? 14 : 4) +
+      nplPenalty +
+      lowEpsPenalty +
+      strongFundBonus
+    )));
 
     choices.push({
       symbol: sym,
@@ -1470,6 +1488,10 @@ export function queryPlayersChoices(db, opts = {}) {
       pChange: csEntry.pChange,
       avgTurnover20: csEntry.avgTurnover20,
       rsRating: csEntry.rsRating,
+      eps: epsVal,
+      npl: nplVal,
+      car: carVal,
+      nplWarning: nplVal !== null && nplVal > 5.0,
       leadBrokerId: lead.brokerId,
       leadBrokerName: lead.brokerName,
       leadNetAmt: Math.round(lead.netAmt),

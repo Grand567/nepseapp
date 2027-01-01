@@ -2007,16 +2007,22 @@ export function PrimePickService({ stocks = [], onSelectStock }: { stocks?: any[
         }
       }
 
-      // Fundamental health check
-      const eps = Number(s.eps || 0);
-      if (s.eps !== undefined && eps < 0) {
+      // Fundamental health check (strictly block verified loss-makers and NRB dividend-freeze NPL breaches)
+      const hasEps = s.eps !== undefined && s.eps !== null && s.eps !== '' && Number.isFinite(Number(s.eps));
+      const eps = hasEps ? Number(s.eps) : 0;
+      if (hasEps && eps <= 0) {
+        return false;
+      }
+      const npl = s.npl != null && s.npl !== '' && Number.isFinite(Number(s.npl)) ? Number(s.npl) : null;
+      if (npl !== null && npl > 5.0) {
         return false;
       }
 
       return true;
     });
 
-    const finalPool = validCandidates.length > 0 ? validCandidates : candidates;
+    // Do NOT silently fall back to dumped / loss-making stocks when none pass quality gates
+    const finalPool = validCandidates;
 
     const scored = finalPool.map(s => {
       const pCh = Number(s.pChange || 0);

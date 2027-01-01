@@ -161,7 +161,7 @@ export function MultibaggerHunterService({ stocks: rawStocks = [], indices, onSe
         <div className={`flex items-center gap-2 p-3 rounded-md border ${getSeasonBannerStyles()}`}>
           <Target className="w-5 h-5 shrink-0" />
           <div className="text-sm">
-            <span className="font-semibold">📅 Current Season:</span> {season.phase} | 
+            <span className="font-semibold">Current Season:</span> {season.phase} | 
             <span className="ml-2 font-semibold">Win Rate:</span> {typeof season.historicalWinRate === 'number' ? `${season.historicalWinRate}%` : String(season.historicalWinRate || '—')} | 
             <span className="ml-2 font-semibold">Bias:</span> <span className="capitalize">{season.bias}</span>
           </div>
@@ -172,7 +172,7 @@ export function MultibaggerHunterService({ stocks: rawStocks = [], indices, onSe
       {hasEstimated && (
         <div className="flex items-center gap-2 bg-amber-900/20 border border-amber-700/30 text-amber-300 text-xs p-2 rounded">
           <AlertTriangle className="w-4 h-4 shrink-0" />
-          <p>⚠️ Some gate scores use estimated data (marked *). Open Entry/Exit Analyzer for verified real-time signals.</p>
+          <p>Some gate scores use estimated data (marked *). Open Entry/Exit Analyzer for verified real-time signals.</p>
         </div>
       )}
 

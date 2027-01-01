@@ -578,7 +578,7 @@ export function Master100ProfitWorkstation({
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <h1 style={{ margin: 0, fontSize: 19, fontWeight: 800, color: '#fff', letterSpacing: '-0.02em' }}>
-                  Unified Master Guide: 100% Profit Engine
+                  Master Quantitative Alpha Engine
                 </h1>
                 <span style={{
                   fontSize: 12,
@@ -668,11 +668,13 @@ export function Master100ProfitWorkstation({
             justifyContent: 'space-between',
             alignItems: 'center'
           }}>
-            <span style={{ color: '#94a3b8' }}>📅 10-Yr Seasonality:</span>
+            <span style={{ color: '#94a3b8' }}>10-Yr Seasonality:</span>
             <span style={{ fontWeight: 800, color: auditReport.macroGate.seasonPassed ? '#34d399' : '#f59e0b' }}>
               {auditReport.macroGate.season?.phase || 'Current Cycle'} ({(() => {
-                const rawHwr = String(auditReport.macroGate.season?.historicalWinRate || '65% Win Rate');
-                return rawHwr.includes('Win Rate') ? rawHwr : (rawHwr.includes('%') ? `${rawHwr} Win Rate` : `${rawHwr}% Win Rate`);
+                const rawHwr = String(auditReport.macroGate.season?.historicalWinRate || '65%');
+                const cleanHwr = rawHwr.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s*Win Rate\s*/gi, '').trim();
+                const noteMatch = rawHwr.match(/\(([^)]+)\)/);
+                return `${cleanHwr.includes('%') ? cleanHwr : `${cleanHwr}%`} WR${noteMatch ? ` · ${noteMatch[1]}` : ''}`;
               })()})
             </span>
           </div>
@@ -686,7 +688,7 @@ export function Master100ProfitWorkstation({
             justifyContent: 'space-between',
             alignItems: 'center'
           }}>
-            <span style={{ color: '#94a3b8' }}>🛡️ Market Breadth Gate:</span>
+            <span style={{ color: '#94a3b8' }}>Market Breadth Gate:</span>
             <span style={{ fontWeight: 800, color: auditReport.macroGate.breadthPassed ? '#34d399' : '#ef4444' }}>
               {auditReport.macroGate.breadthPassed ? 'Normal Breadth (Safe to Swing)' : 'Cash Defense (Breadth < 40%)'}
             </span>
@@ -703,13 +705,13 @@ export function Master100ProfitWorkstation({
         borderBottom: '1px solid rgba(255,255,255,0.08)'
       }}>
         {[
-          { id: 'alpha_desk', label: '⚡ 5-Step Alpha Command Desk', icon: Zap },
-          { id: 'blueprint', label: '👑 Crowned Prime Pick', icon: Crown },
-          { id: 'matrix', label: '🎯 6-Point Matrix Audit', icon: ShieldCheck },
-          { id: 'leaderboard', label: '🔍 8-Gate Screener Leaderboard', icon: Filter },
-          { id: 'exits', label: '📈 4-Tier Trailing Exit', icon: TrendingUp },
-          { id: 'simulator', label: '💰 20-Trade Compound Math', icon: Calculator },
-          { id: 'telegram', label: '🔔 Phone Alerts (Discord 100% Free / Telegram)', icon: Bell }
+          { id: 'alpha_desk', label: '5-Step Alpha Desk', icon: Zap },
+          { id: 'blueprint', label: 'Prime Pick', icon: Crown },
+          { id: 'matrix', label: '6-Point Matrix Audit', icon: ShieldCheck },
+          { id: 'leaderboard', label: '8-Gate Leaderboard', icon: Filter },
+          { id: 'exits', label: '4-Tier Trailing Exit', icon: TrendingUp },
+          { id: 'simulator', label: '20-Trade Compound Math', icon: Calculator },
+          { id: 'telegram', label: 'Phone Alerts', icon: Bell }
         ].map(t => {
           const isActive = activeViewTab === t.id;
           const Icon = t.icon;
@@ -1269,7 +1271,7 @@ export function Master100ProfitWorkstation({
             }}>
               <ShieldAlert style={{ width: 48, height: 48, color: '#ef4444' }} />
               <h2 style={{ margin: 0, fontSize: 20, fontWeight: 900, color: '#fff' }}>
-                🛡️ Capital Defense Mode Active (Zero Buy Orders)
+                Capital Defense Mode Active (Zero Buy Orders)
               </h2>
               <p style={{ margin: 0, fontSize: 13, color: '#cbd5e1', maxWidth: 620, lineHeight: 1.6 }}>
                 Market breadth is currently hostile or zero scrips safely passed all 6 matrix gates. In NEPSE, <b>80% of net profitability comes from not buying during market corrections</b>. Hold 70&ndash;80% cash. No new swing positions should be initiated today.

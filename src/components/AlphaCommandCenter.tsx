@@ -441,21 +441,21 @@ export function AlphaCommandCenter({
           fontSize: 12
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-            <span style={{ color: '#94a3b8', fontWeight: 700 }}>📍 Step 1 Leading Sectors Today:</span>
+            <span style={{ color: '#94a3b8', fontWeight: 700 }}>Step 1 RS Leaders (10D):</span>
             {mc.topSectors.map((sec: any, idx: number) => (
               <span
                 key={sec.sector}
                 style={{
-                  background: 'rgba(16, 185, 129, 0.15)',
-                  border: '1px solid rgba(16, 185, 129, 0.35)',
-                  color: '#34d399',
+                  background: sec.avgRet10D >= 0 ? 'rgba(16, 185, 129, 0.15)' : 'rgba(245, 158, 11, 0.14)',
+                  border: sec.avgRet10D >= 0 ? '1px solid rgba(16, 185, 129, 0.35)' : '1px solid rgba(245, 158, 11, 0.35)',
+                  color: sec.avgRet10D >= 0 ? '#34d399' : '#fbbf24',
                   padding: '2px 8px',
                   borderRadius: 6,
                   fontWeight: 800,
                   fontSize: 11.5
                 }}
               >
-                #{idx + 1} {sec.sector} ({sec.avgPChange >= 0 ? '+' : ''}{sec.avgPChange}%)
+                #{idx + 1} {sec.sector} ({sec.avgRet10D >= 0 ? '+' : ''}{sec.avgRet10D}% 10D)
               </span>
             ))}
           </div>
@@ -484,7 +484,7 @@ export function AlphaCommandCenter({
           <ShieldAlert size={22} color="#fbbf24" style={{ flexShrink: 0, marginTop: 2 }} />
           <div style={{ width: '100%' }}>
             <div style={{ fontSize: 14, fontWeight: 900, color: '#fbbf24' }}>
-              🛡️ 100% CAPITAL PRESERVATION ACTIVE — 0 STOCKS PASS ALL 5 STAGES RIGHT NOW
+              CAPITAL PRESERVATION ACTIVE — 0 STOCKS PASS ALL 5 STAGES RIGHT NOW
             </div>
             <div style={{ fontSize: 12, color: '#cbd5e1', marginTop: 4, lineHeight: 1.5 }}>
               Our strict AND-gate requires all 5 institutional stages to pass simultaneously. Sitting in cash during choppy sessions prevents drawdowns. Below is the highest-scoring <strong>Radar Runner-Up</strong> so you can monitor which gate is awaiting confirmation. You can also search ANY stock above to test its 5-gate score.
