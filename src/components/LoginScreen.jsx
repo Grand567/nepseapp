@@ -188,6 +188,26 @@ export default function LoginScreen({ onLogin }) {
             </button>
           </form>
 
+          {configured && (
+            <>
+              <div style={{ display:'flex', alignItems:'center', gap:10, margin:'16px 0 12px' }}>
+                <div style={{ flex:1, height:1, background:'var(--border)' }} />
+                <span style={{ fontSize:11, color:'var(--text-muted)', fontWeight:600 }}>OR</span>
+                <div style={{ flex:1, height:1, background:'var(--border)' }} />
+              </div>
+              <button
+                id="btn-signin-google-alt"
+                type="button"
+                onClick={handleGoogle}
+                disabled={!!loading}
+                style={{ width:'100%', padding:'11px 16px', borderRadius:'var(--radius-md)', border:'1px solid var(--border)', background:'rgba(255,255,255,0.06)', color:'var(--text-primary)', display:'flex', alignItems:'center', justifyContent:'center', gap:10, cursor:loading?'not-allowed':'pointer', fontSize:13, fontWeight:600 }}
+              >
+                {loading==='google' ? <Loader2 style={{ width:16, height:16 }} className="animate-spin" /> : <Chrome style={{ width:16, height:16, color:'#EA4335' }} />}
+                Continue with Google
+              </button>
+            </>
+          )}
+
           <p style={{ fontSize:12, color:'var(--text-muted)', textAlign:'center', marginTop:20 }}>
             Don't have an account?{' '}
             <button onClick={() => { setView('register'); clearErr(); }} style={{ background:'none', border:'none', cursor:'pointer', color:'var(--primary-light)', fontWeight:700, fontSize:12, padding:0 }}>Register</button>
@@ -269,42 +289,40 @@ export default function LoginScreen({ onLogin }) {
           </div>
         )}
 
-        {/* Google Sign In */}
+        {/* Google Sign In (Web + Native Android via Capacitor Firebase Auth) */}
+        <button
+          id="btn-google-login"
+          onClick={handleGoogle}
+          disabled={!!loading || !configured}
+          style={{ width:'100%', padding:'13px 16px', borderRadius:'var(--radius-md)', border:'1px solid var(--border)', background: loading==='google' ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.06)', color: configured ? 'var(--text-primary)' : 'var(--text-muted)', display:'flex', alignItems:'center', justifyContent:'center', gap:10, cursor: loading||!configured ? 'not-allowed' : 'pointer', fontSize:14, fontWeight:600, marginBottom:10, transition:'all 0.2s', opacity: !configured ? 0.4 : 1 }}
+          onMouseEnter={e => { if (configured && !loading) e.currentTarget.style.background='rgba(255,255,255,0.1)'; }}
+          onMouseLeave={e => { e.currentTarget.style.background=loading==='google'?'rgba(255,255,255,0.05)':'rgba(255,255,255,0.06)'; }}
+        >
+          {loading==='google' ? <Loader2 style={{ width:18, height:18 }} className="animate-spin" /> : <Chrome style={{ width:18, height:18, color:'#EA4335' }} />}
+          Continue with Google
+        </button>
+
+        {/* Facebook Sign In (Web only) */}
         {!Capacitor.isNativePlatform() && (
-          <>
-            <button
-              id="btn-google-login"
-              onClick={handleGoogle}
-              disabled={!!loading || !configured}
-              style={{ width:'100%', padding:'13px 16px', borderRadius:'var(--radius-md)', border:'1px solid var(--border)', background: loading==='google' ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.06)', color: configured ? 'var(--text-primary)' : 'var(--text-muted)', display:'flex', alignItems:'center', justifyContent:'center', gap:10, cursor: loading||!configured ? 'not-allowed' : 'pointer', fontSize:14, fontWeight:600, marginBottom:10, transition:'all 0.2s', opacity: !configured ? 0.4 : 1 }}
-              onMouseEnter={e => { if (configured && !loading) e.currentTarget.style.background='rgba(255,255,255,0.1)'; }}
-              onMouseLeave={e => { e.currentTarget.style.background=loading==='google'?'rgba(255,255,255,0.05)':'rgba(255,255,255,0.06)'; }}
-            >
-              {loading==='google' ? <Loader2 style={{ width:18, height:18 }} className="animate-spin" /> : <Chrome style={{ width:18, height:18, color:'#EA4335' }} />}
-              Continue with Google
-            </button>
-
-            {/* Facebook Sign In */}
-            <button
-              id="btn-facebook-login"
-              onClick={handleFacebook}
-              disabled={!!loading || !configured}
-              style={{ width:'100%', padding:'13px 16px', borderRadius:'var(--radius-md)', border:'1px solid var(--border)', background: loading==='facebook' ? 'rgba(24,119,242,0.1)' : 'rgba(24,119,242,0.07)', color: configured ? '#74a8fb' : 'var(--text-muted)', display:'flex', alignItems:'center', justifyContent:'center', gap:10, cursor: loading||!configured ? 'not-allowed' : 'pointer', fontSize:14, fontWeight:600, marginBottom:18, transition:'all 0.2s', opacity: !configured ? 0.4 : 1 }}
-              onMouseEnter={e => { if (configured && !loading) e.currentTarget.style.background='rgba(24,119,242,0.14)'; }}
-              onMouseLeave={e => { e.currentTarget.style.background=loading==='facebook'?'rgba(24,119,242,0.1)':'rgba(24,119,242,0.07)'; }}
-            >
-              {loading==='facebook' ? <Loader2 style={{ width:18, height:18 }} className="animate-spin" /> : <FacebookIcon size={18} />}
-              Continue with Facebook
-            </button>
-
-            {/* Divider */}
-            <div style={{ display:'flex', alignItems:'center', gap:10, marginBottom:14 }}>
-              <div style={{ flex:1, height:1, background:'var(--border)' }} />
-              <span style={{ fontSize: 12, color:'var(--text-muted)', fontWeight:600 }}>OR</span>
-              <div style={{ flex:1, height:1, background:'var(--border)' }} />
-            </div>
-          </>
+          <button
+            id="btn-facebook-login"
+            onClick={handleFacebook}
+            disabled={!!loading || !configured}
+            style={{ width:'100%', padding:'13px 16px', borderRadius:'var(--radius-md)', border:'1px solid var(--border)', background: loading==='facebook' ? 'rgba(24,119,242,0.1)' : 'rgba(24,119,242,0.07)', color: configured ? '#74a8fb' : 'var(--text-muted)', display:'flex', alignItems:'center', justifyContent:'center', gap:10, cursor: loading||!configured ? 'not-allowed' : 'pointer', fontSize:14, fontWeight:600, marginBottom:18, transition:'all 0.2s', opacity: !configured ? 0.4 : 1 }}
+            onMouseEnter={e => { if (configured && !loading) e.currentTarget.style.background='rgba(24,119,242,0.14)'; }}
+            onMouseLeave={e => { e.currentTarget.style.background=loading==='facebook'?'rgba(24,119,242,0.1)':'rgba(24,119,242,0.07)'; }}
+          >
+            {loading==='facebook' ? <Loader2 style={{ width:18, height:18 }} className="animate-spin" /> : <FacebookIcon size={18} />}
+            Continue with Facebook
+          </button>
         )}
+
+        {/* Divider */}
+        <div style={{ display:'flex', alignItems:'center', gap:10, marginTop: Capacitor.isNativePlatform() ? 8 : 0, marginBottom:14 }}>
+          <div style={{ flex:1, height:1, background:'var(--border)' }} />
+          <span style={{ fontSize: 12, color:'var(--text-muted)', fontWeight:600 }}>OR</span>
+          <div style={{ flex:1, height:1, background:'var(--border)' }} />
+        </div>
 
         {/* Email sign-in */}
         <button
@@ -363,9 +381,13 @@ export default function LoginScreen({ onLogin }) {
 
 function getFriendlyError(err) {
   const code = err?.code || '';
-  if (code === 'auth/popup-closed-by-user') return 'Sign-in popup was closed. Please try again.';
-  if (code === 'auth/network-request-failed') return 'Network error. Check your internet connection.';
+  const msg = String(err?.message || '');
+  if (code === 'auth/popup-closed-by-user' || /cancel|12501|dismiss/i.test(msg)) return 'Sign-in was cancelled. Please try again.';
+  if (code === 'auth/network-request-failed' || /network error/i.test(msg)) return 'Network error. Check your internet connection.';
   if (code === 'auth/account-exists-with-different-credential') return 'An account with this email already exists with a different sign-in method.';
   if (code === 'auth/invalid-api-key' || code === 'auth/app-not-initialized') return 'Firebase is not yet configured. Please use Email or Guest login instead.';
-  return err?.message || 'Sign-in failed. Please try again.';
+  if (/developer_error|code:\s*10|\b28444\b|sha-?1|credential manager.*no credential/i.test(msg)) {
+    return 'Google Sign-In is not yet authorized for this Android APK fingerprint. Please add the release SHA-1 in Firebase Console or sign in with Email.';
+  }
+  return msg || 'Sign-in failed. Please try again.';
 }

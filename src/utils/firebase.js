@@ -5,7 +5,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { initializeApp, getApps } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, FacebookAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut as firebaseSignOut, onAuthStateChanged } from 'firebase/auth';
+import { getAuth, GoogleAuthProvider, FacebookAuthProvider, signInWithCredential, signInWithPopup, signInWithRedirect, getRedirectResult, signOut as firebaseSignOut, onAuthStateChanged } from 'firebase/auth';
 import { getFirestore, doc, setDoc, getDoc } from 'firebase/firestore';
 import { Capacitor } from '@capacitor/core';
 import { clearSensitiveStorageOnSignOut } from './profileVaultStorage.js';
@@ -255,13 +255,106 @@ const notifyLocalAuth = (user) => {
 
 // ─── Sign In with Google (Firebase) ──────────────────────────────────────────
 
+const exchangeNativeFirebaseTokenForSync = async ({ idToken, email, name, uid, photoURL }) => {
+  if (!idToken || !email) return null;
+  const emailKey = String(email).trim().toLowerCase();
+  const res = await callSyncProxy('/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      app: 'nepse',
+      email: emailKey,
+      name: name || '',
+      firebaseIdToken: idToken,
+    }),
+  }, 75000);
+  if (!res || !res.ok) return null;
+  const json = await res.json();
+  if (json?.success && json.token) {
+    setSyncSessionToken(json.token);
+    const effectiveUid = uid || `fb_${emailKey.replace(/[^a-z0-9]/g, '_')}`;
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.setItem(`nepse_hub_${effectiveUid}_last_sync`, json.updatedAt || new Date().toISOString());
+      } catch (_) {}
+    }
+    if (json.data && typeof json.data === 'object' && Object.keys(json.data).length > 0) {
+      _cachedCloudData = json.data;
+      hydrateLocalDataFromCloud(effectiveUid, json.data);
+    }
+    return { ...json, effectiveUid, photoURL: photoURL || null };
+  }
+  return null;
+};
+
 export const signInWithGoogle = async () => {
+  if (Capacitor.isNativePlatform()) {
+    const { FirebaseAuthentication } = await import('@capacitor-firebase/authentication');
+    let nativeResult;
+    try {
+      nativeResult = await FirebaseAuthentication.signInWithGoogle({ useCredentialManager: true });
+    } catch (credErr) {
+      const msg = String(credErr?.message || credErr || '').toLowerCase();
+      // If user explicitly dismissed the account picker, do not re-prompt with legacy dialog.
+      if (msg.includes('cancel') || msg.includes('12501') || msg.includes('dismiss')) {
+        const cancelErr = new Error('Google Sign-In was cancelled.');
+        cancelErr.code = 'auth/popup-closed-by-user';
+        throw cancelErr;
+      }
+      // Fall back to legacy Play Services Google Sign-In on older Android devices / missing Credential Manager.
+      nativeResult = await FirebaseAuthentication.signInWithGoogle({ useCredentialManager: false });
+    }
+
+    const googleIdToken = nativeResult?.credential?.idToken || null;
+    const nativeUser = nativeResult?.user || null;
+
+    // 1. Mirror into Firebase JS Auth SDK so auth.currentUser, getCurrentAuthToken, and onAuthStateChanged work.
+    if (auth && googleIdToken) {
+      try {
+        const credential = GoogleAuthProvider.credential(googleIdToken);
+        const jsResult = await signInWithCredential(auth, credential);
+        if (jsResult?.user) {
+          await exchangeFirebaseTokenForSync(jsResult.user).catch(() => null);
+          return jsResult.user;
+        }
+      } catch (jsErr) {
+        console.warn('[Auth] JS signInWithCredential fallback to native Firebase ID token:', jsErr?.message);
+      }
+    }
+
+    // 2. Fallback: use the native Firebase ID token directly with /api/sync/login.
+    let firebaseIdToken = null;
+    try {
+      const tokRes = await FirebaseAuthentication.getIdToken();
+      firebaseIdToken = tokRes?.token || null;
+    } catch (_) {}
+
+    if (firebaseIdToken && nativeUser?.email) {
+      const syncRes = await exchangeNativeFirebaseTokenForSync({
+        idToken: firebaseIdToken,
+        email: nativeUser.email,
+        name: nativeUser.displayName || '',
+        uid: nativeUser.uid,
+        photoURL: nativeUser.photoUrl || null,
+      }).catch(() => null);
+
+      const sessionUser = {
+        uid: syncRes?.effectiveUid || nativeUser.uid,
+        email: nativeUser.email,
+        displayName: nativeUser.displayName || nativeUser.email.split('@')[0],
+        photoURL: nativeUser.photoUrl || null,
+        provider: 'google.com',
+        isLocal: false,
+      };
+      notifyLocalAuth(sessionUser);
+      return sessionUser;
+    }
+
+    throw new Error('Google Sign-In completed without a valid Firebase session token.');
+  }
+
   if (!auth || !googleProvider) throw new Error('Firebase not configured');
   try {
-    if (Capacitor.isNativePlatform()) {
-      await signInWithRedirect(auth, googleProvider);
-      return null;
-    }
     const result = await signInWithPopup(auth, googleProvider);
     if (result?.user) {
       await exchangeFirebaseTokenForSync(result.user).catch(() => null);
@@ -810,6 +903,12 @@ export const signInGuest = () => {
 
 export const signOut = async () => {
   const currentUid = getLocalSession()?.uid || _localUser?.uid || null;
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const { FirebaseAuthentication } = await import('@capacitor-firebase/authentication');
+      await FirebaseAuthentication.signOut();
+    } catch (_) {}
+  }
   if (isFirebaseConfigured && auth) {
     try { await firebaseSignOut(auth); } catch (_) {}
   }

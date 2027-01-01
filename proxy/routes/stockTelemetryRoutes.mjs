@@ -743,7 +743,7 @@ export function handleStockTelemetry(req, res) {
     const fundamentalTelemetry = {
       symbol: validSymbol,
       sector: String(quoteData?.sector ?? ledgerTelemetry?.sector ?? 'Commercial Banks'),
-      fiscalQuarter: String(rf.fiscal_quarter ?? rf.fiscalQuarter ?? 'Q4 2081/82'),
+      fiscalQuarter: String(rf.fiscal_quarter ?? rf.fiscalQuarter ?? 'Unknown'),
       verifiedPrice,
       metrics: {
         epsTtm,

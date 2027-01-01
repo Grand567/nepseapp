@@ -1,303 +1,316 @@
 /**
  * bulk_import_fundamentals.mjs
- * 
- * Scrapes fundamentals for all 390 traded symbols from MeroLagani
- * and upserts into scrip_fundamentals table.
- * 
- * Data fetched: EPS, Book Value (NWPS), sector, paid-up capital,
- * ROE, NPL%, CAR%, P/E (computed), promoter/public share %
- * 
- * Usage: node scripts/bulk_import_fundamentals.mjs
+ *
+ * Refreshes `scrip_fundamentals` and `scrip_quarterly_history` in
+ * `proxy/data/drabyashree_ledger.db` using the live MeroLagani + ShareSansar
+ * parsers from `proxy/utils/liveFundamentalsFetcher.mjs`.
+ *
+ * - Never fabricates or hardcodes a fiscal quarter (stores real parsed quarter or NULL).
+ * - Preserves existing promoter/public share %, float, unlock dates, and sector when absent.
+ * - Accepts negative EPS so loss-making stocks (e.g. SINDU) are flagged accurately.
+ * - Clears stale NPL%/CAR% when fiscal_quarter advances unless the new quarter supplies them.
+ * - Optionally enriches BFI/Microfinance (or all symbols with --deep) from ShareSansar
+ *   for NPL%, CAR%, and report release_date.
+ *
+ * Usage:
+ *   node scripts/bulk_import_fundamentals.mjs                     # refresh stale/all equities
+ *   node scripts/bulk_import_fundamentals.mjs --force             # force refresh all
+ *   node scripts/bulk_import_fundamentals.mjs --symbols=SINDU,NABIL
+ *   node scripts/bulk_import_fundamentals.mjs --skip-deep         # MeroLagani only (fastest)
+ *   node scripts/bulk_import_fundamentals.mjs --deep-all          # ShareSansar for all symbols
  */
 
-import Database from 'better-sqlite3';
-import https from 'https';
+import path from 'path';
+import { createRequire } from 'module';
+import { fileURLToPath } from 'url';
+import {
+  fetchLiveCompanyFundamentals,
+  fetchDeepCompanyQuarterlyReport,
+  evaluateFundamentalFreshness,
+  upsertQuarterlyHistoryRow,
+} from '../proxy/utils/liveFundamentalsFetcher.mjs';
 
-const DB_PATH = 'proxy/proxy/data/drabyashree_ledger.db';
-const CONCURRENCY = 4;        // parallel requests
-const DELAY_MS   = 800;       // ms between batches (polite crawl)
-const TIMEOUT_MS = 15_000;
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT = path.resolve(__dirname, '..');
+const require = createRequire(path.join(ROOT, 'proxy/package.json'));
+const Database = require('better-sqlite3');
 
-// ─── Sector mapping by symbol prefix / known mappings ──────────────────────
-const SECTOR_MAP = {
-  // Commercial Banks
-  ADBL:'Development Banks', ACLBSL:'Development Banks', ALBSL:'Development Banks', ANLB:'Development Banks',
-  GBIME:'Commercial Banks', NABIL:'Commercial Banks', NICA:'Commercial Banks', SANIMA:'Commercial Banks',
-  SBL:'Commercial Banks', NBL:'Commercial Banks', PCBL:'Commercial Banks', PRVU:'Commercial Banks',
-  SRBL:'Commercial Banks', EBL:'Commercial Banks', MBL:'Commercial Banks', NIMB:'Commercial Banks',
-  HBL:'Commercial Banks', BOK:'Commercial Banks', CZBIL:'Commercial Banks', CBL:'Commercial Banks',
-  KBL:'Commercial Banks', LBBL:'Commercial Banks', MEGA:'Commercial Banks', NMB:'Commercial Banks',
-  SCB:'Commercial Banks', SHINE:'Commercial Banks', SIC:'Commercial Banks', SPDBL:'Commercial Banks',
-  CCBL:'Commercial Banks', CTBN:'Commercial Banks',
-  // Finance
-  BFC:'Finance', CFCL:'Finance', GFCL:'Finance', GUFL:'Finance', ICFC:'Finance', JFL:'Finance',
-  MFIL:'Finance', MPFL:'Finance', NFIL:'Finance', PROFL:'Finance', SFCL:'Finance', SIFC:'Finance',
-  ULF:'Finance', FMDBL:'Finance',
-  // Insurance
-  ALICL:'Life Insurance', LICN:'Life Insurance', NLIC:'Life Insurance', PLINS:'Life Insurance',
-  RLINS:'Life Insurance', SLI:'Life Insurance', SLICL:'Life Insurance', UGCIL:'Life Insurance',
-  GLICL:'Non-Life Insurance', HGICL:'Non-Life Insurance', IGI:'Non-Life Insurance', NIC:'Non-Life Insurance',
-  NICL:'Non-Life Insurance', NIL:'Non-Life Insurance', PICL:'Non-Life Insurance', PRIC:'Non-Life Insurance',
-  RBCL:'Non-Life Insurance', SAIC:'Non-Life Insurance', SAPDBL:'Non-Life Insurance', SICL:'Non-Life Insurance',
-  SGIC:'Non-Life Insurance', SIC:'Non-Life Insurance', UAIL:'Non-Life Insurance',
-  // Hydro
-  AHPC:'Hydropower', AKJCL:'Hydropower', AKPL:'Hydropower', APHL:'Hydropower', API:'Hydropower',
-  BARUN:'Hydropower', BEDC:'Hydropower', BHCL:'Hydropower', BHDC:'Hydropower', BHPL:'Hydropower',
-  BJHL:'Hydropower', BNHC:'Hydropower', BPCL:'Hydropower', BUNGAL:'Hydropower', CHCL:'Hydropower',
-  CHL:'Hydropower', DHPL:'Hydropower', GHL:'Hydropower', GLH:'Hydropower', HDHPC:'Hydropower',
-  HURJA:'Hydropower', JOSHI:'Hydropower', KPCL:'Hydropower', MHNL:'Hydropower', MHL:'Hydropower',
-  MKJC:'Hydropower', MMKJL:'Hydropower', NHDL:'Hydropower', NHPC:'Hydropower', NLBBL:'Hydropower',
-  NWCL:'Hydropower', PMHPL:'Hydropower', PPCL:'Hydropower', RADHI:'Hydropower', RIDI:'Hydropower',
-  RHPC:'Hydropower', RURU:'Hydropower', SAHAS:'Hydropower', SPDL:'Hydropower', SSHL:'Hydropower',
-  TGRHPC:'Hydropower', TRHPC:'Hydropower', UMHL:'Hydropower', UMRH:'Hydropower', UNHPL:'Hydropower',
-  UPPER:'Hydropower', UPCL:'Hydropower',
-  // Microfinance
-  ASMBL:'Microfinance', AVYAN:'Microfinance', CBBL:'Microfinance', CCBL:'Microfinance',
-  DDBL:'Microfinance', FMDBL:'Microfinance', FOWAD:'Microfinance', GBLBS:'Microfinance',
-  GILB:'Microfinance', GMFBS:'Microfinance', JBBL:'Microfinance', KMCDB:'Microfinance',
-  LLBS:'Microfinance', MLBSL:'Microfinance', MSLB:'Microfinance', NADEP:'Microfinance',
-  NESDO:'Microfinance', NICLBSL:'Microfinance', NMBMF:'Microfinance', NMFBS:'Microfinance',
-  RSDC:'Microfinance', SKBBL:'Microfinance', SMATA:'Microfinance', SMFBS:'Microfinance',
-  SWBBL:'Microfinance', ULBSL:'Microfinance', USLB:'Microfinance', VLBS:'Microfinance',
-  WOMI:'Microfinance',
-};
+const DB_PATH = path.join(ROOT, 'proxy/data/drabyashree_ledger.db');
 
-// ─── fetch with timeout ─────────────────────────────────────────────────────
-function httpsGet(url, timeoutMs = TIMEOUT_MS) {
-  return new Promise((resolve, reject) => {
-    const req = https.get(url, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-        'Accept': 'text/html,application/json,*/*',
-        'Accept-Language': 'en-US,en;q=0.9',
-      }
-    }, res => {
-      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        return resolve(httpsGet(res.headers.location, timeoutMs));
-      }
-      let data = '';
-      res.setEncoding('utf8');
-      res.on('data', d => data += d);
-      res.on('end', () => resolve({ status: res.statusCode, body: data }));
-    });
-    req.setTimeout(timeoutMs, () => { req.destroy(); reject(new Error('TIMEOUT')); });
-    req.on('error', reject);
-  });
+const args = process.argv.slice(2);
+const FORCE = args.includes('--force');
+const SKIP_DEEP = args.includes('--skip-deep');
+const DEEP_ALL = args.includes('--deep-all');
+const CONCURRENCY = Math.max(1, Math.min(8, Number((args.find((a) => a.startsWith('--concurrency=')) || '').split('=')[1]) || 5));
+const DELAY_MS = Math.max(100, Number((args.find((a) => a.startsWith('--delay=')) || '').split('=')[1]) || 350);
+const symbolsArg = (args.find((a) => a.startsWith('--symbols=')) || '').split('=')[1] || '';
+const EXPLICIT_SYMBOLS = symbolsArg
+  ? symbolsArg.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean)
+  : null;
+
+function isBfiOrMfi(sector = '') {
+  return /bank|finance|microfinance|laghubitta|development/i.test(String(sector || ''));
 }
 
-// ─── Parse MeroLagani CompanyDetail page ───────────────────────────────────
-// Actual HTML structure from MeroLagani:
-//   <th style="...">EPS</th>
-//   <td class="">27.01<span ...>(FY:082-083, Q:4)</span></td>
-function parseMeroLagani(html, symbol) {
-  if (!html || html.length < 500) return null;
-
-  // Extract all <th>LABEL</th><td>VALUE...</td> pairs into a map
-  const kvMap = {};
-  const thTdPattern = /<th[^>]*>\s*([^<\n]{1,60}?)\s*<\/th>\s*<td[^>]*>\s*([\d.,\-]+)/gis;
-  let m;
-  while ((m = thTdPattern.exec(html)) !== null) {
-    const key = m[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
-    const val = parseFloat(m[2].replace(/,/g, ''));
-    if (!isNaN(val) && key.length < 50) {
-      kvMap[key] = val;
-    }
-  }
-
-  const get = (...keys) => {
-    for (const k of keys) {
-      for (const [mk, mv] of Object.entries(kvMap)) {
-        if (mk.includes(k.toLowerCase())) return mv;
-      }
-    }
-    return null;
-  };
-
-  const eps    = get('eps');
-  const bvps   = get('book value', 'nwps', 'net worth per share');
-  const roe    = get('roe', 'return on equity');
-  const npl    = get('npl', 'non-performing');
-  const car    = get('car', 'capital adequacy');
-  const pe     = get('p/e', 'pe ratio', 'price.*earning');
-
-  // Paid-up capital: often shown in crores on MeroLagani
-  let paidUp = get('paid up', 'paid-up capital', 'share capital');
-  // MeroLagani shows paid-up in full NPR (e.g., 27056997000)
-  // but sometimes in Crore — if < 10000, multiply
-  if (paidUp && paidUp < 10000) paidUp = paidUp * 10_000_000;
-
-  // Shares outstanding → derive public float (approx)
-  const sharesOutstanding = get('shares outstanding', 'total share');
-
-  // Promoter / public %  — these appear as plain text, not always in th/td
-  let promoterPct = get('promoter');
-  let publicPct   = get('public');
-  if (!promoterPct && !publicPct && sharesOutstanding) {
-    promoterPct = null; // can't derive without more data
-  }
-
-  // Sector — MeroLagani breadcrumb or sector field
-  const sectorM = html.match(/(?:Sector|Industry)[^<]*<\/th>\s*<td[^>]*>\s*([^<\n]{3,60}?)\s*(?:<|$)/i);
-  const sector = (sectorM ? sectorM[1].trim() : null) || SECTOR_MAP[symbol] || 'Others';
-
-  // Fiscal quarter from EPS span
-  const fyM = html.match(/\(FY:(\d{2,4}[-\/]\d{2,4}),?\s*Q:(\d)\)/i);
-  const fiscal_quarter = fyM ? `Q${fyM[2]} ${fyM[1]}` : 'Q4 2081/82';
-
-  return { eps, bvps, roe, npl, car, pe, paidUp, promoterPct, publicPct, sector, fiscal_quarter };
+function isEquitySymbol(sym) {
+  const s = String(sym || '').toUpperCase().trim();
+  if (!s || s.length < 2) return false;
+  // Skip debentures/bonds (e.g. NIBD87, SBLD2089, RBBD83)
+  if (/D\d{2,4}$/.test(s) || /B\d{2,4}$/.test(s)) return false;
+  return true;
 }
 
-// ─── Fetch from MeroLagani handler (JSON, more reliable) ───────────────────
-async function fetchFromMeroLaganiHandler(symbol) {
-  try {
-    const url = `https://merolagani.com/handlers/webrequesthandler.ashx?type=get_floorsheet_company_graph&symbol=${encodeURIComponent(symbol)}&startDate=&endDate=`;
-    const r = await httpsGet(url, 10000);
-    if (r.status !== 200) return null;
-    const json = JSON.parse(r.body);
-    // This gives price history, not fundamentals — but we can extract some data
-    return null;
-  } catch { return null; }
-}
-
-// ─── Main scraper ───────────────────────────────────────────────────────────
-async function scrapeFundamentals(symbol) {
-  try {
-    const url = `https://merolagani.com/CompanyDetail.aspx?symbol=${encodeURIComponent(symbol)}`;
-    const r = await httpsGet(url, TIMEOUT_MS);
-    if (r.status !== 200) {
-      return { symbol, error: `HTTP ${r.status}` };
-    }
-    const parsed = parseMeroLagani(r.body, symbol);
-    if (!parsed || (!parsed.eps && !parsed.bvps)) {
-      return { symbol, error: 'no_data_parsed' };
-    }
-    return { symbol, ...parsed };
-  } catch (err) {
-    return { symbol, error: err.message };
-  }
-}
-
-// ─── Upsert into DB ─────────────────────────────────────────────────────────
-function upsertFundamentals(db, data) {
-  const stmt = db.prepare(`
+function createUpsertStmt(db) {
+  return db.prepare(`
     INSERT INTO scrip_fundamentals (
       symbol, sector, fiscal_quarter,
       eps_ttm, book_value_per_share, roe_pct,
       npl_pct, car_pct, paid_up_capital,
-      promoter_share_pct, public_share_pct,
-      updated_at
+      release_date, updated_at
     ) VALUES (
       @symbol, @sector, @fiscal_quarter,
       @eps_ttm, @book_value_per_share, @roe_pct,
       @npl_pct, @car_pct, @paid_up_capital,
-      @promoter_share_pct, @public_share_pct,
-      datetime('now')
+      @release_date, datetime('now')
     )
     ON CONFLICT(symbol) DO UPDATE SET
-      sector = excluded.sector,
+      sector = COALESCE(NULLIF(excluded.sector, 'Others'), scrip_fundamentals.sector),
+      fiscal_quarter = CASE
+        WHEN excluded.fiscal_quarter IS NOT NULL AND excluded.fiscal_quarter != '' THEN excluded.fiscal_quarter
+        ELSE scrip_fundamentals.fiscal_quarter
+      END,
       eps_ttm = COALESCE(excluded.eps_ttm, scrip_fundamentals.eps_ttm),
-      book_value_per_share = COALESCE(excluded.book_value_per_share, scrip_fundamentals.book_value_per_share),
+      book_value_per_share = CASE
+        WHEN excluded.book_value_per_share IS NOT NULL AND excluded.book_value_per_share > 0 THEN excluded.book_value_per_share
+        ELSE scrip_fundamentals.book_value_per_share
+      END,
       roe_pct = COALESCE(excluded.roe_pct, scrip_fundamentals.roe_pct),
-      npl_pct = COALESCE(excluded.npl_pct, scrip_fundamentals.npl_pct),
-      car_pct = COALESCE(excluded.car_pct, scrip_fundamentals.car_pct),
-      paid_up_capital = COALESCE(excluded.paid_up_capital, scrip_fundamentals.paid_up_capital),
-      promoter_share_pct = COALESCE(excluded.promoter_share_pct, scrip_fundamentals.promoter_share_pct),
-      public_share_pct = COALESCE(excluded.public_share_pct, scrip_fundamentals.public_share_pct),
+      npl_pct = CASE
+        WHEN excluded.npl_pct IS NOT NULL THEN excluded.npl_pct
+        WHEN excluded.fiscal_quarter IS NOT NULL AND excluded.fiscal_quarter != '' AND excluded.fiscal_quarter != scrip_fundamentals.fiscal_quarter THEN NULL
+        ELSE scrip_fundamentals.npl_pct
+      END,
+      car_pct = CASE
+        WHEN excluded.car_pct IS NOT NULL THEN excluded.car_pct
+        WHEN excluded.fiscal_quarter IS NOT NULL AND excluded.fiscal_quarter != '' AND excluded.fiscal_quarter != scrip_fundamentals.fiscal_quarter THEN NULL
+        ELSE scrip_fundamentals.car_pct
+      END,
+      paid_up_capital = CASE
+        WHEN excluded.paid_up_capital IS NOT NULL AND excluded.paid_up_capital > 0 THEN excluded.paid_up_capital
+        ELSE scrip_fundamentals.paid_up_capital
+      END,
+      release_date = COALESCE(excluded.release_date, scrip_fundamentals.release_date),
       updated_at = datetime('now')
   `);
-
-  stmt.run({
-    symbol: data.symbol,
-    sector: data.sector || SECTOR_MAP[data.symbol] || 'Others',
-    fiscal_quarter: 'Q4 2081/82',
-    eps_ttm: data.eps ?? null,
-    book_value_per_share: data.bvps ?? null,
-    roe_pct: data.roe ?? null,
-    npl_pct: data.npl ?? null,
-    car_pct: data.car ?? null,
-    paid_up_capital: data.paidUp ?? null,
-    promoter_share_pct: data.promoterPct ?? null,
-    public_share_pct: data.publicPct ?? null,
-  });
 }
 
-// ─── Process in batches ─────────────────────────────────────────────────────
-async function processBatch(symbols) {
-  return Promise.all(symbols.map(scrapeFundamentals));
+function toNum(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function getQuarterSortKey(q) {
+  const m = String(q || '').match(/Q([1-4])\s*(20\d{2})/i);
+  return m ? Number(m[2]) * 10 + Number(m[1]) : 0;
+}
+
+async function fetchOne(symbol, existingSector) {
+  try {
+    const live = await fetchLiveCompanyFundamentals(symbol, {
+      timeoutMs: 8000,
+      forceRefresh: true,
+      skipDiskWrite: true,
+    });
+    if (!live) return { symbol, error: 'no_data' };
+
+    const sector = live.sector || existingSector || 'Others';
+    let deep = null;
+    const shouldDeep = !SKIP_DEEP && (DEEP_ALL || isBfiOrMfi(sector));
+    if (shouldDeep) {
+      deep = await fetchDeepCompanyQuarterlyReport(symbol, {
+        timeoutMs: 10000,
+        forceRefresh: true,
+      });
+    }
+
+    const liveQ = live.fiscalQuarter || live.fiscalYear || null;
+    const deepQ = deep?.fiscalQuarter || deep?.fiscalYear || null;
+    const liveQKey = getQuarterSortKey(liveQ);
+    const deepQKey = getQuarterSortKey(deepQ);
+    const useDeepMetrics = Boolean(deep && (deepQKey >= liveQKey || !liveQ));
+
+    // Prefer MeroLagani annualized EPS (consistent across ordinary shares),
+    // falling back to ShareSansar EPS if MeroLagani omitted it.
+    const liveEps = toNum(live.eps);
+    const deepEps = toNum(deep?.eps);
+    const eps = liveEps !== null ? liveEps : (useDeepMetrics ? deepEps : null);
+
+    const liveBvps = toNum(live.bookValue);
+    const deepBvps = toNum(deep?.bookValue);
+    const bvps = (liveBvps !== null && liveBvps > 0)
+      ? liveBvps
+      : (useDeepMetrics && deepBvps !== null && deepBvps > 0 ? deepBvps : null);
+
+    const liveRoe = toNum(live.roe);
+    const roe = liveRoe !== null
+      ? liveRoe
+      : (eps !== null && bvps !== null && bvps > 0 ? +((eps / bvps) * 100).toFixed(2) : null);
+
+    const livePaidUp = toNum(live.paidUpCapital);
+    const deepPaidUp = toNum(deep?.paidUpCapital);
+    const paidUp = (livePaidUp !== null && livePaidUp > 0)
+      ? livePaidUp
+      : (useDeepMetrics && deepPaidUp !== null && deepPaidUp > 0 ? deepPaidUp : null);
+
+    const deepNpl = toNum(deep?.npl);
+    const liveNpl = toNum(live.npl);
+    const npl = useDeepMetrics && deepNpl !== null ? deepNpl : liveNpl;
+
+    const deepCar = toNum(deep?.car);
+    const liveCar = toNum(live.car);
+    const car = useDeepMetrics && deepCar !== null ? deepCar : liveCar;
+
+    const fiscalQuarter = (deepQKey > liveQKey ? deepQ : liveQ) || deepQ || null;
+    const releaseDate = useDeepMetrics ? (deep?.reportDate || null) : null;
+
+    if (eps === null && bvps === null && !fiscalQuarter) {
+      return { symbol, error: 'empty_payload' };
+    }
+
+    return {
+      symbol,
+      sector,
+      fiscal_quarter: fiscalQuarter,
+      eps_ttm: eps,
+      book_value_per_share: bvps,
+      roe_pct: roe,
+      npl_pct: npl,
+      car_pct: car,
+      paid_up_capital: paidUp,
+      release_date: releaseDate,
+      deep,
+      live,
+    };
+  } catch (err) {
+    return { symbol, error: err?.message || 'fetch_error' };
+  }
 }
 
 async function main() {
   const db = new Database(DB_PATH);
+  const upsert = createUpsertStmt(db);
 
-  // Get all symbols that are either missing or haven't been updated in 7+ days
-  const allSymbols = db.prepare(`SELECT DISTINCT symbol FROM daily_stock_summary ORDER BY symbol`).all().map(r => r.symbol);
-  const existingMap = new Map(
-    db.prepare(`SELECT symbol, updated_at FROM scrip_fundamentals`).all().map(r => [r.symbol, r.updated_at])
-  );
+  const existingRows = db.prepare(`SELECT symbol, sector, fiscal_quarter, updated_at FROM scrip_fundamentals`).all();
+  const existingMap = new Map(existingRows.map((r) => [String(r.symbol).toUpperCase(), r]));
 
-  const toFetch = allSymbols.filter(s => {
-    const upd = existingMap.get(s);
-    if (!upd) return true; // missing
-    const daysSince = (Date.now() - new Date(upd).getTime()) / 86400000;
-    return daysSince > 7; // stale
-  });
+  let toFetch;
+  if (EXPLICIT_SYMBOLS) {
+    toFetch = EXPLICIT_SYMBOLS;
+  } else {
+    const dbSymbols = db.prepare(`
+      SELECT DISTINCT symbol FROM daily_stock_summary
+      ORDER BY symbol
+    `).all().map((r) => String(r.symbol).toUpperCase());
+    const allSymbols = [...new Set([...dbSymbols, ...existingMap.keys()])].filter(isEquitySymbol).sort();
 
-  console.log('='.repeat(65));
-  console.log(`BULK FUNDAMENTALS IMPORT — ${toFetch.length} symbols to fetch`);
-  console.log('='.repeat(65));
+    toFetch = allSymbols.filter((sym) => {
+      if (FORCE) return true;
+      const row = existingMap.get(sym);
+      if (!row) return true;
+      if (!row.fiscal_quarter) return true;
+      const freshness = evaluateFundamentalFreshness(row.fiscal_quarter);
+      if (freshness.isStale) return true;
+      const ageDays = row.updated_at ? (Date.now() - Date.parse(`${row.updated_at.replace(' ', 'T')}Z`)) / 86400000 : 999;
+      return !Number.isFinite(ageDays) || ageDays > 7;
+    });
+  }
 
-  let ok = 0, noData = 0, errors = 0;
-  const errorList = [];
+  console.log('='.repeat(68));
+  console.log(`BULK FUNDAMENTALS REFRESH — ${toFetch.length} symbols (concurrency=${CONCURRENCY}, skipDeep=${SKIP_DEEP}, deepAll=${DEEP_ALL})`);
+  console.log('='.repeat(68));
+
+  let ok = 0;
+  let updatedQuarter = 0;
+  let withNpl = 0;
+  let historySaved = 0;
+  let noData = 0;
+  let errors = 0;
 
   for (let i = 0; i < toFetch.length; i += CONCURRENCY) {
     const batch = toFetch.slice(i, i + CONCURRENCY);
-    const results = await processBatch(batch);
+    const results = await Promise.all(
+      batch.map((sym) => fetchOne(sym, existingMap.get(sym)?.sector))
+    );
 
-    for (const r of results) {
-      if (r.error) {
-        const isNoData = r.error === 'no_data_parsed';
-        if (isNoData) {
-          // Still insert with sector from map so the symbol exists in the table
-          try {
-            upsertFundamentals(db, r);
-            noData++;
-          } catch {}
-        } else {
-          errors++;
-          errorList.push(`${r.symbol}: ${r.error}`);
+    const tx = db.transaction((items) => {
+      for (const r of items) {
+        if (r.error) {
+          if (r.error === 'no_data' || r.error === 'empty_payload') noData++;
+          else errors++;
+          continue;
         }
-        process.stdout.write(`⚠ ${r.symbol}(${r.error.slice(0,20)}) `);
-      } else {
-        upsertFundamentals(db, r);
+        const prevQ = existingMap.get(r.symbol)?.fiscal_quarter || null;
+        upsert.run({
+          symbol: r.symbol,
+          sector: r.sector,
+          fiscal_quarter: r.fiscal_quarter,
+          eps_ttm: r.eps_ttm,
+          book_value_per_share: r.book_value_per_share,
+          roe_pct: r.roe_pct,
+          npl_pct: r.npl_pct,
+          car_pct: r.car_pct,
+          paid_up_capital: r.paid_up_capital,
+          release_date: r.release_date,
+        });
+        if (r.fiscal_quarter && r.fiscal_quarter !== prevQ) updatedQuarter++;
+        if (r.npl_pct !== null) withNpl++;
+        if (r.fiscal_quarter) {
+          const histRow = {
+            ...(r.deep || {}),
+            eps: r.eps_ttm,
+            bookValue: r.book_value_per_share,
+            roe: r.roe_pct,
+            npl: r.npl_pct,
+            car: r.car_pct,
+            paidUpCapital: r.paid_up_capital,
+            fiscalYear: r.fiscal_quarter,
+            reportDate: r.release_date,
+            source: r.deep ? 'MeroLagani + ShareSansar Live' : (r.live?.source || 'MeroLagani Live Quarterly'),
+          };
+          if (upsertQuarterlyHistoryRow(db, r.symbol, histRow)) historySaved++;
+        }
         ok++;
-        process.stdout.write(`✓ ${r.symbol} `);
       }
-    }
+    });
+    tx(results);
 
-    // Progress line
     const done = Math.min(i + CONCURRENCY, toFetch.length);
-    console.log(`\n  [${done}/${toFetch.length}] ok=${ok} noData=${noData} err=${errors}`);
+    const summary = results
+      .map((r) => (r.error ? `·${r.symbol}` : `✓${r.symbol}(${r.fiscal_quarter || '?'},eps=${r.eps_ttm ?? '?'}${r.npl_pct !== null ? `,npl=${r.npl_pct}%` : ''})`))
+      .join(' ');
+    console.log(`[${done}/${toFetch.length}] ${summary}`);
 
     if (i + CONCURRENCY < toFetch.length) {
-      await new Promise(r => setTimeout(r, DELAY_MS));
+      await new Promise((res) => setTimeout(res, DELAY_MS));
     }
   }
 
-  console.log('\n' + '='.repeat(65));
-  console.log('IMPORT COMPLETE');
-  console.log(`✅ With data:     ${ok}`);
-  console.log(`⚠️  No data parsed: ${noData} (inserted with sector only)`);
-  console.log(`❌ Errors:         ${errors}`);
-  if (errorList.length) {
-    console.log('\nErrors:');
-    errorList.forEach(e => console.log('  ', e));
-  }
+  const dist = db.prepare(`SELECT COALESCE(fiscal_quarter, 'NULL') AS q, COUNT(*) AS c FROM scrip_fundamentals GROUP BY q ORDER BY c DESC`).all();
+  const total = db.prepare(`SELECT COUNT(*) AS c FROM scrip_fundamentals`).get().c;
+  const histTotal = db.prepare(`SELECT COUNT(*) AS c FROM scrip_quarterly_history`).get().c;
 
-  const total = db.prepare('SELECT COUNT(*) as c FROM scrip_fundamentals').get().c;
-  console.log(`\n📊 scrip_fundamentals now has ${total} rows (was 6)`);
-  console.log('='.repeat(65));
+  console.log('\n' + '='.repeat(68));
+  console.log(`DONE: ok=${ok}, quarterAdvanced=${updatedQuarter}, withNpl=${withNpl}, historySaved=${historySaved}, noData=${noData}, err=${errors}`);
+  console.log(`scrip_fundamentals total=${total} | scrip_quarterly_history total=${histTotal}`);
+  console.log('Quarter distribution:', JSON.stringify(dist));
+  console.log('='.repeat(68));
 
   db.close();
 }
 
-main().catch(err => { console.error('Fatal:', err); process.exit(1); });
+main().catch((err) => {
+  console.error('Fatal:', err);
+  process.exit(1);
+});
