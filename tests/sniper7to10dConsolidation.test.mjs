@@ -130,7 +130,7 @@ test('7. Dashboard.jsx prioritizes DualTierSniperCard above alphaDeskSummary and
   assert.ok(dual.includes('setSniperFocusMode'), 'DualTierSniperCard must wire setSniperFocusMode toggle');
   assert.ok(dual.includes('7–10D Focus Mode'), 'DualTierSniperCard must display 7-10D Focus Mode button');
   assert.ok(dual.includes('EOD Dual-Tier Sniper Desk'), 'Preserve Playwright anchor EOD Dual-Tier Sniper Desk');
-  assert.ok(dual.includes('Tier-1: 87.5% WR (6.68x PF)'), 'Preserve Playwright anchor Tier-1: 87.5% WR (6.68x PF)');
+  assert.ok(dual.includes('Tier-1: 87.5% WR (n=8, 6.68x PF)'), 'Preserve Playwright anchor Tier-1: 87.5% WR (n=8, 6.68x PF)');
   assert.ok(dual.includes('4-Step Execution Rule:'), 'Preserve Playwright anchor 4-Step Execution Rule:');
 });
 
