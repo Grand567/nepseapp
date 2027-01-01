@@ -1082,8 +1082,8 @@ export default function ShareHubChart({
             return undefined;
           }
         },
-        handleScale: { mouseWheel: true, pinch: true },
-        handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true }
+        handleScale: { mouseWheel: false, pinch: true, axisPressedMouseMove: false },
+        handleScroll: { mouseWheel: false, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false }
       });
 
       // 1. Main Series (Candlestick or Area)

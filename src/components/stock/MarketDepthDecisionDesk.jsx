@@ -104,6 +104,7 @@ export default function MarketDepthDecisionDesk({
   marketStatus = {},
   fundamentals = null,
   lockInRisk = null,
+  entryExitPlan = null,
 }) {
   const cleanSym = String(symbol || stock?.symbol || '').toUpperCase().trim();
   const baseLtp = Number(stock?.ltp || stock?.closePrice || marketDepth?.ltp || 0);
@@ -157,6 +158,7 @@ export default function MarketDepthDecisionDesk({
     holding: activeHolding,
     fundamentals,
     lockInRisk,
+    entryExitPlan,
   }), [
     cleanSym,
     stock,
@@ -171,6 +173,7 @@ export default function MarketDepthDecisionDesk({
     activeHolding,
     fundamentals,
     lockInRisk,
+    entryExitPlan,
   ]);
 
   const palette = TONE_STYLES[decision.tone] || TONE_STYLES.slate;

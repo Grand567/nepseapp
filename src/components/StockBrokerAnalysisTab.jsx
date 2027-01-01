@@ -2299,7 +2299,7 @@ function StockBrokerAnalysisTabInner({
                       </span>
                     </div>
                     <div style={{ fontSize: 12, fontWeight: 700, color: '#f8fafc', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginBottom: 4 }}>
-                      {b?.name}
+                      {String(b?.name || '').replace(new RegExp(`\\s*\\(#?${String(b?.id || '').trim()}\\)\\s*$`, 'i'), '').trim()}
                     </div>
                     <div style={{ fontSize: 15, fontWeight: 900, color: '#10b981', fontFamily: 'var(--font-mono)' }}>
                       +{safeFmtInt(totalHeld)} <span style={{ fontSize: 11, fontWeight: 700, color: '#a7f3d0' }}>kitta</span>

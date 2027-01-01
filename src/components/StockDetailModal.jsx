@@ -5943,9 +5943,11 @@ export default function StockDetailModal({
                         }}
                       >
                         {(() => {
-                          const sCount = allTimeBrokerAnalysis?.coverage?.sessionCount || allTimeBrokerAnalysis?.tradingDays || allTimeBrokerAnalysis?.availableDates?.length;
-                          const sStart = allTimeBrokerAnalysis?.coverage?.startDate || '2026-08-27';
-                          return sCount
+                          const sCount = Number(allTimeBrokerAnalysis?.coverage?.sessionCount || allTimeBrokerAnalysis?.tradingDays || allTimeBrokerAnalysis?.availableDates?.length || 0);
+                          const latestDt = allTimeBrokerAnalysis?.businessDate || allTimeBrokerAnalysis?.toDate || d?.businessDate || '';
+                          const sStart = allTimeBrokerAnalysis?.coverage?.startDate || latestDt || 'Latest';
+                          if (sCount === 1) return `NET ACCUMULATION (1S · ${latestDt || sStart})`;
+                          return sCount > 1
                             ? `NET ACCUMULATION (${sCount}S since ${sStart})`
                             : `NET ACCUMULATION (Since ${sStart})`;
                         })()}
@@ -6304,9 +6306,14 @@ export default function StockDetailModal({
                         return accList.slice(0, 3).map((b, idx) => {
                           const qtyVal = b.netQty !== undefined ? b.netQty : (b.holdQty !== undefined ? b.holdQty : b.volume);
                           const bId = b.broker || b.id || b.brokerId;
-                          const bName = b.brokerName || b.name || getBrokerName(bId);
-                          const amtVal = Math.abs(b.holdAmt || (b.netAmt != null && b.netAmt !== 0 ? b.netAmt : (b.buyAmt || b.buyAmount || b.amount || 0)));
-                          const avgPx = Number(b.avgBuyRate || b.avgBuyPrice || (amtVal > 0 && qtyVal > 0 ? amtVal / qtyVal : 0));
+                          const rawBName = b.brokerName || b.name || getBrokerName(bId);
+                          const bName = String(rawBName || '').replace(new RegExp(`\\s*\\(#?${String(bId || '').trim()}\\)\\s*$`, 'i'), '').trim();
+                          const avgPx = Number(b.avgBuyRate || b.avgBuyPrice || (b.buyQty > 0 && b.buyAmt > 0 ? b.buyAmt / b.buyQty : 0));
+                          // Pair NET kitta with NET rupee value (never gross buyAmt next to net kitta)
+                          const isNetQty = b.netQty !== undefined || b.holdQty !== undefined;
+                          const amtVal = isNetQty
+                            ? Math.abs(Number(b.netAmt != null && b.netAmt !== 0 ? b.netAmt : (Number(qtyVal || 0) * (avgPx || Number(d?.ltp || 0)))))
+                            : Math.abs(Number(b.holdAmt || b.buyAmt || b.buyAmount || b.amount || 0));
                           return (
                             <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12.5 }}>
                               <span style={{ color: '#ffffff', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -6403,7 +6410,7 @@ export default function StockDetailModal({
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px 20px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(255,255,255,0.05)', paddingBottom: 8 }}>
-                    <span style={{ fontSize: 12.5, color: '#94a3b8' }}>1 Year Yield</span>
+                    <span style={{ fontSize: 12.5, color: '#94a3b8' }}>1Y Total Return (Adj)</span>
                     <span style={{ fontSize: 13.5, fontWeight: 800, color: (performanceValues[5]?.bull ?? false) ? '#10B981' : '#F43F5E', fontFamily: 'var(--font-mono)' }}>
                       {performanceValues[5]?.val || '—'}
                     </span>
@@ -6812,6 +6819,7 @@ export default function StockDetailModal({
                 marketStatus={getDetailedMarketStatus()}
                 fundamentals={rawFundamentalsForHub}
                 lockInRisk={isLockInSupplyCliffTrap(d)}
+                entryExitPlan={entryExitPlan}
               />
 
               {/* ════ CARD 1: LIVE ORDER FLOW & INVESTMENT DECISION ENGINE ════ */}
@@ -9273,7 +9281,7 @@ export default function StockDetailModal({
             <div style={{ background: '#151922', border: '1px solid rgba(255, 255, 255, 0.07)', borderRadius: 14, padding: 14, marginBottom: 14 }}>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, textAlign: 'center' }}>
                 <div style={{ padding: 8, background: 'rgba(255,255,255,0.025)', borderRadius: 8 }}>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>1Y Return</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>1Y Return (Adj)</div>
                   {(() => {
                     const yr = performanceValues[5];
                     return <div style={{ fontSize: 13, fontWeight: 900, color: yr ? (yr.bull ? 'var(--bull)' : '#F43F5E') : 'var(--bull)' }}>
@@ -9291,7 +9299,7 @@ export default function StockDetailModal({
                   <div style={{ fontSize: 13, fontWeight: 900, color: '#F43F5E' }}>Rs {fmt(d.low52w || null)}</div>
                 </div>
                 <div style={{ padding: 8, background: 'rgba(255,255,255,0.025)', borderRadius: 8 }}>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>200 SMA</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>200 SMA (Adj)</div>
                   <div style={{ fontSize: 13, fontWeight: 900, color: '#a855f7' }}>Rs {fmt(history12M[history12M.length - 1]?.sma200 || null)}</div>
                 </div>
 
@@ -9974,10 +9982,10 @@ export default function StockDetailModal({
                   />
                   <button
                     onClick={() => handleCompare()}
-                    disabled={compareLoading}
+                    disabled={compareLoading && !rawS2}
                     style={{ background: '#10B981', color: '#042f2e', border: 'none', borderRadius: 10, padding: '9px 18px', fontSize: 12.5, fontWeight: 900, cursor: 'pointer' }}
                   >
-                    {compareLoading ? 'Loading...' : 'Compare'}
+                    {(compareLoading && !rawS2) ? 'Loading...' : 'Compare'}
                   </button>
                 </div>
 

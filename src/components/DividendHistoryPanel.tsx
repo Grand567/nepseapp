@@ -218,15 +218,15 @@ export function DividendHistoryPanel({
                   </span>
                 </div>
                 <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
+                  <table className="w-full text-xs sm:text-sm whitespace-nowrap">
                     <thead>
-                      <tr className="border-b border-slate-700/60 text-xs text-slate-400">
-                        <th className="text-left px-4 py-2.5">Fiscal Year</th>
-                        {hasCash  && <th className="text-right px-4 py-2.5">Cash Dividend</th>}
-                        {hasBonus && <th className="text-right px-4 py-2.5">Bonus Share</th>}
-                        {hasRight && <th className="text-right px-4 py-2.5">Right Share</th>}
-                        <th className="text-right px-4 py-2.5">Total Yield</th>
-                        <th className="text-left px-4 py-2.5 hidden sm:table-cell">Source</th>
+                      <tr className="border-b border-slate-700/60 text-[11px] sm:text-xs text-slate-400">
+                        <th className="text-left px-2.5 sm:px-4 py-2">Fiscal Year</th>
+                        {hasCash  && <th className="text-right px-2 sm:px-4 py-2">Cash</th>}
+                        {hasBonus && <th className="text-right px-2 sm:px-4 py-2">Bonus</th>}
+                        {hasRight && <th className="text-right px-2 sm:px-4 py-2">Right</th>}
+                        <th className="text-right px-2.5 sm:px-4 py-2">Yield</th>
+                        <th className="text-left px-4 py-2 hidden sm:table-cell">Source</th>
                       </tr>
                     </thead>
                     <tbody>

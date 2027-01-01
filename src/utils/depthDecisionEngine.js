@@ -202,7 +202,7 @@ export function analyzeOrderBookMicrostructure({
     const rate = num(t?.rate ?? t?.price ?? t?.contractRate, 0);
     if (qty <= 0 || rate <= 0) continue;
     totalTapeQty += qty;
-    const explicitSide = String(t?.aggressor_side || t?.aggressorSide || '').toUpperCase();
+    const explicitSide = String(t?.aggressor_side || t?.aggressorSide || t?.side || t?.takerSide || '').toUpperCase();
     if (useQuoteRule && rate >= bestAsk) {
       buyAggQty += qty;
     } else if (useQuoteRule && rate <= bestBid) {
@@ -599,6 +599,7 @@ export function evaluateMarketDepthDecision({
   holding = null,
   fundamentals = null,
   lockInRisk = null,
+  entryExitPlan = null,
 } = {}) {
   const cleanSym = String(symbol || stock?.symbol || '').toUpperCase().trim();
   const stockLtp = num(stock?.ltp ?? stock?.closePrice ?? stock?.close, 0);
@@ -682,8 +683,10 @@ export function evaluateMarketDepthDecision({
   );
   const limitBid = micro.recommendedLimitBid || round1(ltp * 0.995);
   const chaseCap = round1(operatorFloor15D > 0 ? Math.min(ltp * 1.015, operatorFloor15D * 1.035) : ltp * 1.015);
-  const target1 = round1(ltp * 1.08);
-  const target2 = round1(ltp * 1.14);
+  const planT1 = num(entryExitPlan?.levels?.target1?.price, 0);
+  const planT2 = num(entryExitPlan?.levels?.target2?.price, 0);
+  const target1 = planT1 > ltp ? round1(planT1) : round1(ltp * 1.08);
+  const target2 = planT2 > target1 ? round1(planT2) : round1(ltp * 1.14);
 
   const reasons = [];
   const vetoes = [];
@@ -701,6 +704,10 @@ export function evaluateMarketDepthDecision({
     vetoes.push(`Overextended spike (+${trend.dayChangePct}% today, ${distFromFloorPct >= 0 ? '+' : ''}${distFromFloorPct}% vs 15D Floor — do not chase).`);
   }
   if (isPreOpen && trend.dayChangePct >= 3.8) vetoes.push('Pre-open gap > +3.8% exceeds chase cap.');
+  const eeVerdictUpper = String(entryExitPlan?.verdict || '').toUpperCase();
+  if (eeVerdictUpper.includes('UPPER WICK') || eeVerdictUpper.includes('BULL TRAP')) {
+    vetoes.push(`Gate 3 Bull Trap active (${entryExitPlan.verdict}) — await close confirmation.`);
+  }
 
   // Collect positive confluence factors & compute 0-100 empirical score
   let score = 50;

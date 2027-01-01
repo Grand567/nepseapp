@@ -457,16 +457,16 @@ function BrokerDominanceContent({ symbol, fallbackBrokerData = null, stockSummar
 
             {/* Tug-of-War Control Meter */}
             <div style={{ marginBottom: 12 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11.5, fontWeight: 800, marginBottom: 4, flexWrap: 'wrap', gap: 4 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11.5, fontWeight: 800, marginBottom: 2, gap: 6 }}>
                 <span style={{ color: '#34D399' }}>
                   Top {topN} Buy Conc: {activeCohort.topNBuyPct}%
-                </span>
-                <span style={{ color: activeCohort.deltaPct >= 0 ? '#34D399' : '#FB7185', fontFamily: 'var(--font-mono)' }}>
-                  Net Bal: {activeCohort.buyerControlSharePct}% B / {activeCohort.sellerControlSharePct}% S (Edge {activeCohort.deltaPct > 0 ? '+' : ''}{activeCohort.deltaPct}pp)
                 </span>
                 <span style={{ color: '#FB7185' }}>
                   Top {topN} Sell Conc: {activeCohort.topNSellPct}%
                 </span>
+              </div>
+              <div style={{ fontSize: 11, fontWeight: 700, marginBottom: 6, color: activeCohort.deltaPct >= 0 ? '#34D399' : '#FB7185', fontFamily: 'var(--font-mono)', textAlign: 'center' }}>
+                Net Bal: {activeCohort.buyerControlSharePct}% B / {activeCohort.sellerControlSharePct}% S (Edge {activeCohort.deltaPct > 0 ? '+' : ''}{activeCohort.deltaPct}pp)
               </div>
               <div style={{ fontSize: 10.5, color: '#94A3B8', marginBottom: 6 }}>
                 Concentration = share held by Top {topN} brokers on each side (NOT total accumulation %). The bar below shows normalized Top-{topN} Flow Balance.

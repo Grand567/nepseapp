@@ -541,11 +541,17 @@ export function calculateMultiDayDiagnostics(dailyHistory, days = 1, options = {
     : `Safe Buy Zone (Rs. ${buyZoneMin}–${buyZoneMax})`;
 
   if (numLatestClose < buyZoneMin) {
-    entryStatus = "🟢 Discounted / Below Buy Zone";
-    entryDescription = `Current price (Rs. ${numLatestClose}) is trading below the Safe Buy Zone (Rs. ${buyZoneMin}–${buyZoneMax})${rawBigBrokerVWAP > 0 ? ` and near/below Big Broker VWAP (Rs. ${rawBigBrokerVWAP.toFixed(1)})` : ''}.`;
+    entryStatus = isInstitutionalDumping ? "🔴 Falling Knife — Institutional Dumping" : "🟢 Discounted / Below Buy Zone";
+    entryDescription = isInstitutionalDumping
+      ? `Price (Rs. ${numLatestClose}) is below the buy zone, but heavy institutional selling is active. Stand aside until selling exhausts.`
+      : `Current price (Rs. ${numLatestClose}) is trading below the Safe Buy Zone (Rs. ${buyZoneMin}–${buyZoneMax})${rawBigBrokerVWAP > 0 ? ` and near/below Big Broker VWAP (Rs. ${rawBigBrokerVWAP.toFixed(1)})` : ''}.`;
   } else if (numLatestClose >= buyZoneMin && numLatestClose <= buyZoneMax) {
-    entryStatus = "🟢 Within Safe Buy Zone";
-    entryDescription = `Current price (Rs. ${numLatestClose}) is strictly inside the Safe Buy Zone (Rs. ${buyZoneMin}–${buyZoneMax})${rawBigBrokerVWAP > 0 ? ` anchored by Big Broker VWAP (Rs. ${rawBigBrokerVWAP.toFixed(1)})` : ''}.`;
+    entryStatus = (isInstitutionalDumping || smartMoneyNetFlowPct <= -3.0)
+      ? "⚠️ Caution — Heavy Supply Inside Zone"
+      : "🟢 Within Safe Buy Zone";
+    entryDescription = (isInstitutionalDumping || smartMoneyNetFlowPct <= -3.0)
+      ? `Price (Rs. ${numLatestClose}) is inside Rs. ${buyZoneMin}–${buyZoneMax}, but net institutional flow is negative (${smartMoneyNetFlowPct.toFixed(1)}%). Await demand confirmation.`
+      : `Current price (Rs. ${numLatestClose}) is strictly inside the Safe Buy Zone (Rs. ${buyZoneMin}–${buyZoneMax})${rawBigBrokerVWAP > 0 ? ` anchored by Big Broker VWAP (Rs. ${rawBigBrokerVWAP.toFixed(1)})` : ''}.`;
   } else {
     entryStatus = "🟠 Extended Above Buy Zone";
     entryDescription = `Current price (Rs. ${numLatestClose}) is extended above the Safe Buy Zone (Rs. ${buyZoneMin}–${buyZoneMax}). Wait for pullback toward ${pullbackTarget}.`;
