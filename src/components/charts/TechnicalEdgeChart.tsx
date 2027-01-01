@@ -90,11 +90,14 @@ export default function TechnicalEdgeChart({
       },
       rightPriceScale: {
         borderColor: 'rgba(255, 255, 255, 0.08)',
-        scaleMargins: { top: 0.08, bottom: 0.24 },
+        minimumWidth: 68,
+        scaleMargins: { top: 0.1, bottom: 0.28 },
       },
       timeScale: {
         borderColor: 'rgba(255, 255, 255, 0.08)',
         timeVisible: false,
+        rightOffset: 3,
+        fixRightEdge: false,
       },
     });
     chartRef.current = chart;
@@ -181,9 +184,9 @@ export default function TechnicalEdgeChart({
     if (showFib && levels.fibonacci3M?.levels) {
       const f = levels.fibonacci3M.levels;
       const fibSpecs = [
-        { key: 'level_382', label: 'Fib 38.2%', color: 'rgba(168, 85, 247, 0.65)' },
-        { key: 'level_500', label: 'Fib 50.0%', color: 'rgba(192, 132, 252, 0.7)' },
-        { key: 'level_618', label: 'Fib 61.8%', color: '#F59E0B' },
+        { key: 'level_382', label: 'F38', color: 'rgba(168, 85, 247, 0.65)' },
+        { key: 'level_500', label: 'F50', color: 'rgba(192, 132, 252, 0.7)' },
+        { key: 'level_618', label: 'F61', color: '#F59E0B' },
       ];
       fibSpecs.forEach(({ key, label, color }) => {
         const p = Number(f[key]);

@@ -26,7 +26,7 @@ const _proxyFetch = async (path, options = {}, ttlMs = 60000, forceRefresh = fal
   const rawKeyPath = options.cacheKey || path.replace(/([?&])refresh=true(&|$)/, (_, p1, p2) => (p2 ? p1 : '')).replace(/[?&]$/, '');
   const sessionSuffix = isVolatileMarketRoute && !rawKeyPath.includes('date=') ? `@${expectedSession}` : '';
   const tierSuffix = isProSignalRoute ? `#${deviceIdHeader['x-device-id']}` : '';
-  const cacheKey = rawKeyPath + sessionSuffix + tierSuffix + (options.body ? JSON.stringify(options.body) : '');
+  const cacheKey = (options.rawEnvelope ? 'env:' : '') + rawKeyPath + sessionSuffix + tierSuffix + (options.body ? JSON.stringify(options.body) : '');
   const isIntradayOrLive = path.includes('intraday-graph') || path.includes('market-indices') || path.includes('/indices') || isMarketOpen();
   
   if (forceRefresh) {
@@ -118,11 +118,19 @@ const _proxyFetch = async (path, options = {}, ttlMs = 60000, forceRefresh = fal
           } else {
             json = raw;
           }
-          if (json && json.success !== false) {
-            const data = json.data ?? json.results ?? json;
-            _setCache(cacheKey, data, ttlMs);
-            idbSet(cacheKey, data, idbTtl).catch(() => {});
-            return data;
+          if (json) {
+            if (options.rawEnvelope) {
+              if (json.success !== false || json.gated === true) {
+                _setCache(cacheKey, json, ttlMs);
+                idbSet(cacheKey, json, idbTtl).catch(() => {});
+                return json;
+              }
+            } else if (json.success !== false) {
+              const data = json.data ?? json.results ?? json;
+              _setCache(cacheKey, data, ttlMs);
+              idbSet(cacheKey, data, idbTtl).catch(() => {});
+              return data;
+            }
           }
         }
         continue;
@@ -147,11 +155,19 @@ const _proxyFetch = async (path, options = {}, ttlMs = 60000, forceRefresh = fal
       const txt = await resp.text();
       if (txt.trim().startsWith('<')) continue;
       const json = JSON.parse(txt);
-      if (json && json.success !== false) {
-        const data = json.data ?? json.results ?? json;
-        _setCache(cacheKey, data, ttlMs);
-        idbSet(cacheKey, data, idbTtl).catch(() => {});
-        return data;
+      if (json) {
+        if (options.rawEnvelope) {
+          if (json.success !== false || json.gated === true) {
+            _setCache(cacheKey, json, ttlMs);
+            idbSet(cacheKey, json, idbTtl).catch(() => {});
+            return json;
+          }
+        } else if (json.success !== false) {
+          const data = json.data ?? json.results ?? json;
+          _setCache(cacheKey, data, ttlMs);
+          idbSet(cacheKey, data, idbTtl).catch(() => {});
+          return data;
+        }
       }
     } catch (_) {
       // Continue to next base proxy
@@ -678,13 +694,13 @@ export const fetchProBrokerDominance = async (symbol, timeframe = '1D', { metric
   const cleanSym = String(symbol || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (!cleanSym) return null;
   const qs = `timeframe=${encodeURIComponent(timeframe)}&metric=${encodeURIComponent(metric)}`;
-  return await _proxyFetch(`/api/pro/broker-dominance/${encodeURIComponent(cleanSym)}?${qs}`, {}, 60000, forceRefresh);
+  return await _proxyFetch(`/api/pro/broker-dominance/${encodeURIComponent(cleanSym)}?${qs}`, { rawEnvelope: true }, 60000, forceRefresh);
 };
 
 export const fetchProTechnicalEdge = async (symbol, { forceRefresh = false } = {}) => {
   const cleanSym = String(symbol || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (!cleanSym) return null;
-  return await _proxyFetch(`/api/pro/technical-edge/${encodeURIComponent(cleanSym)}`, {}, 120000, forceRefresh);
+  return await _proxyFetch(`/api/pro/technical-edge/${encodeURIComponent(cleanSym)}`, { rawEnvelope: true }, 120000, forceRefresh);
 };
 
 // ── Traders Zone & Institutional Smart Money Endpoints (Unified PRO) ──

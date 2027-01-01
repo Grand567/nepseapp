@@ -52,9 +52,15 @@ function formatShareHubCurrency(val) {
 }
 
 export function formatBrokerDisplay(id, name) {
-  if (!name || name === `Broker #${id}` || name === `#${id}`) return `Broker #${id}`;
-  if (name.startsWith(`Broker #${id}`) || name.startsWith(`#${id}`)) return name;
-  return `#${id} ${name}`;
+  const cleanId = String(id ?? '').trim();
+  if (!name || name === `Broker #${cleanId}` || name === `#${cleanId}`) return `Broker #${cleanId}`;
+  // Strip any trailing duplicate "(#14)" or "(14)" before prefixing "#14 "
+  const stripped = String(name)
+    .replace(new RegExp(`\\s*\\(#?${cleanId}\\)\\s*$`, 'i'), '')
+    .trim();
+  if (!stripped) return `Broker #${cleanId}`;
+  if (stripped.startsWith(`Broker #${cleanId}`) || stripped.startsWith(`#${cleanId}`)) return stripped;
+  return `#${cleanId} ${stripped}`;
 }
 
 function StockBrokerAnalysisTabInner({
@@ -1748,7 +1754,7 @@ function StockBrokerAnalysisTabInner({
           fontSize: 11.5,
           fontWeight: 700
         }}>
-          <span>{effectiveDate ? `Trading Session: ${effectiveDate}` : `Sessions Analyzed: ${activeBrokerData?.tradingDays || effectiveDays || 1} Trading Days (${activeBrokerData?.fromDate || 'Latest'} → ${activeBrokerData?.toDate || 'Latest'})`} • Total Volume: {(totalVolume || activeBrokerData?.totalVolume || 0).toLocaleString()} Shares</span>
+          <span>{(() => { const dCount = activeBrokerData?.tradingDays || effectiveDays || 1; const dUnit = Number(dCount) === 1 ? 'Trading Day' : 'Trading Days'; return effectiveDate ? `Trading Session: ${effectiveDate}` : `Sessions Analyzed: ${dCount} ${dUnit} (${activeBrokerData?.fromDate || 'Latest'} → ${activeBrokerData?.toDate || 'Latest'})`; })()} • Total Volume: {(totalVolume || activeBrokerData?.totalVolume || 0).toLocaleString()} Shares</span>
         </div>
 
         {/* Date-Wise Picker & Custom Date Range */}
@@ -2177,7 +2183,7 @@ function StockBrokerAnalysisTabInner({
           }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span style={{ fontSize: 22 }}>{(effectiveDate || effectiveDays === 1 || Number(effectiveDays) === 1) ? '📅' : '🏆'}</span>
+                <span style={{ fontSize: 16, fontWeight: 900, color: '#38bdf8' }}>{(effectiveDate || effectiveDays === 1 || Number(effectiveDays) === 1) ? '1D' : '🏆'}</span>
                 <div>
                   <div style={{ fontSize: 15, fontWeight: 900, color: '#ffffff', letterSpacing: '-0.01em' }}>
                     {effectiveDate
@@ -2213,9 +2219,9 @@ function StockBrokerAnalysisTabInner({
                   <div style={{ fontSize: 16, fontWeight: 900, color: '#10b981', fontFamily: 'var(--font-mono)' }}>
                     +{(((effectiveDate || tableHoldingView === 'session' || effectiveDays === 1) ? brokerHoldingTotals.sessionHold : (brokerHoldingTotals.cumHold || totalCumulativeHoldingKitta || 0)) || 0).toLocaleString()} <span style={{ fontSize: 11, color: '#6ee7b7' }}>kitta</span>
                   </div>
-                  {(effectiveDate || tableHoldingView === 'session' || effectiveDays === 1) && (
+                  {(effectiveDate || tableHoldingView === 'session' || effectiveDays === 1) && brokerHoldingTotals.cumHold > brokerHoldingTotals.sessionHold && (
                     <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 1 }}>
-                      All-Time: +{safeFmtInt(brokerHoldingTotals.cumHold)} kitta
+                      Cumulative: +{safeFmtInt(brokerHoldingTotals.cumHold)} kitta
                     </div>
                   )}
                 </div>
@@ -2384,9 +2390,9 @@ function StockBrokerAnalysisTabInner({
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                 <span style={{ fontSize: 10.5, fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>Metric:</span>
                 {[
-                  { id: 'netFlow', label: '⚡ Net Inflow (Idea Share)', hint: 'Net Capital Inflow = Buy Rs. − Sell Rs.' },
+                  { id: 'netFlow', label: '⚡ Net Inflow (Rs.)', hint: 'Net Capital Inflow = Buy Rs. − Sell Rs.' },
                   { id: 'netQty', label: '📊 Net Shares (Kitta)', hint: 'Buy Units − Sell Units' },
-                  { id: 'grossAmt', label: '💰 Gross Turnover (ShareSansar)', hint: 'Gross Buy / Sell Turnover in Rs. (ShareSansar default)' },
+                  { id: 'grossAmt', label: '💰 Gross Turnover (Rs.)', hint: 'Gross Buy / Sell Turnover in Rs.' },
                   { id: 'grossQty', label: '📦 Gross Shares (Kitta)', hint: 'Gross Traded Shares' }
                 ].map(m => {
                   const active = rankingMetric === m.id;

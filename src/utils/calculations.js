@@ -1435,7 +1435,24 @@ export function getPeerStocks(currentStock, allStocks = []) {
   const ltp = Number(currentStock.ltp || 0);
 
   const sameSector = allStocks.filter(s => s && s.symbol !== sym && s.sector === sector);
-  if (sameSector.length >= 3) return sameSector.slice(0, 5);
+  if (sameSector.length >= 3) {
+    const refCap = Number(currentStock.marketCap || 0);
+    const refTurnover = Number(currentStock.turnover || 0);
+    const refLtp = ltp;
+    return [...sameSector].sort((a, b) => {
+      if (refCap > 0 && (Number(a.marketCap || 0) > 0 || Number(b.marketCap || 0) > 0)) {
+        const da = Number(a.marketCap || 0) > 0 ? Math.abs(Math.log(Number(a.marketCap) / refCap)) : 99;
+        const db = Number(b.marketCap || 0) > 0 ? Math.abs(Math.log(Number(b.marketCap) / refCap)) : 99;
+        if (Math.abs(da - db) > 0.05) return da - db;
+      }
+      if (refTurnover > 0) {
+        const da = Math.abs(Number(a.turnover || 0) - refTurnover);
+        const db = Math.abs(Number(b.turnover || 0) - refTurnover);
+        if (da !== db) return da - db;
+      }
+      return Math.abs(Number(a.ltp || 0) - refLtp) - Math.abs(Number(b.ltp || 0) - refLtp);
+    }).slice(0, 5);
+  }
   return allStocks
     .filter(s => s && s.symbol !== sym)
     .sort((a, b) => Math.abs((a.ltp || 0) - ltp) - Math.abs((b.ltp || 0) - ltp))

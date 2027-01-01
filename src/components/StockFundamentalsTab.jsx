@@ -552,7 +552,7 @@ export default function StockFundamentalsTab({ stock = {}, fundamentals = {}, pe
                   { key: 'netWorth', label: 'Net Worth' },
                   { key: 'roe', label: 'ROE' },
                   { key: 'pe', label: 'P/E Ratio' },
-                  ...(isBank ? [{ key: 'npl', label: 'npl' }] : [])
+                  ...(isBank ? [{ key: 'npl', label: 'NPL %' }] : [])
                 ].map(chip => {
                   const isSelected = selectedMetrics.includes(chip.key);
                   return (

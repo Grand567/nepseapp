@@ -142,9 +142,15 @@ export function calculateGrahamIntrinsicValue(eps, bookValue, ltp) {
   const product = 22.5 * e * bv;
   const intrinsicValue = Number(Math.sqrt(product).toFixed(2));
   
-  // Margin of Safety = (V* - LTP) / V* * 100
+  // Margin of Safety = (V* - LTP) / V* * 100 (classic Graham); also expose downside/premium relative to LTP
   const marginOfSafetyPct = intrinsicValue > 0 
     ? Number((((intrinsicValue - price) / intrinsicValue) * 100).toFixed(2))
+    : 0;
+  const downsideFromPricePct = price > 0 && intrinsicValue > 0
+    ? Number((((intrinsicValue - price) / price) * 100).toFixed(2))
+    : 0;
+  const premiumOverIntrinsicPct = intrinsicValue > 0 && price > intrinsicValue
+    ? Number((((price - intrinsicValue) / intrinsicValue) * 100).toFixed(2))
     : 0;
 
   const pe = price > 0 ? Number((price / e).toFixed(2)) : 0;
@@ -161,6 +167,8 @@ export function calculateGrahamIntrinsicValue(eps, bookValue, ltp) {
   return {
     intrinsicValue,
     marginOfSafetyPct,
+    downsideFromPricePct,
+    premiumOverIntrinsicPct,
     isUndervalued: price < intrinsicValue,
     valuationStatus,
     grahamNumber: intrinsicValue,
@@ -282,13 +290,15 @@ export function calculatePeterLynchMetrics(stock = {}, ltp = 0, epsGrowthRate = 
   const eps = Number(stock?.eps) || 0;
   const price = Number(ltp || stock?.ltp || stock?.closePrice || 0);
   const pe = price > 0 && eps > 0 ? price / eps : Number(stock?.pe) || 0;
-  const g = Number(epsGrowthRate || stock?.epsGrowth || stock?.growth || (eps > 20 ? 12 : eps > 10 ? 8 : 5));
+  const rawGrowth = Number(epsGrowthRate || stock?.epsGrowth || stock?.growth || 0);
+  const hasRealGrowth = Number.isFinite(rawGrowth) && rawGrowth > 0;
+  const g = hasRealGrowth ? rawGrowth : 0;
   const sector = String(stock?.sector || '').toLowerCase();
   const roe = Number(stock?.roe || 0);
   const pb = Number(stock?.pb || stock?.pbv || (stock?.bookValue && price > 0 ? price / stock.bookValue : 1.5));
 
-  // PEG = PE / g
-  const peg = pe > 0 && g > 0 ? Number((pe / g).toFixed(2)) : 0;
+  // PEG = PE / g (only compute when verified YoY EPS growth exists — never fabricate growth)
+  const peg = pe > 0 && hasRealGrowth ? Number((pe / g).toFixed(2)) : 0;
 
   // Peter Lynch 6-Archetype Categorization
   let archetype = 'Stalwarts';
@@ -314,14 +324,25 @@ export function calculatePeterLynchMetrics(stock = {}, ltp = 0, epsGrowthRate = 
     rationale = 'Large-cap institutional anchor with dependable 10–15% ROE and consistent regulatory standing.';
   }
 
-  const isGarp = peg > 0 && peg <= 1.2 && pe <= 30;
+  const isGarp = hasRealGrowth && peg > 0 && peg <= 1.2 && pe <= 30;
 
   return {
     peg,
+    hasRealGrowth,
     archetype,
     rationale,
     isGarp,
-    pegStatus: peg <= 0 ? 'N/A (Loss-Making or Zero Growth)' : peg <= 0.8 ? 'Deep Bargain GARP (PEG ≤ 0.8)' : peg <= 1.2 ? 'Fair Growth Valuation (PEG ≤ 1.2)' : peg <= 2.0 ? 'Premium Growth' : 'Overextended / Bubble Multiples (PEG > 2.0)'
+    pegStatus: !hasRealGrowth
+      ? 'N/A (No Verified YoY EPS Growth)'
+      : peg <= 0
+        ? 'N/A (Loss-Making or Zero Growth)'
+        : peg <= 0.8
+          ? 'Deep Bargain GARP (PEG ≤ 0.8)'
+          : peg <= 1.2
+            ? 'Fair Growth Valuation (PEG ≤ 1.2)'
+            : peg <= 2.0
+              ? 'Premium Growth'
+              : 'Overextended / Bubble Multiples (PEG > 2.0)'
   };
 }
 
