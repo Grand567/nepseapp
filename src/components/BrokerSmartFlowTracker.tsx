@@ -353,9 +353,9 @@ export default function BrokerSmartFlowTracker({
               <Users className="w-5 h-5" />
             </span>
             <div>
-              <h2 className="text-xl font-black tracking-tight text-white flex items-center gap-2">
-                NEPSE Broker Slow Accumulation &amp; Dumping Tracker
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/30">
+              <h2 className="text-lg sm:text-xl font-black tracking-tight text-white flex flex-wrap items-center gap-2">
+                <span>NEPSE Broker Slow Accumulation &amp; Dumping Tracker</span>
+                <span className="text-[10px] px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/30 whitespace-nowrap shrink-0">
                   HOT_CACHE &lt;1ms
                 </span>
               </h2>
@@ -409,7 +409,7 @@ export default function BrokerSmartFlowTracker({
               : 'text-slate-400 hover:text-white'
           }`}
         >
-          <Zap className="w-3.5 h-3.5 text-amber-950 fill-current" /> ⚡ Day 1–3 Early Ignition Scanner
+          <Zap className="w-3.5 h-3.5 text-amber-950 fill-current shrink-0" /> Day 1–3 Early Ignition Scanner
         </button>
         <button
           type="button"
@@ -420,7 +420,7 @@ export default function BrokerSmartFlowTracker({
               : 'text-slate-400 hover:text-white'
           }`}
         >
-          <ShieldCheck className="w-3.5 h-3.5" /> 🛡️ My Portfolio &amp; Watchlist Shield
+          <ShieldCheck className="w-3.5 h-3.5 shrink-0" /> My Portfolio &amp; Watchlist Shield
         </button>
       </div>
 
@@ -882,10 +882,10 @@ export default function BrokerSmartFlowTracker({
                 <Repeat className="w-4 h-4 animate-pulse" />
               </span>
               <div>
-                <h3 className="text-sm font-black text-white flex items-center gap-2">
-                  Institutional Capital Rotation Pairs (Pair-Trade Radar)
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 font-bold border border-indigo-500/30">
-                    {capitalRotations.length} Active Switching Pairs ({days}D)
+                <h3 className="text-sm font-black text-white flex flex-wrap items-center gap-2">
+                  <span>Institutional Capital Rotation Pairs (Pair-Trade Radar)</span>
+                  <span className="text-[10px] px-2 py-0.5 rounded-md bg-indigo-500/20 text-indigo-300 font-bold border border-indigo-500/30 whitespace-nowrap shrink-0">
+                    {capitalRotations.length} Active Pairs ({days}D)
                   </span>
                 </h3>
                 <p className="text-[11px] text-slate-400">

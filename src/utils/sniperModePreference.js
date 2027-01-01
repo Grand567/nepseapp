@@ -17,10 +17,10 @@ export const SNIPER_KIT_SERVICE_IDS = Object.freeze([
 ]);
 
 export const SNIPER_STOCK_TAB_IDS = Object.freeze([
-  'broker_analysis',
+  'overview',
+  'broker_dominance',
+  'technicals',
   'market_depth',
-  'dividends',
-  'ai_calc',
 ]);
 
 /**

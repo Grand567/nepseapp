@@ -267,8 +267,8 @@ export const HISTORICAL_SESSION_SERVICE_IDS = new Set([
 
 const FILTER_TABS = [
   { id: 'all', label: 'All Tools', icon: Sparkles },
-  { id: 'sniper-kit', label: '🎯 7–10D Sniper Kit (5)', icon: Crosshair },
-  { id: 'flagship', label: '⭐ Flagship Suites', icon: Sparkles },
+  { id: 'sniper-kit', label: '7–10D Sniper Kit (5)', icon: Crosshair },
+  { id: 'flagship', label: 'Flagship Suites', icon: Sparkles },
   { id: 'smart-money', label: 'Smart Money', icon: Crown },
   { id: 'trading', label: 'Trading & Setups', icon: TrendingUp },
   { id: 'valuation', label: 'Valuation & Picks', icon: Award },
@@ -294,7 +294,7 @@ interface ServiceDef { id: string; name: string; icon: LucideIcon; color: string
 const ALL_SERVICES: ServiceDef[] = [
   // ── 1. Flagship Analytical Suites (15 Tools) ──
   { id: 'swing-trade-selector',       name: '🎯 Short-Term Swing Selector & Edge Validator', icon: Target,             color: 'rose',    cat: 'flagship', star: true },
-  { id: 'alpha-sniper',               name: '🎯 Alpha Sniper · 15D SM13 Low-Sample (@Drabyashreebot)', icon: Crosshair,          color: 'emerald', cat: 'flagship', star: true },
+  { id: 'alpha-sniper',               name: 'Alpha Sniper · 15D SM13',                      icon: Crosshair,          color: 'emerald', cat: 'flagship', star: true },
   { id: 'master-100-profit',          name: '👑 Master Quantitative Alpha Engine',          icon: Crown,              color: 'emerald', cat: 'flagship', star: true },
   { id: 'multibagger-hunter',         name: '🎯 8-Gate Multibagger Hunter Screener',        icon: Target,             color: 'rose',    cat: 'flagship', star: true },
   { id: 'minervini-leaderboard',      name: '🏆 Minervini Stage 2 Leader Board + OAMI',     icon: Award,              color: 'purple',  cat: 'flagship', star: true },
@@ -2003,7 +2003,7 @@ export default function ServicesHub({
             data-lpignore="true"
             data-1p-ignore="true"
             style={{ caretColor: '#38bdf8' }}
-            placeholder="Search 90+ tools & 350+ NEPSE stocks..."
+            placeholder={`Search ${ALL_SERVICES.length} tools & 350+ NEPSE stocks...`}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => {
@@ -2301,7 +2301,7 @@ export default function ServicesHub({
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
               <span style={{ borderRadius: 99, background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.3)', padding: '2px 8px', fontWeight: 800, color: '#34d399' }}>
-                90+ Endpoints Live
+                {ALL_SERVICES.length} Tools Live
               </span>
             </div>
           </div>
