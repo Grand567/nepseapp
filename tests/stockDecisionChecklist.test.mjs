@@ -6,6 +6,7 @@ import {
   computeTopBrokerChurnPct,
   evaluateFiveGateBuyChecklist,
 } from '../src/utils/stockDecisionChecklist.js';
+import { isLockInSupplyCliffTrap } from '../src/utils/scanners.js';
 
 test('computeRiskPositionSize enforces 1% risk and 10-kitta NEPSE lots', () => {
   // Entry 400, SL 380 -> risk/share = 20. On Rs. 1,00,000, 1% risk = Rs. 1,000 -> 50 kitta
@@ -103,4 +104,27 @@ test('evaluateFiveGateBuyChecklist unwraps object stopLoss/target1 levels and de
   assert.equal(tech.status, 'PASS');
   assert.ok(tech.summary.includes('2.15:1'));
   assert.ok(res.sizing1L && res.sizing1L.kitta === 50);
+});
+
+test('isLockInSupplyCliffTrap preserves daysRemaining for VLUCL/UHEWA parity in 5-Gate card', () => {
+  // 1-arg object with promoterLockIn nested object (from /api/stock-detail/:symbol)
+  const vlucl = isLockInSupplyCliffTrap({ symbol: 'VLUCL', promoterLockIn: { daysRemaining: 8 } });
+  assert.equal(vlucl.isTrap, true);
+  assert.equal(vlucl.daysRemaining, 8);
+
+  // Legacy 2-arg call (symbol, stock) must not lose daysToLockInExpiry
+  const uhewa = isLockInSupplyCliffTrap('UHEWA', { symbol: 'UHEWA', daysToLockInExpiry: 44 });
+  assert.equal(uhewa.isTrap, true);
+  assert.equal(uhewa.daysRemaining, 44);
+
+  // Plug directly into evaluateFiveGateBuyChecklist -> Lock-In Safety MUST VETO
+  const res = evaluateFiveGateBuyChecklist({
+    stock: { symbol: 'VLUCL', ltp: 295.1 },
+    fundamentals: { eps: 4.7 },
+    lockInDaysRemaining: vlucl.daysRemaining,
+    isMarketOpenNow: false,
+  });
+  const lockGate = res.gates.find((g) => g.id === 'lockin');
+  assert.equal(lockGate.status, 'VETO');
+  assert.ok(lockGate.summary.includes('8d'));
 });

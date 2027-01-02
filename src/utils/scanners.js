@@ -130,33 +130,53 @@ export function evaluateSectorFundamentalAndLockinTraps({
  * Evaluates whether a stock is suffering from a Promoter or Mutual Fund Lock-In Supply Cliff (90–180 days)
  * or Low-Float Operator Cornering trap.
  */
-export function isLockInSupplyCliffTrap(stock = {}) {
-  const daysToLockIn = stock.daysToLockInExpiry ?? stock.lockInExpiryDays ?? stock.promoterLockInDays ?? null;
+export function isLockInSupplyCliffTrap(stockOrSymbol = {}, maybeStock = null) {
+  const stock = (typeof stockOrSymbol === 'object' && stockOrSymbol !== null)
+    ? stockOrSymbol
+    : (typeof maybeStock === 'object' && maybeStock !== null ? { ...maybeStock, symbol: maybeStock.symbol || stockOrSymbol } : { symbol: stockOrSymbol });
+
+  let daysToLockIn =
+    stock.daysToLockInExpiry ??
+    stock.lockInExpiryDays ??
+    stock.promoterLockInDays ??
+    stock.promoterUnlockDays ??
+    stock.promoterLockIn?.daysRemaining ??
+    null;
+
+  if ((daysToLockIn === null || daysToLockIn === undefined || daysToLockIn === '') && stock.promoterUnlockDate && stock.promoterUnlockDate !== 'Unlocked') {
+    const parsedMs = Date.parse(String(stock.promoterUnlockDate));
+    if (Number.isFinite(parsedMs)) {
+      const diff = Math.ceil((parsedMs - Date.now()) / (1000 * 60 * 60 * 24));
+      if (diff > 0) daysToLockIn = diff;
+    }
+  }
+
+  const numericDays = (daysToLockIn !== null && daysToLockIn !== undefined && daysToLockIn !== '' && Number.isFinite(Number(daysToLockIn)))
+    ? Number(daysToLockIn)
+    : null;
   const lockinType = stock.lockinType || (stock.mutualFundLockInDays != null ? 'mutual_fund' : 'promoter');
 
-  if (daysToLockIn !== null && daysToLockIn !== undefined && daysToLockIn !== '') {
-    const d = Number(daysToLockIn);
-    if (Number.isFinite(d) && d >= -30 && d <= 180) {
-      return {
-        isTrap: true,
-        reason: `Lock-in Supply Cliff: ${lockinType === 'mutual_fund' ? 'Mutual Fund' : 'Promoter'} lock-in ${d < 0 ? `expired ${Math.abs(d)} days ago` : `expires in ${d} days`} (-30 to 180d blackout window).`
-      };
-    }
+  if (numericDays !== null && numericDays >= -30 && numericDays <= 180) {
+    return {
+      isTrap: true,
+      daysRemaining: numericDays,
+      reason: `Lock-in Supply Cliff: ${lockinType === 'mutual_fund' ? 'Mutual Fund' : 'Promoter'} lock-in ${numericDays < 0 ? `expired ${Math.abs(numericDays)} days ago` : `expires in ${numericDays} days`} (-30 to 180d blackout window).`
+    };
   }
 
   const secEval = evaluateSectorFundamentalAndLockinTraps({
     symbol: stock.symbol,
     sector: stock.sector || stock.sectorName || '',
     fundamentals: stock.fundamentals || stock,
-    daysToLockInExpiry: daysToLockIn,
+    daysToLockInExpiry: numericDays,
     lockinType
   });
 
   if (!secEval.passed) {
-    return { isTrap: true, reason: secEval.detail };
+    return { isTrap: true, daysRemaining: numericDays, reason: secEval.detail };
   }
 
-  return { isTrap: false, reason: null };
+  return { isTrap: false, daysRemaining: numericDays, reason: null };
 }
 
 /**

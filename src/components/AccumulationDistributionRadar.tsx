@@ -1925,8 +1925,12 @@ export function AccumulationDistributionRadar({
             </div>
           </div>
           <div className="flex items-center gap-2 text-[11px] shrink-0">
-            <span className="px-2 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-800">
-              Session: <strong className="text-slate-200">{floorsheet.length > 0 ? `${floorsheet.length.toLocaleString()} trades` : 'Deep Cache'}</strong>
+            <span className="px-2 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-800 whitespace-nowrap">
+              {Object.keys(stockBrokerDataMap).length > 0 && floorsheet.length < 500 ? (
+                <>Ledger: <strong className="text-slate-200">{analyzedStocks.length} scrips (SQLite)</strong></>
+              ) : (
+                <>Session: <strong className="text-slate-200">{floorsheet.length > 0 ? `${floorsheet.length.toLocaleString()} trades` : 'Deep Cache'}</strong></>
+              )}
             </span>
             <span className="px-2 py-0.5 rounded bg-emerald-950/50 text-emerald-300 border border-emerald-800/40 font-bold">
               Market Bias: {stats.marketBias}

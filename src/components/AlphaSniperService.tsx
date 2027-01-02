@@ -65,15 +65,15 @@ export default function AlphaSniperService({ onSelectStock, stocks = [] }: Props
       <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3 sm:p-4 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-base sm:text-lg font-black text-white flex items-center gap-2">
-              <Crosshair className="w-4 h-4 text-emerald-400" />
-              Alpha Sniper · 15D SM13 Low-Sample Sleeve (@Drabyashreebot Sync)
+            <h2 className="text-base sm:text-lg font-black text-white flex flex-wrap items-center gap-2">
+              <Crosshair className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>Alpha Sniper · 15D SM13 Low-Sample Sleeve (@Drabyashreebot Sync)</span>
               {data?.asOfDate && (
-                <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 whitespace-nowrap shrink-0">
                   {data.asOfDate}
                 </span>
               )}
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 whitespace-nowrap shrink-0">
                 LOW-SAMPLE SLEEVE (N=43)
               </span>
             </h2>

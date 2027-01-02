@@ -281,7 +281,16 @@ export function PromoterSharesService({ onSelectStock }: { onSelectStock?: (stoc
               {filteredStocks.map((s) => (
                 <tr
                   key={s.symbol}
-                  onClick={() => onSelectStock?.({ symbol: s.symbol, name: s.name, sector: s.sector, ltp: s.ltp })}
+                  onClick={() => onSelectStock?.({
+                    symbol: s.symbol,
+                    name: s.name,
+                    sector: s.sector,
+                    ltp: s.ltp,
+                    daysToLockInExpiry: s.daysRemaining > 0 ? s.daysRemaining : null,
+                    promoterLockInDays: s.daysRemaining > 0 ? s.daysRemaining : null,
+                    promoterUnlockDate: s.lockInExpiryDate !== 'Unlocked' ? s.lockInExpiryDate : null,
+                    promoterHolding: s.promoterPct,
+                  })}
                   className={`transition hover:bg-slate-900/60 ${onSelectStock ? 'cursor-pointer' : ''}`}
                 >
                   <td className="p-2.5 sm:p-3">
