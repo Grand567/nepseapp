@@ -421,7 +421,8 @@ export function evaluateNrbRegulatorySafety(stock = {}) {
     }
   }
 
-  if (npl === null || car === null) {
+  const hasCoreSolvency = npl !== null && car !== null;
+  if (!hasCoreSolvency) {
     passSafetyGate = false;
   }
   if (missingMetrics.length > 0) {
@@ -430,12 +431,13 @@ export function evaluateNrbRegulatorySafety(stock = {}) {
 
   let dividendRisk = 'Safe / Eligible';
   if (hasHardBreach) dividendRisk = 'High Risk / Frozen';
-  else if (!passSafetyGate || missingMetrics.length > 0) dividendRisk = 'Unverified / Data Unavailable';
-  else if (issues.length > 0) dividendRisk = 'Caution / Monitor';
+  else if (!hasCoreSolvency) dividendRisk = 'Unverified / Data Unavailable';
+  else if (issues.some((m) => !m.startsWith('Unverified NRB filing:'))) dividendRisk = 'Caution / Monitor';
 
   return {
     isBfi: true,
     isVerified,
+    hasCoreSolvency,
     missingMetrics,
     passSafetyGate,
     dividendRisk,

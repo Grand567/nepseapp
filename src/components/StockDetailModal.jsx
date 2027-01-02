@@ -3825,7 +3825,14 @@ export default function StockDetailModal({
 
     const graham = calculateGrahamIntrinsicValue(eps, bvpsVal, ltp);
     const lynch = calculatePeterLynchMetrics(d, ltp);
-    const nrb = evaluateNrbRegulatorySafety(d);
+    const nrb = evaluateNrbRegulatorySafety({
+      ...d,
+      npl: d?.npl ?? liveDetail?.npl ?? null,
+      car: d?.car ?? liveDetail?.car ?? null,
+      cdRatio: d?.cdRatio ?? liveDetail?.cdRatio ?? null,
+      roe: roe > 0 ? roe : (d?.roe ?? liveDetail?.roe ?? null),
+    });
+    const nrbHasCore = Boolean(nrb.npl !== null && nrb.car !== null);
     const pubPct = stockMetrics?.publicPct ?? d?.publicPercentage ?? d?.publicFloatPct;
     const hasFloat = pubPct != null && !isNaN(Number(pubPct)) && Number(pubPct) > 0;
 
@@ -3836,7 +3843,7 @@ export default function StockDetailModal({
       { label: 'Reasonable Valuation Multiple (P/E < 30x)', pass: hasPe && pe > 0 && pe < 30, val: hasPe ? `${pe}x` : 'No data', hasData: hasPe },
       { label: `Peter Lynch Archetype (${lynch.archetype})`, pass: Boolean(lynch.hasRealGrowth && lynch.isGarp), val: lynch.hasRealGrowth && lynch.peg > 0 ? `PEG ${lynch.peg}x` : 'No YoY growth', hasData: Boolean(lynch.hasRealGrowth) },
       { label: 'Graham Margin of Safety (LTP ≤ V*)', pass: graham.isUndervalued, val: graham.intrinsicValue > 0 ? (graham.isUndervalued ? `Rs. ${graham.intrinsicValue} (+${graham.marginOfSafetyPct}% MoS)` : `Rs. ${graham.intrinsicValue} (${graham.downsideFromPricePct}% vs LTP)`) : 'Data pending', hasData: graham.intrinsicValue > 0 },
-      ...(nrb.isBfi ? [{ label: 'NRB Regulatory Dividend Safety', pass: nrb.passSafetyGate, val: nrb.dividendRisk, hasData: Boolean(nrb.isVerified || nrb.npl !== null || nrb.car !== null) }] : []),
+      ...(nrb.isBfi ? [{ label: 'NRB Regulatory Dividend Safety', pass: nrbHasCore && nrb.passSafetyGate, val: nrbHasCore ? `NPL ${nrb.npl}% · CAR ${nrb.car}%` : 'NPL/CAR N/A', hasData: nrbHasCore }] : []),
       { label: 'Adequate Liquidity & Free Float', pass: hasFloat && Number(pubPct) >= 20, val: hasFloat ? `${Number(pubPct).toFixed(1)}% Public` : 'No float data', hasData: hasFloat },
       { label: 'Dividend & Bonus Payout History', pass: hasDividend && bonusPayout > 0, val: bonusPayout > 0 ? `${bonusPayout}%` : (hasDividend ? 'No payout' : 'No data'), hasData: hasDividend },
       { label: 'Trend Above 200-Day SMA Support', pass: sma200Ref != null && ltp > 0 && ltp >= sma200Ref, val: sma200Ref != null ? (ltp >= sma200Ref ? `Above SMA200 (Rs. ${Number(sma200Ref).toFixed(1)})` : `Below SMA200 (Rs. ${Number(sma200Ref).toFixed(1)})`) : 'No 200-day data', hasData: sma200Ref != null }
@@ -3845,7 +3852,7 @@ export default function StockDetailModal({
     let score = 0;
     let realDataCount = 0;
     criteria.forEach(c => {
-      if (c.pass) score++;
+      if (c.hasData && c.pass) score++;
       if (c.hasData) realDataCount++;
     });
 
@@ -3859,7 +3866,7 @@ export default function StockDetailModal({
     else if (score <= 4) { rating = 'High Speculative Risk'; color = '#F43F5E'; }
 
     return { score, rating, color, criteria, realDataCount, insufficientData, totalCriteria: criteria.length };
-  }, [d, history12M, stockMetrics]);
+  }, [d, liveDetail, history12M, stockMetrics]);
 
   // Calculator State
   const calcInitializedSymRef = useRef('');
@@ -4703,7 +4710,47 @@ export default function StockDetailModal({
           const overviewOffloadWarning = realBrokerAnalysis?.operatorOffloadWarning || evaluateOperatorOffloadWarning(d.symbol, realBrokerAnalysis || d?.realBrokerAnalysis, d);
 
           // ── INSTITUTIONAL OPERATOR FLOOR & SAFE ENTRY RADAR DATA ──
-          const cumLedger = realBrokerAnalysis?.cumulative || getCumulativeBrokerData(d.symbol);
+          // Prefer live 5D SQLite broker ledger (broker5DData — fetched on Overview mount) so Overview's Smart Money gate matches Broker Dominance (1W) from second 0
+          const rawCumLedger = realBrokerAnalysis?.cumulative || getCumulativeBrokerData(d.symbol);
+          const b5Brokers = Array.isArray(broker5DData?.allBrokers) && broker5DData.allBrokers.length > 0
+            ? broker5DData.allBrokers
+            : (Array.isArray(broker5DData?.brokers) ? broker5DData.brokers : []);
+          const b5Accums = (Array.isArray(broker5DData?.topAccumulators) && broker5DData.topAccumulators.length > 0)
+            ? broker5DData.topAccumulators
+            : (Array.isArray(broker5DData?.topNetBuyers) && broker5DData.topNetBuyers.length > 0
+                ? broker5DData.topNetBuyers
+                : b5Brokers
+                    .map((b) => {
+                      const buyV = Number(b?.buyQty ?? b?.buyVol ?? b?.buyVolume ?? 0);
+                      const sellV = Number(b?.sellQty ?? b?.sellVol ?? b?.sellVolume ?? 0);
+                      const netQ = b?.netQty != null ? Number(b.netQty) : (b?.netVol != null ? Number(b.netVol) : (buyV - sellV));
+                      return { ...b, broker: b?.broker ?? b?.brokerId ?? b?.id, buyVol: buyV, sellVol: sellV, netQty: netQ };
+                    })
+                    .filter((b) => b.netQty > 0)
+                    .sort((a, b) => b.netQty - a.netQty));
+          const b5Dists = (Array.isArray(broker5DData?.topDistributors) && broker5DData.topDistributors.length > 0)
+            ? broker5DData.topDistributors
+            : (Array.isArray(broker5DData?.topNetSellers) && broker5DData.topNetSellers.length > 0
+                ? broker5DData.topNetSellers
+                : b5Brokers
+                    .map((b) => {
+                      const buyV = Number(b?.buyQty ?? b?.buyVol ?? b?.buyVolume ?? 0);
+                      const sellV = Number(b?.sellQty ?? b?.sellVol ?? b?.sellVolume ?? 0);
+                      const netQ = b?.netQty != null ? Number(b.netQty) : (b?.netVol != null ? Number(b.netVol) : (buyV - sellV));
+                      return { ...b, broker: b?.broker ?? b?.brokerId ?? b?.id, buyVol: buyV, sellVol: sellV, netQty: netQ };
+                    })
+                    .filter((b) => b.netQty < 0)
+                    .sort((a, b) => a.netQty - b.netQty));
+          const cumLedger = (b5Accums.length > 0 || b5Dists.length > 0)
+            ? {
+                ...(rawCumLedger || {}),
+                topAccumulators: b5Accums,
+                topDistributors: b5Dists,
+                sessionsCount: broker5DData?.tradingDays || 5,
+                institutionalCostBasis: Number(broker5DData?.bigBrokerVWAP || broker5DData?.vwap || rawCumLedger?.institutionalCostBasis || 0),
+                netCashBreakeven: Number(rawCumLedger?.netCashBreakeven || broker5DData?.bigBrokerVWAP || broker5DData?.vwap || 0),
+              }
+            : rawCumLedger;
           const operatorFloor = cumLedger?.institutionalCostBasis || Number(d.institutionalCostBasis || 0) || Number(realBrokerAnalysis?.vwap || 0) || Number(realBrokerAnalysis?.sessionVwap || 0) || 0;
           const netCashBreakeven = Number(cumLedger?.netCashBreakeven || operatorFloor);
           const validLtp = Number(d.ltp || 0);

@@ -1467,7 +1467,16 @@ export function queryPlayersChoices(db, opts = {}) {
     // Require genuine net accumulation dominance + multi-day persistence
     if (nbar < 1.1 || bcr3BuyPct < 22 || lead.buyDays < Math.min(2, sessionDates.length)) continue;
 
-    const corneringRisk = bcr3BuyPct >= 60 ? 'HIGH_CORNERING_RISK' : (bcr3BuyPct >= 48 ? 'MODERATE_CONCENTRATION' : 'HEALTHY_INSTITUTIONAL');
+    // Distinguish true low-float / high-churn operator cornering from liquid institutional conviction (e.g., SCB/GBBL)
+    const avgTurn20 = Number(csEntry.avgTurnover20 || 0);
+    const isThinOrSpeculative = (avgTurn20 > 0 && avgTurn20 < 5_000_000) || (epsVal !== null && epsVal < 5);
+    const isHighChurn = brokerChurnPct != null && brokerChurnPct >= 35;
+    const corneringRisk =
+      bcr3BuyPct >= 75 || (bcr3BuyPct >= 60 && (isHighChurn || isThinOrSpeculative))
+        ? 'HIGH_CORNERING_RISK'
+        : bcr3BuyPct >= 60
+          ? 'INSTITUTIONAL_CONCENTRATION'
+          : (bcr3BuyPct >= 48 ? 'MODERATE_CONCENTRATION' : 'HEALTHY_INSTITUTIONAL');
     const nplPenalty = nplVal !== null && nplVal > 5.0 ? -12 : 0;
     const lowEpsPenalty = epsVal !== null && epsVal < 5 ? -6 : 0;
     const strongFundBonus = epsVal !== null && epsVal >= 20 && (nplVal === null || nplVal <= 4.5) ? 6 : 0;

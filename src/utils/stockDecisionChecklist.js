@@ -135,11 +135,11 @@ export function evaluateFiveGateBuyChecklist({
     ? +((cumTopBuyNet / (cumTopBuyNet + cumTopSellNet)) * 100).toFixed(1)
     : null;
   const cumChurnPct = hasCumFlow
-    ? computeTopBrokerChurnPct([...cumAcc.slice(0, 5), ...cumDist.slice(0, 5)], 5)
+    ? computeTopBrokerChurnPct(cumAcc.length > 0 ? cumAcc : [...cumAcc.slice(0, 5), ...cumDist.slice(0, 5)], 5)
     : null;
 
   const brokersList = Array.isArray(brokerAnalysis?.brokers) ? brokerAnalysis.brokers : [];
-  const churnPct = toNum(brokerAnalysis?.brokerChurnPct) ?? cumChurnPct ?? computeTopBrokerChurnPct(brokersList, 5);
+  const churnPct = cumChurnPct ?? toNum(brokerAnalysis?.brokerChurnPct) ?? computeTopBrokerChurnPct(brokersList, 5);
   const explicitNetFlowPct = toNum(
     cumLedger?.netFlowPct ??
     brokerAnalysis?.smartMoneyNetFlowPct ??
