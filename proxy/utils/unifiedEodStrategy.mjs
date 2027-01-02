@@ -29,6 +29,7 @@ import {
 } from './alphaSniperEngine.mjs';
 import { stepH8PaperTrack } from './h8PaperTrackEngine.mjs';
 import { computeLiveSignalScorecard, formatLiveScorecardTelegramLine } from './liveSignalScorecard.mjs';
+import { scanStrictFiveGateDesk, formatFiveGateDeskTelegramHtml } from './fiveGateDeskEngine.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1946,6 +1947,13 @@ export function formatUnifiedEodTelegramHtml(selection) {
     if (p0Block) lines.push(p0Block);
   }
 
+  if (selection?.fiveGateDesk) {
+    const deskBlock = formatFiveGateDeskTelegramHtml(selection.fiveGateDesk, {
+      canonicalBreadthEma20: selection?.alphaSniper?.breadthPct ?? null,
+    });
+    if (deskBlock) lines.push(deskBlock, `──────────────────────────`);
+  }
+
   if (fg && fg.exposure === 0 && selection?.picks?.length > 0) {
     lines.push(`🟡 <b>WATCHLIST / STANDBY ONLY (Cash Gate 0% — Do Not Chase)</b>`);
   } else if (fg && fg.exposure === 0.5 && selection?.picks?.length > 0) {
@@ -2280,6 +2288,11 @@ export async function dispatchUnifiedEodStrategy({
       selection.alphaSniper = selectAlphaSniperPicks(activeDb, { ignoreCooldown: Boolean(chatId || dryRun) });
     } catch (asErr) {
       console.warn('[UnifiedEod] Alpha Sniper P0 evaluation notice:', asErr?.message || asErr);
+    }
+    try {
+      selection.fiveGateDesk = scanStrictFiveGateDesk(activeDb, { targetDate: effectiveDate || null, limit: 3 });
+    } catch (fgErr) {
+      console.warn('[UnifiedEod] Strict 5-Gate Desk evaluation notice:', fgErr?.message || fgErr);
     }
     try {
       selection.liveScorecard = computeLiveSignalScorecard(activeDb, { maxSignals: 250 });
