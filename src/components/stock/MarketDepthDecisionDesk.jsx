@@ -236,6 +236,31 @@ export default function MarketDepthDecisionDesk({
         </div>
       </div>
 
+      {/* Pre-Open / Off-Hours Live Verification Checklist */}
+      {!marketStatus?.isOpen && (
+        <div style={{
+          background: 'rgba(56, 189, 248, 0.08)',
+          border: '1px solid rgba(56, 189, 248, 0.30)',
+          borderRadius: 11,
+          padding: '8px 11px',
+          marginBottom: 11,
+          fontSize: 11.5,
+          color: '#cbd5e1',
+          lineHeight: 1.5
+        }}>
+          <div style={{ fontWeight: 800, color: '#38bdf8', marginBottom: 3 }}>
+            Next-Session Live Depth Checklist (11:00 AM – 3:00 PM NPT)
+          </div>
+          <div>
+            1. Confirm live <strong>OBIR ≥ 1.2×</strong> (buyer support) · 2. No ask wall &gt; 3× top bid · 3. Limit order ≤{' '}
+            <strong style={{ color: '#f8fafc', fontFamily: 'var(--font-mono)' }}>
+              {fmtRs(entryExitPlan?.levels?.entryHigh || (baseLtp > 0 ? +(baseLtp * 1.018).toFixed(1) : 0))}
+            </strong>{' '}
+            (never market-chase gap-ups).
+          </div>
+        </div>
+      )}
+
       {/* Interactive Fresh Entry vs Holder Toggle Bar */}
       <div style={{
         background: 'rgba(15, 23, 42, 0.72)',

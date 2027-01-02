@@ -600,7 +600,7 @@ export function AccumulationDistributionRadar({
   const [activeTab, setActiveTab] = useState<'radar' | 'archive' | 'diagnostic' | 'playbook' | 'smart-flow' | 'portfolio-shield'>(initialTab || 'radar');
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
   const [selectedStage, setSelectedStage] = useState<string>(initialStage || 'ALL');
-  const [step4Filter, setStep4Filter] = useState<'ALL' | 'SECTOR_LEADERS' | 'DAY1_STEALTH' | 'DAY2_PRIME' | 'VDU_COIL' | 'CHURN_TRAP' | 'ACCUMULATION' | 'TRAP'>('ALL');
+  const [step4Filter, setStep4Filter] = useState<'ALL' | 'CLEAN_PROFITABLE' | 'SECTOR_LEADERS' | 'DAY1_STEALTH' | 'DAY2_PRIME' | 'VDU_COIL' | 'CHURN_TRAP' | 'ACCUMULATION' | 'TRAP'>('ALL');
   const [selectedSector, setSelectedSector] = useState<string>('ALL');
   const [showBcr3Guide, setShowBcr3Guide] = useState(false);
   const [showAllSectorChamps, setShowAllSectorChamps] = useState(false);
@@ -1511,7 +1511,14 @@ export function AccumulationDistributionRadar({
       }
     }
 
-    if (step4Filter === 'SECTOR_LEADERS') {
+    if (step4Filter === 'CLEAN_PROFITABLE') {
+      list = list.filter((s) => {
+        if (!s.isAccumulation || s.isTrap || s.isDumping) return false;
+        const epsVal = s.eps != null && s.eps !== '' ? Number(s.eps) : null;
+        if (epsVal != null && Number.isFinite(epsVal) && epsVal <= 0) return false;
+        return true;
+      });
+    } else if (step4Filter === 'SECTOR_LEADERS') {
       const champSymbols = new Set(sectorChampions.map(c => c.symbol).filter(Boolean));
       list = list.filter((s) => champSymbols.has(s.symbol));
     } else if (step4Filter === 'DAY1_STEALTH') {
@@ -2952,6 +2959,13 @@ export function AccumulationDistributionRadar({
                 className={`px-2 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1 whitespace-nowrap ${step4Filter === 'CHURN_TRAP' ? 'bg-amber-600 text-white shadow' : 'text-amber-400 hover:bg-slate-800'}`}
               >
                 ⚖️ Churn Trap ({stats.churnCount})
+              </button>
+              <button
+                onClick={() => setStep4Filter(step4Filter === 'CLEAN_PROFITABLE' ? 'ALL' : 'CLEAN_PROFITABLE')}
+                className={`px-2 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1 whitespace-nowrap ${step4Filter === 'CLEAN_PROFITABLE' ? 'bg-emerald-500 text-slate-950 font-black shadow' : 'text-emerald-300 hover:bg-slate-800 border border-emerald-500/30'}`}
+                title="Accumulating stocks with EPS > 0 and no distribution/dump trap"
+              >
+                {step4Filter === 'CLEAN_PROFITABLE' ? '✓ Clean & Profitable' : 'Clean & Profitable'}
               </button>
               <button
                 onClick={() => setStep4Filter('ACCUMULATION')}

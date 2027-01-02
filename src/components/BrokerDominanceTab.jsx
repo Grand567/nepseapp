@@ -20,6 +20,7 @@ import {
   computeBrokerDominance,
   resolveDominanceTimeframe,
 } from '../utils/brokerDominanceEngine';
+import { computeTopBrokerChurnPct } from '../utils/stockDecisionChecklist';
 
 function fmtQty(n) {
   const num = Number(n);
@@ -46,7 +47,7 @@ function fmtPrice(n) {
 
 function BrokerDominanceContent({ symbol, fallbackBrokerData = null, stockSummary = null }) {
   const { openSubscriptionModal } = useSubscription();
-  const [timeframe, setTimeframe] = useState('1D'); // '1D' | '3D' | '1W' | '1M'
+  const [timeframe, setTimeframe] = useState('1W'); // Default to 5D institutional view ('1D' | '3D' | '1W' | '1M')
   const [topN, setTopN] = useState(5); // 5 | 10
   const [metric, setMetric] = useState('netKitta'); // 'netKitta' (default) | 'turnover'
   const [dominance, setDominance] = useState(null);
@@ -436,19 +437,49 @@ function BrokerDominanceContent({ symbol, fallbackBrokerData = null, stockSummar
                   {verdict?.headline || 'Buyer–Seller Balance'}
                 </div>
               </div>
-              <span
-                style={{
-                  background: toneBg,
-                  border: `1px solid ${toneColor}55`,
-                  color: toneColor,
-                  borderRadius: 999,
-                  padding: '4px 11px',
-                  fontSize: 11.5,
-                  fontWeight: 800,
-                }}
-              >
-                {verdict?.badge || 'Balanced'}
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                {(() => {
+                  const combined = [
+                    ...(activeCohort?.topBuyers || []),
+                    ...(activeCohort?.topSellers || []),
+                  ];
+                  const churnVal = computeTopBrokerChurnPct(combined, topN);
+                  if (churnVal == null) return null;
+                  const cColor = churnVal >= 45 ? '#FB7185' : churnVal >= 35 ? '#FBBF24' : '#34D399';
+                  const cBg = churnVal >= 45 ? 'rgba(244,63,94,0.14)' : churnVal >= 35 ? 'rgba(245,158,11,0.14)' : 'rgba(16,185,129,0.14)';
+                  const cLabel = churnVal >= 45 ? 'High Churn' : churnVal >= 35 ? 'Moderate Churn' : 'Clean <35%';
+                  return (
+                    <span
+                      title="Top-broker two-way turnover churn (min(buy,sell)/max(buy,sell)). <35% signals cleaner conviction accumulation."
+                      style={{
+                        background: cBg,
+                        border: `1px solid ${cColor}55`,
+                        color: cColor,
+                        borderRadius: 999,
+                        padding: '4px 10px',
+                        fontSize: 11,
+                        fontWeight: 800,
+                        fontFamily: 'var(--font-mono)',
+                      }}
+                    >
+                      Churn {churnVal}% · {cLabel}
+                    </span>
+                  );
+                })()}
+                <span
+                  style={{
+                    background: toneBg,
+                    border: `1px solid ${toneColor}55`,
+                    color: toneColor,
+                    borderRadius: 999,
+                    padding: '4px 11px',
+                    fontSize: 11.5,
+                    fontWeight: 800,
+                  }}
+                >
+                  {verdict?.badge || 'Balanced'}
+                </span>
+              </div>
             </div>
 
             <p style={{ fontSize: 12.5, color: '#CBD5E1', margin: '0 0 14px', lineHeight: 1.5 }}>
