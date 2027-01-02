@@ -1942,21 +1942,16 @@ export async function applyIpoDirect(account, companyShareId, appliedKitta = 10,
       return { success: false, message: `Pre-flight C-ASBA check failed: ${valResult.errors.join('; ')}` };
     }
 
-    // 7. Construct official CDSC createApplicantModel payload
-    const applyPayload = {
-      companyShareId: Number(targetCompanyShareId),
-      bankId: Number(bankId),
-      accountNumber: String(customer.accountNumber || '').trim(),
-      accountBranchId: Number(customer.accountBranchId || customer.branchId || 1),
-      accountTypeId: Number(customer.accountTypeId || 1),
-      customerId: Number(customer.id),
-      appliedKitta: String(appliedKitta),
-      crnNumber: crnNumber,
-      transactionPIN: transactionPIN,
-      demat: String(account.boid || auth.boid || '').trim(),
-      boid: String(account.boid || auth.boid || '').trim(),
-      ...(shareCriteriaId ? { shareCriteriaId } : {})
-    };
+    // 7. Construct official CDSC createApplicantModel payload using validated 16-digit demat + 8-digit boid
+    const applyPayload = buildCasbaApplyPayload({
+      companyShareId: targetCompanyShareId,
+      bankId,
+      customer,
+      appliedKitta,
+      crnNumber,
+      transactionPIN,
+      boid16: valResult.sanitizedPayload?.demat || account.boid || auth.boid || '',
+    });
 
     // 8. Submit application to official CDSC endpoint: /applicantForm/share/apply
     let { res: applyRes, authHeader: applyAuth } = await cdscAuthRequest({
@@ -2409,6 +2404,36 @@ export async function pullMeroShareWaccBatch(account, holdings = [], onProgress 
 // ─── Pre-flight C-ASBA Validation & Session Retry Mutex (Argon P8-01 / Patch 7) ───
 
 const activeTokenRefreshPromises = new Map(); // profileId -> Promise<newToken>
+
+/**
+ * Builds the canonical CDSC createApplicantModel JSON payload from validated inputs.
+ * Keeps `demat` as the full 16-digit BOID and `boid` as the 8-digit client ID.
+ */
+export function buildCasbaApplyPayload({
+  companyShareId,
+  bankId,
+  customer = {},
+  appliedKitta,
+  crnNumber,
+  transactionPIN,
+  boid16,
+}) {
+  const cleanDemat = String(boid16 || '').replace(/\D/g, '').trim();
+  const clientBoid8 = cleanDemat.length >= 8 ? cleanDemat.slice(-8) : cleanDemat;
+  return {
+    demat: cleanDemat,
+    boid: clientBoid8,
+    accountNumber: String(customer.accountNumber || '').trim(),
+    customerId: Number(customer.id),
+    accountBranchId: Number(customer.accountBranchId || customer.branchId || 1),
+    accountTypeId: Number(customer.accountTypeId || 1),
+    appliedKitta: String(Number(appliedKitta)),
+    crnNumber: String(crnNumber || '').trim(),
+    transactionPIN: String(transactionPIN || '').trim(),
+    companyShareId: Number(companyShareId),
+    bankId: Number(bankId),
+  };
+}
 
 /**
  * Pre-flight C-ASBA Safety Validator:
