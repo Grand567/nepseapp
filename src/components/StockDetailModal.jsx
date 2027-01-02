@@ -4789,10 +4789,17 @@ export default function StockDetailModal({
               />
               {/* ── 0. Unified 5-Gate Buy Readiness Card (1-Tap Jump to Core Tabs) ── */}
               {(() => {
-                const lockCheck = isLockInSupplyCliffTrap(d?.symbol, d);
+                const lockSource = { ...(d || {}), ...(liveDetail || {}), ...(rawFundamentalsForHub || {}) };
+                const lockCheck = isLockInSupplyCliffTrap(lockSource);
+                const resolvedLockDays =
+                  lockCheck?.daysRemaining ??
+                  liveDetail?.daysToLockInExpiry ??
+                  liveDetail?.promoterLockIn?.daysRemaining ??
+                  d?.daysToLockInExpiry ??
+                  null;
                 const checklist = evaluateFiveGateBuyChecklist({
                   stock: d,
-                  fundamentals: rawFundamentalsForHub || d,
+                  fundamentals: rawFundamentalsForHub || liveDetail || d,
                   brokerAnalysis: realBrokerAnalysis || d?.realBrokerAnalysis || null,
                   cumLedger,
                   orderFlowVeto: overviewOrderFlowVeto,
@@ -4800,7 +4807,7 @@ export default function StockDetailModal({
                   horizonTargets,
                   marketDepth,
                   isMarketOpenNow: isMarketOpen(),
-                  lockInDaysRemaining: lockCheck?.daysRemaining ?? null,
+                  lockInDaysRemaining: (resolvedLockDays != null && Number(resolvedLockDays) > 0) ? Number(resolvedLockDays) : null,
                   isOverextended,
                 });
                 const toneMap = {

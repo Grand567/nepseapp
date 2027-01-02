@@ -83,15 +83,15 @@ export default function SmartMoneyPlayersService({ initialMode = 'players-choice
       <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3 sm:p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-base sm:text-lg font-black text-white flex items-center gap-2">
-              {mode === 'broker-favourites' && <Crown className="w-4 h-4 text-amber-400" />}
-              {mode === 'players-choices' && <Users className="w-4 h-4 text-emerald-400" />}
-              {mode === 'circuit-setup' && <Zap className="w-4 h-4 text-rose-400" />}
-              {mode === 'broker-favourites' ? 'Per-Broker Favourites (#1–#101)' :
+            <h2 className="text-base sm:text-lg font-black text-white flex flex-wrap items-center gap-2">
+              {mode === 'broker-favourites' && <Crown className="w-4 h-4 text-amber-400 shrink-0" />}
+              {mode === 'players-choices' && <Users className="w-4 h-4 text-emerald-400 shrink-0" />}
+              {mode === 'circuit-setup' && <Zap className="w-4 h-4 text-rose-400 shrink-0" />}
+              <span>{mode === 'broker-favourites' ? 'Per-Broker Favourites (#1–#101)' :
                mode === 'players-choices' ? 'Players Choices (Multi-Day Institutional Desk)' :
-               'NEPSE ±15% Circuit Setup & T+2 Trap Guard'}
+               'NEPSE ±15% Circuit Setup & T+2 Trap Guard'}</span>
               {data?.asOfDate && (
-                <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 whitespace-nowrap shrink-0">
                   {data.asOfDate}
                 </span>
               )}
@@ -314,7 +314,7 @@ export default function SmartMoneyPlayersService({ initialMode = 'players-choice
                       className="font-bold text-emerald-300 hover:underline text-left cursor-pointer"
                       title={`Inspect Broker #${c.leadBrokerId} Favourites`}
                     >
-                      #{c.leadBrokerId} {c.leadBrokerName}
+                      #{c.leadBrokerId} {String(c.leadBrokerName || '').replace(/\s*\(#?\d+\)\s*$/, '')}
                     </button>
                     <div className="text-[10px] text-slate-400">Net buyer {c.leadPersistenceDays}/{c.windowSessions} sessions</div>
                   </td>

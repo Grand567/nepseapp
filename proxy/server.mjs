@@ -4053,13 +4053,31 @@ export async function getStockDetailInternal(symbol, forceRefresh = false) {
 
     // Backfill missing NPL / CAR / EPS / BookValue from SQLite scrip_fundamentals so Overview & Fundamentals stay in 100% parity
     try {
-      const sqlFund = db.prepare('SELECT eps_ttm, book_value_per_share, roe_pct, npl_pct, car_pct FROM scrip_fundamentals WHERE UPPER(symbol) = ? LIMIT 1').get(symbol);
+      const sqlFund = db.prepare('SELECT eps_ttm, book_value_per_share, roe_pct, npl_pct, car_pct, promoter_unlock_date FROM scrip_fundamentals WHERE UPPER(symbol) = ? LIMIT 1').get(symbol);
       if (sqlFund) {
         if ((detail.npl == null || detail.npl === '') && sqlFund.npl_pct != null) detail.npl = Number(sqlFund.npl_pct);
         if ((detail.car == null || detail.car === '') && sqlFund.car_pct != null) detail.car = Number(sqlFund.car_pct);
         if (!detail.eps && sqlFund.eps_ttm != null) detail.eps = Number(sqlFund.eps_ttm);
         if (!detail.bookValue && sqlFund.book_value_per_share != null) detail.bookValue = Number(sqlFund.book_value_per_share);
         if (!detail.roe && sqlFund.roe_pct != null) detail.roe = Number(sqlFund.roe_pct);
+        if (!detail.promoterUnlockDate && sqlFund.promoter_unlock_date) detail.promoterUnlockDate = sqlFund.promoter_unlock_date;
+      }
+    } catch (_) {}
+
+    // Attach canonical SEBON promoter lock-in expiry schedule (100% parity with /api/market/promoter-shares)
+    try {
+      const lockin = getScripPromoterLockin(symbol);
+      if (lockin) {
+        detail.promoterLockIn = lockin;
+        if (lockin.daysRemaining != null && Number(lockin.daysRemaining) > 0 && !lockin.isExpired) {
+          detail.daysToLockInExpiry = Number(lockin.daysRemaining);
+          detail.promoterLockInDays = Number(lockin.daysRemaining);
+          detail.promoterUnlockDate = lockin.lockinExpiry || detail.promoterUnlockDate || null;
+        }
+        if ((detail.promoterPercentage == null || detail.promoterPercentage === 0) && lockin.promoterRatio != null) {
+          detail.promoterPercentage = Number(lockin.promoterRatio);
+          detail.publicPercentage = Number(lockin.publicRatio ?? +(100 - Number(lockin.promoterRatio)).toFixed(1));
+        }
       }
     } catch (_) {}
 
