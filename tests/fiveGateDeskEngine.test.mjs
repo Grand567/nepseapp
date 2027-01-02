@@ -30,6 +30,7 @@ test('scanStrictFiveGateDesk returns verified SQLite setups enforcing all 5 gate
     const html = formatFiveGateDeskTelegramHtml(desk);
     assert.ok(html.includes('STRICT 5-GATE DESK'));
     assert.ok(html.includes(`?stock=${desk.picks[0].symbol}&tab=overview`));
+    assert.ok(html.includes('kitta'), 'Must label share sizing explicitly as kitta (never ambiguous k suffix)');
     assert.ok(html.includes('OBIR ≥ 1.1×') || html.includes('2.51× PF'));
   } finally {
     db.close();

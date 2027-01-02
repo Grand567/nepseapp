@@ -65,7 +65,8 @@ export function BreakoutTrapRadar({
         if (liveRes.status === 'fulfilled' && liveRes.value?.stocks) {
           setStocks(liveRes.value.stocks);
           if (!initialSymbol && liveRes.value.stocks.length > 0) {
-            setSelectedStockSymbol(liveRes.value.stocks[0].symbol);
+            const firstEquity = liveRes.value.stocks.find((s: any) => isPureNepseEquity({ symbol: s?.symbol, sector: s?.sector, name: s?.companyName || s?.name }));
+            setSelectedStockSymbol(firstEquity?.symbol || 'NABIL');
           }
         }
         if (fsRes.status === 'fulfilled') {

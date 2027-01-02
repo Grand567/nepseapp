@@ -4901,8 +4901,8 @@ export default function StockDetailModal({
                       </div>
                       {checklist.sizing1L && checklist.sizing1L.kitta > 0 && (
                         <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: '#cbd5e1', fontWeight: 700 }}>
-                          1% Risk Size: <strong style={{ color: '#34d399' }}>1L→{checklist.sizing1L.kitta}k</strong>
-                          {checklist.sizing5L?.kitta > 0 ? <> · <strong style={{ color: '#38bdf8' }}>5L→{checklist.sizing5L.kitta}k</strong></> : null}
+                          1% Risk Size: <strong style={{ color: '#34d399' }}>1L→{checklist.sizing1L.kitta} kitta</strong>
+                          {checklist.sizing5L?.kitta > 0 ? <> · <strong style={{ color: '#38bdf8' }}>5L→{checklist.sizing5L.kitta} kitta</strong></> : null}
                         </span>
                       )}
                     </div>

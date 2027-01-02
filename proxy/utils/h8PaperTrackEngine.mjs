@@ -9,7 +9,7 @@
  * Rules:
  *   - H8 (Paper-Trade Only): FastGate active + (Dots #8 with Churn <35% OR
  *       Mom RS>=67 + 5D NB3>=15% + 5D Churn<30%), max 5 slots (20%/slot),
- *       TP +8%, SL -8%, 40-session max hold, CDSC T+2 lock, SEBON + DP + 7.5% CGT.
+ *       TP +8%, SL -8%, 40-session max hold, CDSC T+2 lock, SEBON + DP + 5.0% CGT.
  *   - H3 (Reference Sleeve): FastGate active + Dots #8 with Churn <35%,
  *       max 5 slots (20%/slot), TP +6%, SL -10%, 40-session max hold, T+2 lock.
  */
@@ -27,7 +27,7 @@ const PROXY_DIR = path.resolve(__dirname, '..');
 const DEFAULT_STATE_PATH = path.join(PROXY_DIR, 'data', 'h8_paper_track_state.json');
 
 const INITIAL_CAPITAL = 1_000_000; // Rs. 10 Lakhs virtual capital per sleeve
-const SHORT_TERM_CGT = 0.075;
+const SHORT_TERM_CGT = 0.05; // Finance Act 2083 statutory short-term CGT (5.0%)
 const MAX_SLOTS = 5;
 
 function calcNepseLegFee(amountNpr, isSell) {

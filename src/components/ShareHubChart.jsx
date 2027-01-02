@@ -393,10 +393,8 @@ export default function ShareHubChart({
 
   const activeDataset = useMemo(() => {
     if (activeTf === '1D') {
-      if (intradayData.length > 0) return intradayData;
-      if (Array.isArray(rawHistory) && rawHistory.length > 0) {
-        return rawHistory.slice(-5);
-      }
+      // Never disguise 5 daily closes as 1D intraday ticks when intraday ticks are unavailable/loading
+      return intradayData.length > 0 ? intradayData : [];
     }
     return rawHistory;
   }, [activeTf, intradayData, rawHistory]);
