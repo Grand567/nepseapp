@@ -390,7 +390,7 @@ export function formatFiveGateDeskTelegramHtml(desk, { baseUrl = 'https://drabya
   desk.picks.forEach((p, idx) => {
     const deepUrl = `${baseUrl}/?stock=${encodeURIComponent(p.symbol)}&tab=overview`;
     const nplPart = p.npl != null ? ` • NPL ${p.npl}%` : '';
-    const sizePart = p.kitta1L ? `1L: ${p.kitta1L}k | 5L: ${p.kitta5L}k` : '—';
+    const sizePart = p.kitta1L ? `1L: ${p.kitta1L} kitta | 5L: ${p.kitta5L} kitta` : '—';
     lines.push(
       `<b>#${idx + 1} <a href="${deepUrl}"><code>$${escapeHtml(p.symbol)}</code></a></b> (${escapeHtml(p.sector)}) — <b>Rs. ${p.ltp}</b> (${p.dayRetPct >= 0 ? '+' : ''}${p.dayRetPct}%)`,
       `• 🏦 <b>Flow:</b> Buy Ctrl <b>${p.buyCtrlPct}%</b> | Churn ${p.wholeChurnPct}% (Top-5: <b>${p.top5ChurnPct}%</b>) | #${p.leadBrokerId} (${p.leadBuyDays}/${p.windowSessions}d, VWAP ${p.leadVwap})`,

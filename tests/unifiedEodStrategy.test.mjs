@@ -321,8 +321,8 @@ test('buildUnifiedEodSelection normalizes SHINE sector via NEPSE_UNIVERSE instea
   assert.equal(selection.picks[0].sector, 'Development Banks');
 
   const html = formatUnifiedEodTelegramHtml(selection);
-  assert.match(html, /\$SHINE<\/code><\/b> \(Development Banks\)/);
-  assert.doesNotMatch(html, /\$SHINE<\/code><\/b> \(Commercial Banks\)/);
+  assert.match(html, /\$SHINE<\/code>(?:<\/a>)?<\/b> \(Development Banks\)/);
+  assert.doesNotMatch(html, /\$SHINE<\/code>(?:<\/a>)?<\/b> \(Commercial Banks\)/);
 });
 
 

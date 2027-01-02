@@ -5408,6 +5408,13 @@ app.get('/api/ledger/live-today', async (req, res) => {
     }
     if (session) {
       session.market_status = detailedStatus?.session || (detailedStatus?.isOpen ? 'CONTINUOUS' : 'CLOSED');
+      session.is_market_closed_day = !isNepseTradingDay(new Date());
+      if (!session.stock_count && !detailedStatus?.isOpen) {
+        try {
+          const lastSettled = db.prepare(`SELECT MAX(trade_date) as d FROM daily_stock_summary WHERE COALESCE(is_quarantined, 0) = 0`).get();
+          session.latest_settled_session = lastSettled?.d || null;
+        } catch (_) {}
+      }
     }
     return res.json(session);
   } catch (err) {

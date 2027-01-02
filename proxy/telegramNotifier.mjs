@@ -4687,13 +4687,13 @@ export function formatUpgradedStealthAccumulationHtml(winner = {}) {
     : 'N/A';
   const rawNetRet = winner.retention10D ?? winner.retentionPct ?? winner.leadRetentionPct;
   const netRetNum = (rawNetRet !== null && rawNetRet !== undefined && Number.isFinite(Number(rawNetRet))) ? Number(rawNetRet) : null;
-  const rawChurn = winner.washChurnPct ?? winner.churnPct ?? (netRetNum !== null ? Math.max(0, 100 - netRetNum) : null);
+  const rawChurn = winner.washChurnPct ?? winner.churnPct ?? null;
   const washChurnNum = (rawChurn !== null && rawChurn !== undefined && Number.isFinite(Number(rawChurn))) ? Number(rawChurn) : null;
   const netRet = netRetNum !== null ? `${netRetNum.toFixed(0)}%` : 'N/A';
   const washChurnPct = washChurnNum !== null ? `${washChurnNum.toFixed(0)}%` : 'N/A';
   const isHighChurn = washChurnNum !== null && washChurnNum > 35;
   const gate0Text = washChurnNum === null
-    ? 'PENDING VERIFICATION (Unverified Churn Telemetry)'
+    ? (netRetNum !== null ? `PASSED (No Operator Dump | Delivery Retention: ${netRet})` : 'PENDING VERIFICATION (Unverified Churn Telemetry)')
     : isHighChurn
       ? `PASSED (No Operator Dump | ⚠️ Churn Elevated: ${washChurnPct})`
       : `100% PASSED (No Operator Dump / Clean Retention: ${netRet})`;
@@ -4701,7 +4701,12 @@ export function formatUpgradedStealthAccumulationHtml(winner = {}) {
   const rawLeadName = winner.leadBrokerId || winner.leadBroker
     ? (BROKER_NAMES[String(leadBrokerId)] || winner.leadBrokerName || `Broker #${leadBrokerId}`)
     : (winner.leadBrokerName || 'Unverified');
-  const cleanLeadBroker = escapeHtml(String(rawLeadName).replace(/\s+(Securities|Investment|Broking|Stock|House|Limited|Ltd)\b/gi, '').trim());
+  const cleanLeadBroker = escapeHtml(
+    String(rawLeadName)
+      .replace(/\s*\(#?\d+\)\s*$/, '')
+      .replace(/\s+(Pvt\.?\s*)?(Limited|Ltd\.?)\s*$/i, '')
+      .trim() || String(rawLeadName)
+  );
   const rawVdu = winner.vdu ?? winner.vduRatio;
   const vduNum = (rawVdu !== null && rawVdu !== undefined && Number.isFinite(Number(rawVdu))) ? Number(rawVdu) : null;
   const vdu = vduNum !== null ? `${vduNum.toFixed(2)}x` : 'N/A';
@@ -4714,8 +4719,10 @@ export function formatUpgradedStealthAccumulationHtml(winner = {}) {
   // 1% Risk Sizing & Asymmetrical R:R
   const riskPerShare = Math.max(1, Math.abs(Number(winner.entryHigh || basePrice) - Number(sl)));
   const rrr = Number(winner.rrr || ((Number(t2) - basePrice) / Math.max(1, basePrice - Number(sl))).toFixed(2));
-  const qty1L = Math.max(10, Math.floor(1000 / riskPerShare));
-  const qty5L = Math.max(50, Math.floor(5000 / riskPerShare));
+  const qty1LRaw = Math.min(Math.floor(1000 / riskPerShare), Math.floor(100000 / basePrice));
+  const qty5LRaw = Math.min(Math.floor(5000 / riskPerShare), Math.floor(500000 / basePrice));
+  const qty1L = qty1LRaw >= 10 ? Math.floor(qty1LRaw / 10) * 10 : Math.max(0, qty1LRaw);
+  const qty5L = qty5LRaw >= 10 ? Math.floor(qty5LRaw / 10) * 10 : Math.max(0, qty5LRaw);
   const deploy1L = (qty1L * basePrice).toLocaleString();
   const deploy5L = (qty5L * basePrice).toLocaleString();
 
@@ -4759,13 +4766,13 @@ export function formatUpgradedStealthAccumulationHtml(winner = {}) {
     `• Top 3 Buyer Concentration (BCR3): <b>${bcr3Buy}</b> vs BCR3 Sell <b>${bcr3Sell}</b> (Net Spread: <b>${bcr3SpreadStr}</b>)`,
     `• Clean Delivery Retention: <b>${netRet}</b> | <b>Wash-Churn Rate:</b> <b>${washChurnPct}</b> (${washChurnNum === null ? '⏳ Unverified' : washChurnNum <= 35 ? '&lt;= 35% Clean ✅' : '&gt; 35% Elevated Churn ⚠️'})`,
     `• Wyckoff Volume Dry-Up (VDU): <b>${vdu}</b> (${vduLabel})`,
-    `• Chaikin Money Flow (CMF): <b>${cmfStr}</b> (Institutional Flow)`,
+    `• Chaikin Money Flow (CMF): <b>${cmfStr}</b>${cmfVal !== null ? ' (Institutional Flow)' : ''}`,
     ``,
     `🚀 <b>LAYER 4: DUAL-TRACK RALLY &amp; IGNITION HORIZON (v2.0)</b>`,
     `• 🧭 <b>Rally Track:</b> <b>${rallyHorizonLabel}</b>`,
     `• 📋 <b>Allocation Guide:</b> <b>${escapeHtml(upgradedTrackDisplay.tierBadge)}</b> — <i>${escapeHtml(upgradedTrackDisplay.allocationGuide)}</i>`,
     `• ⚡ <b>Ignition / Survival Trigger:</b> <b>${escapeHtml(triggerSummary)}</b>`,
-    `• 🧲 <b>5D Free-Float Cornered:</b> <b>${freeFloatCorneredPct.toFixed(2)}%</b> of Sector Public Float ${freeFloatCorneredPct >= 1.0 ? '🔥 (Float Squeeze Active — Supply Drying Up)' : '✅ (Institutional Accumulation)'}`,
+    `• 🧲 <b>5D Free-Float Cornered:</b> <b>${freeFloatCorneredPct.toFixed(2)}%</b> of Est. Public Float ${freeFloatCorneredPct >= 1.0 ? '🔥 (Float Squeeze Active — Supply Drying Up)' : '✅ (Institutional Accumulation)'}`,
     `• 🕯️ <b>Close Location Value (CLV):</b> <b>${clvPct}</b> (Upper-Wick Ratio: <b>${wickPct}</b> &lt;= 45% Safe)`,
     `━━━━━━━━━━━━━━━━━━━━━━━━━━`,
     `🎯 <b>LAYER 5: DYNAMIC RATCHET EXECUTION TICKET</b>`,
@@ -4923,9 +4930,12 @@ export function formatInstantExecutionTicketHtml(d = {}) {
   
   // Position Sizing per 1% Risk: Risk = 1,000 on 1 Lakh, 5,000 on 5 Lakh, 10,000 on 10 Lakh
   const riskPerShare = Math.max(1, numLimit - Number(sl));
-  const qty1L = Math.max(10, Math.floor(1000 / riskPerShare));
-  const qty5L = Math.max(50, Math.floor(5000 / riskPerShare));
-  const qty10L = Math.max(100, Math.floor(10000 / riskPerShare));
+  const qty1LRaw = Math.min(Math.floor(1000 / riskPerShare), Math.floor(100000 / numLimit));
+  const qty5LRaw = Math.min(Math.floor(5000 / riskPerShare), Math.floor(500000 / numLimit));
+  const qty10LRaw = Math.min(Math.floor(10000 / riskPerShare), Math.floor(1000000 / numLimit));
+  const qty1L = qty1LRaw >= 10 ? Math.floor(qty1LRaw / 10) * 10 : Math.max(0, qty1LRaw);
+  const qty5L = qty5LRaw >= 10 ? Math.floor(qty5LRaw / 10) * 10 : Math.max(0, qty5LRaw);
+  const qty10L = qty10LRaw >= 10 ? Math.floor(qty10LRaw / 10) * 10 : Math.max(0, qty10LRaw);
   
   const deploy1L = (qty1L * numLimit).toLocaleString();
   const deploy5L = (qty5L * numLimit).toLocaleString();

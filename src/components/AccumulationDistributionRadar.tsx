@@ -1004,7 +1004,10 @@ export function AccumulationDistributionRadar({
           const liveStocks = Array.isArray(liveRes?.stocks) ? liveRes.stocks : [];
           if (liveStocks.length > 0) {
             setStocks(liveStocks);
-            if (!initialSymbol) setSelectedStockSymbol(liveStocks[0].symbol);
+            if (!initialSymbol) {
+              const firstEquity = liveStocks.find((s: any) => isPureNepseEquity(s));
+              setSelectedStockSymbol(firstEquity?.symbol || 'NABIL');
+            }
           }
           return liveStocks;
         }).catch(() => []);

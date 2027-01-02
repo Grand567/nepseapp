@@ -1998,7 +1998,8 @@ function Dashboard({
                 recovered = await servicesApi.fetchNepseIntradayGraph(sym, true);
               } catch (_) {}
               if (!active) return;
-              if (Array.isArray(recovered) && recovered.length > 1) {
+              const hasRecoveredIntradayTicks = Array.isArray(recovered) && recovered.length > 1 && recovered.some(pt => /\d{1,2}:\d{2}/.test(String(pt?.time || pt?.date || '')));
+              if (hasRecoveredIntradayTicks) {
                 setHeroHistory(recovered);
               } else {
                 setHeroHistory([]);
@@ -3017,7 +3018,8 @@ function Dashboard({
       });
       let baseSeries = heroHistory;
       if (!hasIntradayTicks) {
-        return heroHistory.length >= 2 ? heroHistory : [];
+        // Strictly reject multi-day daily closes inside the 1D intraday chart
+        return [];
       }
       // Reconcile 1D chart's final point with indices.nepse.value when closed
       // Anchor curve end to settled closing value (matching headline).
@@ -3878,7 +3880,7 @@ function Dashboard({
                 <span style={{ fontSize: 13, fontWeight: 900, color: '#ffffff' }}>Market Breadth & Circuits</span>
                 {(cachedSummaryForBreadth?.advances != null && (cachedSummaryForBreadth.advances > 0 || cachedSummaryForBreadth.declines > 0)) ? (
                   <span style={{ fontSize: 11, color: '#38bdf8', background: 'rgba(56, 189, 248, 0.12)', border: '1px solid rgba(56, 189, 248, 0.25)', padding: '1px 7px', borderRadius: 6, fontWeight: 700 }}>
-                    Official NEPSE: {cachedSummaryForBreadth.advances} Adv / {cachedSummaryForBreadth.declines} Dec / {cachedSummaryForBreadth.unchanged} Unc
+                    Official NEPSE (All): {cachedSummaryForBreadth.advances} Adv / {cachedSummaryForBreadth.declines} Dec / {cachedSummaryForBreadth.unchanged} Unc
                   </span>
                 ) : (advancedCount > 0 || declinedCount > 0) ? (
                   <span style={{ fontSize: 11, color: '#38bdf8', background: 'rgba(56, 189, 248, 0.12)', border: '1px solid rgba(56, 189, 248, 0.25)', padding: '1px 7px', borderRadius: 6, fontWeight: 700 }}>

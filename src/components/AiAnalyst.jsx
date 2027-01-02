@@ -953,7 +953,7 @@ const GuruResponse = ({ data, type, onDeployPaperTrade }) => {
             Institutional Quant Intelligence
           </h3>
           <p style={{ fontSize: 12.5, color: '#94a3b8', margin: 0, lineHeight: 1.5 }}>
-            Automated multi-factor quantitative models computed directly from real NEPSE NOTS data across 540 listed securities.
+            Automated multi-factor quantitative models computed directly from real NEPSE NOTS data{Array.isArray(marketStocks) && marketStocks.length > 0 ? ` across ${marketStocks.length} listed securities` : ''}.
           </p>
         </div>
 
@@ -2491,7 +2491,7 @@ Format as plain text (not JSON) for this conversational response.`;
               Select Security for Quant Analysis
             </span>
             <span style={{ fontSize: 12, fontFamily: 'var(--font-mono)', fontWeight: 600, color: '#94a3b8' }}>
-              540 Listed Securities
+              {Array.isArray(marketStocks) && marketStocks.length > 0 ? `${marketStocks.length} Listed Securities` : 'Active Listed Securities'}
             </span>
           </div>
 
