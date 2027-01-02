@@ -233,6 +233,54 @@ export default function MeroShareHub({ apiStatus, marketStocks = [], userId = 'g
   const [queryMode, setQueryMode] = useState('cors-proxy'); // Default to cors-proxy for real CDSC queries
   const [selectedAccountIds, setSelectedAccountIds] = useState([]);
   const [accountSearchQuery, setAccountSearchQuery] = useState('');
+  const [copiedBadgeKey, setCopiedBadgeKey] = useState('');
+  const [manualAppliedMap, setManualAppliedMap] = useState(() => {
+    try {
+      const raw = localStorage.getItem('drabyashree_manual_ipo_applied_v1');
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  const copyQuickField = async (value, label, badgeKey) => {
+    const text = String(value || '').trim();
+    if (!text) {
+      showToast(`${label} not saved for this account.`, 'warning');
+      return;
+    }
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedBadgeKey(badgeKey);
+      setTimeout(() => setCopiedBadgeKey(prev => (prev === badgeKey ? '' : prev)), 1500);
+      showToast(`${label} copied`, 'success');
+    } catch {
+      showToast(`Could not copy ${label}`, 'error');
+    }
+  };
+
+  const toggleManualApplied = (issueKey, profileId) => {
+    const key = `${issueKey || 'active'}:${profileId}`;
+    setManualAppliedMap(prev => {
+      const next = { ...prev, [key]: !prev[key] };
+      if (!next[key]) delete next[key];
+      try {
+        localStorage.setItem('drabyashree_manual_ipo_applied_v1', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
 
 
   // Sub Tabs & Portfolio state
@@ -936,7 +984,7 @@ export default function MeroShareHub({ apiStatus, marketStocks = [], userId = 'g
         const profile = targetProfiles[i];
 
         if (i > 0) {
-          await new Promise(r => setTimeout(r, 1200));
+          await new Promise(r => setTimeout(r, 2000));
         }
 
         setApplyResults(prev => [
@@ -2167,13 +2215,15 @@ export default function MeroShareHub({ apiStatus, marketStocks = [], userId = 'g
                           display: 'grid', 
                           gridTemplateColumns: '1fr', 
                           gap: 10, 
-                          maxHeight: 220, 
+                          maxHeight: 340, 
                           overflowY: 'auto', 
                           padding: '4px 4px 4px 0',
                           marginBottom: 16
                         }}>
                           {profiles.filter(filterProfileBySearch).map(p => {
                             const isChecked = selectedAccountIds.includes(p.id);
+                            const activeIssueKey = String(selectedIpo || manualCompanyId || 'active');
+                            const isMarkedApplied = Boolean(manualAppliedMap[`${activeIssueKey}:${p.id}`]);
                             return (
                               <div 
                                 key={p.id}
@@ -2184,40 +2234,108 @@ export default function MeroShareHub({ apiStatus, marketStocks = [], userId = 'g
                                 }}
                                 style={{ 
                                   display: 'flex', 
-                                  justifyContent: 'space-between', 
-                                  alignItems: 'center', 
-                                  padding: '12px 16px', 
+                                  flexDirection: 'column',
+                                  gap: 10,
+                                  padding: '12px 14px', 
                                   borderRadius: 'var(--radius-md)',
-                                  background: isChecked ? 'rgba(59,130,246,0.12)' : 'rgba(255,255,255,0.02)',
-                                  border: isChecked ? '2px solid #3b82f6' : '1.5px solid var(--border)',
+                                  background: isMarkedApplied
+                                    ? 'rgba(16,185,129,0.10)'
+                                    : (isChecked ? 'rgba(59,130,246,0.12)' : 'rgba(255,255,255,0.02)'),
+                                  border: isMarkedApplied
+                                    ? '1.5px solid rgba(16,185,129,0.55)'
+                                    : (isChecked ? '2px solid #3b82f6' : '1.5px solid var(--border)'),
                                   cursor: 'pointer',
                                   transition: 'var(--transition)'
                                 }}
                               >
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                                  <div style={{ 
-                                    width: 22, 
-                                    height: 22, 
-                                    borderRadius: 6, 
-                                    border: isChecked ? '2px solid #60a5fa' : '2px solid #64748b',
-                                    background: isChecked ? '#2563eb' : 'transparent',
-                                    display: 'flex', 
-                                    alignItems: 'center', 
-                                    justifyContent: 'center',
-                                    transition: 'var(--transition)'
-                                  }}>
-                                    {isChecked && <Check style={{ width: 15, height: 15, color: '#ffffff', strokeWidth: 3 }} />}
-                                  </div>
-                                  <div>
-                                    <div style={{ fontSize: 15, fontWeight: 800, color: '#ffffff' }}>{p.name || 'Account'}</div>
-                                    <div style={{ fontSize: 13, fontWeight: 700, color: '#93c5fd', fontFamily: 'var(--font-mono)', marginTop: 2 }}>
-                                      BOID: {p.boid || ''}
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                                    <div style={{ 
+                                      width: 22, 
+                                      height: 22, 
+                                      borderRadius: 6, 
+                                      flexShrink: 0,
+                                      border: isChecked ? '2px solid #60a5fa' : '2px solid #64748b',
+                                      background: isChecked ? '#2563eb' : 'transparent',
+                                      display: 'flex', 
+                                      alignItems: 'center', 
+                                      justifyContent: 'center',
+                                      transition: 'var(--transition)'
+                                    }}>
+                                      {isChecked && <Check style={{ width: 15, height: 15, color: '#ffffff', strokeWidth: 3 }} />}
+                                    </div>
+                                    <div style={{ minWidth: 0 }}>
+                                      <div style={{ fontSize: 15, fontWeight: 800, color: '#ffffff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name || 'Account'}</div>
+                                      <div style={{ fontSize: 12.5, fontWeight: 700, color: '#93c5fd', fontFamily: 'var(--font-mono)', marginTop: 2 }}>
+                                        BOID: {p.boid || ''}
+                                      </div>
                                     </div>
                                   </div>
+                                  <span style={{ fontSize: 12, color: '#38bdf8', background: 'rgba(56,189,248,0.12)', padding: '4px 10px', borderRadius: 50, fontWeight: 800, border: '1px solid rgba(56,189,248,0.3)', flexShrink: 0 }}>
+                                    {p.username || ''}
+                                  </span>
                                 </div>
-                                <span style={{ fontSize: 12.5, color: '#38bdf8', background: 'rgba(56,189,248,0.12)', padding: '4px 10px', borderRadius: 50, fontWeight: 800, border: '1px solid rgba(56,189,248,0.3)' }}>
-                                  {p.username || ''}
-                                </span>
+                                <div
+                                  onClick={(e) => e.stopPropagation()}
+                                  style={{ display: 'flex', flexWrap: 'wrap', gap: 6, paddingTop: 4, borderTop: '1px solid rgba(255,255,255,0.06)' }}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => copyQuickField(p.username, 'Username', `user:${p.id}`)}
+                                    style={{
+                                      display: 'inline-flex', alignItems: 'center', gap: 4,
+                                      padding: '4px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700,
+                                      background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.12)',
+                                      color: copiedBadgeKey === `user:${p.id}` ? '#34d399' : '#cbd5e1', cursor: 'pointer'
+                                    }}
+                                  >
+                                    {copiedBadgeKey === `user:${p.id}` ? <Check style={{ width: 11, height: 11 }} /> : <Copy style={{ width: 11, height: 11 }} />}
+                                    User
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => copyQuickField(p.boid, 'BOID', `boid:${p.id}`)}
+                                    style={{
+                                      display: 'inline-flex', alignItems: 'center', gap: 4,
+                                      padding: '4px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700,
+                                      background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.12)',
+                                      color: copiedBadgeKey === `boid:${p.id}` ? '#34d399' : '#cbd5e1', cursor: 'pointer'
+                                    }}
+                                  >
+                                    {copiedBadgeKey === `boid:${p.id}` ? <Check style={{ width: 11, height: 11 }} /> : <Copy style={{ width: 11, height: 11 }} />}
+                                    BOID
+                                  </button>
+                                  {p.crn && (
+                                    <button
+                                      type="button"
+                                      onClick={() => copyQuickField(p.crn, 'CRN', `crn:${p.id}`)}
+                                      style={{
+                                        display: 'inline-flex', alignItems: 'center', gap: 4,
+                                        padding: '4px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700,
+                                        background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.12)',
+                                        color: copiedBadgeKey === `crn:${p.id}` ? '#34d399' : '#cbd5e1', cursor: 'pointer'
+                                      }}
+                                    >
+                                      {copiedBadgeKey === `crn:${p.id}` ? <Check style={{ width: 11, height: 11 }} /> : <Copy style={{ width: 11, height: 11 }} />}
+                                      CRN
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleManualApplied(activeIssueKey, p.id)}
+                                    style={{
+                                      marginLeft: 'auto',
+                                      display: 'inline-flex', alignItems: 'center', gap: 4,
+                                      padding: '4px 9px', borderRadius: 6, fontSize: 11, fontWeight: 800,
+                                      background: isMarkedApplied ? 'rgba(16,185,129,0.22)' : 'rgba(148,163,184,0.10)',
+                                      border: isMarkedApplied ? '1px solid rgba(16,185,129,0.5)' : '1px solid rgba(148,163,184,0.25)',
+                                      color: isMarkedApplied ? '#34d399' : '#94a3b8', cursor: 'pointer'
+                                    }}
+                                  >
+                                    {isMarkedApplied ? <Check style={{ width: 11, height: 11 }} /> : null}
+                                    {isMarkedApplied ? 'Applied' : 'Mark Applied'}
+                                  </button>
+                                </div>
                               </div>
                             );
                           })}
@@ -2352,13 +2470,15 @@ export default function MeroShareHub({ apiStatus, marketStocks = [], userId = 'g
                           display: 'grid', 
                           gridTemplateColumns: '1fr', 
                           gap: 10, 
-                          maxHeight: 220, 
+                          maxHeight: 340, 
                           overflowY: 'auto', 
                           padding: '4px 4px 4px 0',
                           marginBottom: 16
                         }}>
                           {profiles.filter(filterProfileBySearch).map(p => {
                             const isChecked = selectedAccountIds.includes(p.id);
+                            const activeIssueKey = String(selectedIpo || manualCompanyId || 'active');
+                            const isMarkedApplied = Boolean(manualAppliedMap[`${activeIssueKey}:${p.id}`]);
                             return (
                               <div 
                                 key={p.id}
@@ -2369,40 +2489,65 @@ export default function MeroShareHub({ apiStatus, marketStocks = [], userId = 'g
                                 }}
                                 style={{ 
                                   display: 'flex', 
-                                  justifyContent: 'space-between', 
-                                  alignItems: 'center', 
-                                  padding: '12px 16px', 
+                                  flexDirection: 'column',
+                                  gap: 10,
+                                  padding: '12px 14px', 
                                   borderRadius: 'var(--radius-md)',
-                                  background: isChecked ? 'rgba(59,130,246,0.12)' : 'rgba(255,255,255,0.02)',
-                                  border: isChecked ? '2px solid #3b82f6' : '1.5px solid var(--border)',
+                                  background: isMarkedApplied
+                                    ? 'rgba(16,185,129,0.10)'
+                                    : (isChecked ? 'rgba(59,130,246,0.12)' : 'rgba(255,255,255,0.02)'),
+                                  border: isMarkedApplied
+                                    ? '1.5px solid rgba(16,185,129,0.55)'
+                                    : (isChecked ? '2px solid #3b82f6' : '1.5px solid var(--border)'),
                                   cursor: 'pointer',
                                   transition: 'var(--transition)'
                                 }}
                               >
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                                  <div style={{ 
-                                    width: 22, 
-                                    height: 22, 
-                                    borderRadius: 6, 
-                                    border: isChecked ? '2px solid #60a5fa' : '2px solid #64748b',
-                                    background: isChecked ? '#2563eb' : 'transparent',
-                                    display: 'flex', 
-                                    alignItems: 'center', 
-                                    justifyContent: 'center',
-                                    transition: 'var(--transition)'
-                                  }}>
-                                    {isChecked && <Check style={{ width: 15, height: 15, color: '#ffffff', strokeWidth: 3 }} />}
-                                  </div>
-                                  <div>
-                                    <div style={{ fontSize: 15, fontWeight: 800, color: '#ffffff' }}>{p.name || 'Account'}</div>
-                                    <div style={{ fontSize: 13, fontWeight: 700, color: '#93c5fd', fontFamily: 'var(--font-mono)', marginTop: 2 }}>
-                                      BOID: {p.boid || ''}
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                                    <div style={{ 
+                                      width: 22, 
+                                      height: 22, 
+                                      borderRadius: 6, 
+                                      flexShrink: 0,
+                                      border: isChecked ? '2px solid #60a5fa' : '2px solid #64748b',
+                                      background: isChecked ? '#2563eb' : 'transparent',
+                                      display: 'flex', 
+                                      alignItems: 'center', 
+                                      justifyContent: 'center',
+                                      transition: 'var(--transition)'
+                                    }}>
+                                      {isChecked && <Check style={{ width: 15, height: 15, color: '#ffffff', strokeWidth: 3 }} />}
+                                    </div>
+                                    <div style={{ minWidth: 0 }}>
+                                      <div style={{ fontSize: 15, fontWeight: 800, color: '#ffffff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name || 'Account'}</div>
+                                      <div style={{ fontSize: 12.5, fontWeight: 700, color: '#93c5fd', fontFamily: 'var(--font-mono)', marginTop: 2 }}>
+                                        BOID: {p.boid || ''}
+                                      </div>
                                     </div>
                                   </div>
+                                  <span style={{ fontSize: 12, color: '#38bdf8', background: 'rgba(56,189,248,0.12)', padding: '4px 10px', borderRadius: 50, fontWeight: 800, border: '1px solid rgba(56,189,248,0.3)', flexShrink: 0 }}>
+                                    {p.username || ''}
+                                  </span>
                                 </div>
-                                <span style={{ fontSize: 12.5, color: '#38bdf8', background: 'rgba(56,189,248,0.12)', padding: '4px 10px', borderRadius: 50, fontWeight: 800, border: '1px solid rgba(56,189,248,0.3)' }}>
-                                  {p.username || ''}
-                                </span>
+                                <div
+                                  onClick={(e) => e.stopPropagation()}
+                                  style={{ display: 'flex', flexWrap: 'wrap', gap: 6, paddingTop: 4, borderTop: '1px solid rgba(255,255,255,0.06)' }}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => copyQuickField(p.boid, 'BOID', `chk-boid:${p.id}`)}
+                                    style={{
+                                      display: 'inline-flex', alignItems: 'center', gap: 4,
+                                      padding: '4px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700,
+                                      background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.12)',
+                                      color: copiedBadgeKey === `chk-boid:${p.id}` ? '#34d399' : '#cbd5e1', cursor: 'pointer'
+                                    }}
+                                  >
+                                    {copiedBadgeKey === `chk-boid:${p.id}` ? <Check style={{ width: 11, height: 11 }} /> : <Copy style={{ width: 11, height: 11 }} />}
+                                    Copy BOID
+                                  </button>
+                                </div>
                               </div>
                             );
                           })}
