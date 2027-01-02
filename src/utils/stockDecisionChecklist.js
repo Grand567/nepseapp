@@ -145,9 +145,9 @@ export function evaluateFiveGateBuyChecklist({
     brokerAnalysis?.smartMoneyNetFlowPct ??
     brokerAnalysis?.netFlowPct
   );
-  // Normalize cumulative buy control (50% = 0% balanced, 61.8% = +23.6% net edge)
+  // Prefer multi-session institutional buy control over single-day 0% noise when cumLedger is available
   const derivedCumEdgePct = cumBuyCtrlPct != null ? +((cumBuyCtrlPct - 50) * 2).toFixed(1) : null;
-  const netFlowPct = explicitNetFlowPct ?? derivedCumEdgePct;
+  const netFlowPct = derivedCumEdgePct ?? explicitNetFlowPct;
   const isVetoFlow = Boolean(orderFlowVeto?.isVetoed);
 
   let flowGate = {
