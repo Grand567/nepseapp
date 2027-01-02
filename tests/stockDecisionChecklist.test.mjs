@@ -74,3 +74,33 @@ test('evaluateFiveGateBuyChecklist vetoes loss-makers, high NPL, high churn, and
   assert.equal(cleanLive.overallStatus, 'READY');
   assert.equal(cleanLive.passCount, 5);
 });
+
+test('evaluateFiveGateBuyChecklist unwraps object stopLoss/target1 levels and derives multi-session cumLedger buy control', () => {
+  const res = evaluateFiveGateBuyChecklist({
+    stock: { symbol: 'GBBL', sector: 'Development Banks', ltp: 410.3 },
+    fundamentals: { eps: 14.5, npl: 4.81, car: 12.84 },
+    cumLedger: {
+      topAccumulators: [{ broker: 17, buyVol: 45000, sellVol: 1415, netQty: 43585 }, { broker: 4, buyVol: 12000, sellVol: 295, netQty: 11705 }],
+      topDistributors: [{ broker: 43, buyVol: 1000, sellVol: 11948, netQty: -10948 }, { broker: 42, buyVol: 500, sellVol: 10051, netQty: -9551 }],
+    },
+    entryExitPlan: {
+      levels: {
+        stopLoss: { price: 391.2, pct: 4.7 },
+        target1: { price: 451.3, pct: 10.0 },
+      },
+    },
+    isMarketOpenNow: false,
+  });
+
+  const fund = res.gates.find((g) => g.id === 'fundamentals');
+  const flow = res.gates.find((g) => g.id === 'broker_dominance');
+  const tech = res.gates.find((g) => g.id === 'technicals');
+
+  assert.equal(fund.status, 'CAUTION');
+  assert.ok(fund.summary.includes('NPL 4.81%'));
+  assert.equal(flow.status, 'PASS');
+  assert.ok(flow.summary.includes('Buy Ctrl'));
+  assert.equal(tech.status, 'PASS');
+  assert.ok(tech.summary.includes('2.15:1'));
+  assert.ok(res.sizing1L && res.sizing1L.kitta === 50);
+});
