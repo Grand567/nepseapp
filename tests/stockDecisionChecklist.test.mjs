@@ -7,6 +7,7 @@ import {
   evaluateFiveGateBuyChecklist,
 } from '../src/utils/stockDecisionChecklist.js';
 import { isLockInSupplyCliffTrap } from '../src/utils/scanners.js';
+import { evaluateNrbRegulatorySafety } from '../src/utils/quantEngine.js';
 
 test('computeRiskPositionSize enforces 1% risk and 10-kitta NEPSE lots', () => {
   // Entry 400, SL 380 -> risk/share = 20. On Rs. 1,00,000, 1% risk = Rs. 1,000 -> 50 kitta
@@ -127,4 +128,17 @@ test('isLockInSupplyCliffTrap preserves daysRemaining for VLUCL/UHEWA parity in 
   const lockGate = res.gates.find((g) => g.id === 'lockin');
   assert.equal(lockGate.status, 'VETO');
   assert.ok(lockGate.summary.includes('8d'));
+});
+
+test('evaluateNrbRegulatorySafety requires core NPL+CAR without marking verified BFIs as Unverified when cdRatio is absent', () => {
+  const verified = evaluateNrbRegulatorySafety({ sector: 'Commercial Banks', npl: 3.8, car: 12.6, roe: 13.28 });
+  assert.equal(verified.isBfi, true);
+  assert.equal(verified.hasCoreSolvency, true);
+  assert.equal(verified.passSafetyGate, true);
+  assert.notEqual(verified.dividendRisk, 'Unverified / Data Unavailable');
+
+  const unverified = evaluateNrbRegulatorySafety({ sector: 'Commercial Banks', npl: null, car: null });
+  assert.equal(unverified.hasCoreSolvency, false);
+  assert.equal(unverified.passSafetyGate, false);
+  assert.equal(unverified.dividendRisk, 'Unverified / Data Unavailable');
 });

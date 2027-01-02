@@ -339,11 +339,15 @@ export default function SmartMoneyPlayersService({ initialMode = 'players-choice
                   </td>
                   <td className="px-3 py-2.5 text-center">
                     {c.corneringRisk === 'HIGH_CORNERING_RISK' ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-300 border border-rose-500/40">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-300 border border-rose-500/40 whitespace-nowrap">
                         <ShieldAlert className="w-3 h-3" /> Cornered
                       </span>
+                    ) : c.corneringRisk === 'INSTITUTIONAL_CONCENTRATION' ? (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-500/15 text-sky-300 border border-sky-500/35 whitespace-nowrap">
+                        Focused Inst.
+                      </span>
                     ) : (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 whitespace-nowrap">
                         Institutional
                       </span>
                     )}
