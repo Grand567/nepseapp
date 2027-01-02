@@ -4797,6 +4797,7 @@ export default function StockDetailModal({
                   cumLedger,
                   orderFlowVeto: overviewOrderFlowVeto,
                   entryExitPlan,
+                  horizonTargets,
                   marketDepth,
                   isMarketOpenNow: isMarketOpen(),
                   lockInDaysRemaining: lockCheck?.daysRemaining ?? null,

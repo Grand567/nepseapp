@@ -317,8 +317,18 @@ function TechnicalEdgeContent({
         {(() => {
           const px = Number(report.ltp || 0);
           if (!(px > 0)) return null;
-          const supports = (report.levels?.supports || []).map((s) => Number(s?.price ?? s)).filter((v) => Number.isFinite(v) && v > 0 && v <= px).sort((a, b) => b - a);
-          const resistances = (report.levels?.resistances || []).map((r) => Number(r?.price ?? r)).filter((v) => Number.isFinite(v) && v > px).sort((a, b) => a - b);
+          const rawSups = [
+            ...(report.levels?.support || report.levels?.supports || []),
+            report.levels?.pivots?.s1,
+            report.levels?.pivots?.s2,
+          ];
+          const rawRess = [
+            ...(report.levels?.resistance || report.levels?.resistances || []),
+            report.levels?.pivots?.r1,
+            report.levels?.pivots?.r2,
+          ];
+          const supports = rawSups.map((s) => Number(s?.price ?? s?.level ?? s)).filter((v) => Number.isFinite(v) && v > 0 && v <= px).sort((a, b) => b - a);
+          const resistances = rawRess.map((r) => Number(r?.price ?? r?.level ?? r)).filter((v) => Number.isFinite(v) && v > px).sort((a, b) => a - b);
           const nearSup = supports[0] ?? null;
           const nearRes = resistances[0] ?? null;
           if (!nearSup && !nearRes) return null;

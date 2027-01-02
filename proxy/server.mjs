@@ -4051,6 +4051,18 @@ export async function getStockDetailInternal(symbol, forceRefresh = false) {
       detail.sharesOutstanding = canonicalShares;
     }
 
+    // Backfill missing NPL / CAR / EPS / BookValue from SQLite scrip_fundamentals so Overview & Fundamentals stay in 100% parity
+    try {
+      const sqlFund = db.prepare('SELECT eps_ttm, book_value_per_share, roe_pct, npl_pct, car_pct FROM scrip_fundamentals WHERE UPPER(symbol) = ? LIMIT 1').get(symbol);
+      if (sqlFund) {
+        if ((detail.npl == null || detail.npl === '') && sqlFund.npl_pct != null) detail.npl = Number(sqlFund.npl_pct);
+        if ((detail.car == null || detail.car === '') && sqlFund.car_pct != null) detail.car = Number(sqlFund.car_pct);
+        if (!detail.eps && sqlFund.eps_ttm != null) detail.eps = Number(sqlFund.eps_ttm);
+        if (!detail.bookValue && sqlFund.book_value_per_share != null) detail.bookValue = Number(sqlFund.book_value_per_share);
+        if (!detail.roe && sqlFund.roe_pct != null) detail.roe = Number(sqlFund.roe_pct);
+      }
+    } catch (_) {}
+
     if (detail.pe === 0 && detail.eps > 0 && detail.marketPrice > 0) {
       detail.pe = Number((detail.marketPrice / detail.eps).toFixed(2));
     }

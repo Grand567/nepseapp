@@ -79,6 +79,7 @@ export function evaluateFiveGateBuyChecklist({
   cumLedger = null,
   orderFlowVeto = null,
   entryExitPlan = null,
+  horizonTargets = null,
   marketDepth = null,
   isMarketOpenNow = false,
   lockInDaysRemaining = null,
@@ -89,9 +90,9 @@ export function evaluateFiveGateBuyChecklist({
   const ltp = toNum(stock?.ltp ?? stock?.closePrice ?? stock?.close);
 
   // ── Gate 1: Fundamentals (EPS, NPL, CAR, P/E) ──────────────────────────
-  const eps = toNum(fundamentals?.eps ?? stock?.eps);
-  const npl = toNum(fundamentals?.npl ?? stock?.npl);
-  const car = toNum(fundamentals?.car ?? fundamentals?.capitalAdequacyRatio ?? stock?.car);
+  const eps = toNum(fundamentals?.eps ?? fundamentals?.epsTtm ?? fundamentals?.eps_ttm ?? stock?.eps);
+  const npl = toNum(fundamentals?.npl ?? fundamentals?.npl_pct ?? stock?.npl ?? stock?.npl_pct);
+  const car = toNum(fundamentals?.car ?? fundamentals?.car_pct ?? fundamentals?.capitalAdequacyRatio ?? stock?.car ?? stock?.car_pct);
   const pe = (eps != null && eps > 0 && ltp != null && ltp > 0)
     ? +(ltp / eps).toFixed(1)
     : toNum(fundamentals?.pe ?? stock?.pe);
@@ -125,13 +126,28 @@ export function evaluateFiveGateBuyChecklist({
   }
 
   // ── Gate 2: Smart Money Flow & Churn ───────────────────────────────────
+  const cumAcc = Array.isArray(cumLedger?.topAccumulators) ? cumLedger.topAccumulators : [];
+  const cumDist = Array.isArray(cumLedger?.topDistributors) ? cumLedger.topDistributors : [];
+  const hasCumFlow = cumAcc.length > 0 || cumDist.length > 0;
+  const cumTopBuyNet = cumAcc.slice(0, 5).reduce((a, b) => a + Math.max(0, Number(b?.netQty ?? b?.netVol ?? 0)), 0);
+  const cumTopSellNet = cumDist.slice(0, 5).reduce((a, b) => a + Math.abs(Number(b?.netQty ?? b?.netVol ?? 0)), 0);
+  const cumBuyCtrlPct = (cumTopBuyNet + cumTopSellNet) > 0
+    ? +((cumTopBuyNet / (cumTopBuyNet + cumTopSellNet)) * 100).toFixed(1)
+    : null;
+  const cumChurnPct = hasCumFlow
+    ? computeTopBrokerChurnPct([...cumAcc.slice(0, 5), ...cumDist.slice(0, 5)], 5)
+    : null;
+
   const brokersList = Array.isArray(brokerAnalysis?.brokers) ? brokerAnalysis.brokers : [];
-  const churnPct = toNum(brokerAnalysis?.brokerChurnPct) ?? computeTopBrokerChurnPct(brokersList, 5);
-  const netFlowPct = toNum(
+  const churnPct = toNum(brokerAnalysis?.brokerChurnPct) ?? cumChurnPct ?? computeTopBrokerChurnPct(brokersList, 5);
+  const explicitNetFlowPct = toNum(
     cumLedger?.netFlowPct ??
     brokerAnalysis?.smartMoneyNetFlowPct ??
     brokerAnalysis?.netFlowPct
   );
+  // Normalize cumulative buy control (50% = 0% balanced, 61.8% = +23.6% net edge)
+  const derivedCumEdgePct = cumBuyCtrlPct != null ? +((cumBuyCtrlPct - 50) * 2).toFixed(1) : null;
+  const netFlowPct = explicitNetFlowPct ?? derivedCumEdgePct;
   const isVetoFlow = Boolean(orderFlowVeto?.isVetoed);
 
   let flowGate = {
@@ -147,14 +163,16 @@ export function evaluateFiveGateBuyChecklist({
   } else if (churnPct != null && churnPct >= 45) {
     flowGate = { ...flowGate, status: 'VETO', summary: `High Churn (${churnPct}% ≥ 45%)` };
   } else if (netFlowPct != null && netFlowPct <= -10) {
-    flowGate = { ...flowGate, status: 'VETO', summary: `Net Outflow (${netFlowPct.toFixed(0)}%)` };
+    flowGate = { ...flowGate, status: 'VETO', summary: cumBuyCtrlPct != null ? `Sell Ctrl ${(100 - cumBuyCtrlPct).toFixed(0)}%` : `Net Outflow (${netFlowPct.toFixed(0)}%)` };
   } else if (churnPct != null && churnPct >= 35) {
     flowGate = { ...flowGate, status: 'CAUTION', summary: `Elevated Churn (${churnPct}%)` };
   } else if (netFlowPct != null && netFlowPct >= 5) {
     flowGate = {
       ...flowGate,
       status: 'PASS',
-      summary: `Accum +${netFlowPct.toFixed(0)}%${churnPct != null ? ` · Churn ${churnPct}%` : ''}`,
+      summary: cumBuyCtrlPct != null
+        ? `Buy Ctrl ${cumBuyCtrlPct}%${churnPct != null ? ` · Churn ${churnPct}%` : ''}`
+        : `Accum +${netFlowPct.toFixed(0)}%${churnPct != null ? ` · Churn ${churnPct}%` : ''}`,
     };
   } else if (netFlowPct != null || churnPct != null) {
     flowGate = {
@@ -165,8 +183,9 @@ export function evaluateFiveGateBuyChecklist({
   }
 
   // ── Gate 3: Technical Structure & Net R:R ──────────────────────────────
-  const sl = toNum(entryExitPlan?.levels?.stopLoss);
-  const t1 = toNum(entryExitPlan?.levels?.target1);
+  const unwrapPrice = (v) => toNum(typeof v === 'object' && v !== null ? (v.price ?? v.value ?? v.level) : v);
+  const sl = unwrapPrice(entryExitPlan?.levels?.stopLoss) ?? unwrapPrice(horizonTargets?.stopLoss) ?? unwrapPrice(entryExitPlan?.stopLoss);
+  const t1 = unwrapPrice(entryExitPlan?.levels?.target1) ?? unwrapPrice(horizonTargets?.target1) ?? unwrapPrice(entryExitPlan?.target1);
   const rawRr = toNum(entryExitPlan?.netRR ?? entryExitPlan?.riskRewardRatio ?? entryExitPlan?.rrr);
   const derivedRr = (ltp != null && sl != null && t1 != null && ltp > sl && t1 > ltp)
     ? +((t1 - ltp) / (ltp - sl)).toFixed(2)
