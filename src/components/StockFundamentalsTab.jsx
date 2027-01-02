@@ -366,6 +366,70 @@ export default function StockFundamentalsTab({ stock = {}, fundamentals = {}, pe
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {/* ── 10-Second Fundamental Veto Bar (Instant PASS / CAUTION / VETO) ── */}
+      {(() => {
+        const baseCar = toNullNum(latestQ?.car ?? safeFund.car ?? safeFund.capitalAdequacyRatio ?? safeStock.car);
+        const vetoes = [];
+        const cautions = [];
+        if (baseEps != null && baseEps <= 0) vetoes.push(`Negative EPS (${baseEps.toFixed(1)})`);
+        if (isBank && baseNpl != null && baseNpl > 5.0) vetoes.push(`High NPL (${baseNpl.toFixed(2)}% > 5%)`);
+        if (isBank && baseCar != null && baseCar > 0 && baseCar < 11.5) vetoes.push(`Low CAR (${baseCar.toFixed(1)}% < 11.5%)`);
+        if (vetoes.length === 0) {
+          if (isBank && baseNpl != null && baseNpl > 3.5) cautions.push(`Watch NPL (${baseNpl.toFixed(2)}%)`);
+          if (basePe != null && basePe > 45) cautions.push(`Rich P/E (${basePe.toFixed(1)}x)`);
+        }
+        const status = vetoes.length > 0 ? 'VETO' : cautions.length > 0 ? 'CAUTION' : baseEps != null ? 'PASS' : 'PENDING';
+        const palette = status === 'VETO'
+          ? { bg: 'rgba(244,63,94,0.12)', border: 'rgba(244,63,94,0.45)', text: '#fb7185', title: `FUNDAMENTAL VETO — ${vetoes.join(' · ')}` }
+          : status === 'CAUTION'
+            ? { bg: 'rgba(245,158,11,0.12)', border: 'rgba(245,158,11,0.40)', text: '#fbbf24', title: `CAUTION — ${cautions.join(' · ')}` }
+            : status === 'PASS'
+              ? { bg: 'rgba(16,185,129,0.10)', border: 'rgba(16,185,129,0.38)', text: '#34d399', title: 'FUNDAMENTALS PASS — Profitable & Solvency Clear' }
+              : { bg: 'rgba(148,163,184,0.08)', border: 'rgba(148,163,184,0.25)', text: '#94a3b8', title: 'Awaiting Quarterly Filing Metrics' };
+        return (
+          <div style={{
+            background: palette.bg,
+            border: `1px solid ${palette.border}`,
+            borderRadius: 14,
+            padding: '10px 14px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8
+          }}>
+            <div style={{ fontSize: 12, fontWeight: 900, color: palette.text, letterSpacing: '0.02em' }}>
+              {palette.title}
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, fontSize: 11.5, fontFamily: 'var(--font-mono)' }}>
+              <span style={{ padding: '2px 8px', borderRadius: 7, background: 'rgba(15,23,42,0.75)', color: baseEps != null && baseEps <= 0 ? '#fb7185' : '#e2e8f0' }}>
+                EPS: <strong>{baseEps != null ? `Rs. ${baseEps.toFixed(2)}` : '—'}</strong>
+              </span>
+              <span style={{ padding: '2px 8px', borderRadius: 7, background: 'rgba(15,23,42,0.75)', color: '#e2e8f0' }}>
+                P/E: <strong>{basePe != null && basePe > 0 ? `${basePe.toFixed(1)}x` : '—'}</strong>
+                {sectorBench?.medianPE ? <span style={{ color: '#94a3b8' }}> (Sec {Number(sectorBench.medianPE).toFixed(0)}x)</span> : null}
+              </span>
+              <span style={{ padding: '2px 8px', borderRadius: 7, background: 'rgba(15,23,42,0.75)', color: '#e2e8f0' }}>
+                PBV: <strong>{basePb != null && basePb > 0 ? `${basePb.toFixed(2)}x` : '—'}</strong>
+              </span>
+              <span style={{ padding: '2px 8px', borderRadius: 7, background: 'rgba(15,23,42,0.75)', color: '#e2e8f0' }}>
+                ROE: <strong>{baseRoe != null ? `${baseRoe.toFixed(1)}%` : '—'}</strong>
+              </span>
+              {isBank && (
+                <>
+                  <span style={{ padding: '2px 8px', borderRadius: 7, background: 'rgba(15,23,42,0.75)', color: baseNpl != null && baseNpl > 5 ? '#fb7185' : '#e2e8f0' }}>
+                    NPL: <strong>{baseNpl != null ? `${baseNpl.toFixed(2)}%` : '—'}</strong>
+                  </span>
+                  {baseCar != null && (
+                    <span style={{ padding: '2px 8px', borderRadius: 7, background: 'rgba(15,23,42,0.75)', color: baseCar < 11.5 ? '#fb7185' : '#34d399' }}>
+                      CAR: <strong>{baseCar.toFixed(1)}%</strong>
+                    </span>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
       {/* ── Share Hub 4 Fundamental Sub-Tabs: Overview | Reports | Stock Vs Industry ⭐ | Compare ── */}
       <div style={{
         display: 'flex',

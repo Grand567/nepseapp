@@ -23,11 +23,11 @@ interface PromoterStock {
   riskLevel: 'Low' | 'Medium' | 'High';
 }
 
-export function PromoterSharesService() {
+export function PromoterSharesService({ onSelectStock }: { onSelectStock?: (stock: any) => void } = {}) {
   const [stocks, setStocks] = useState<PromoterStock[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [selectedFilter, setSelectedFilter] = useState<'all' | 'critical' | 'locked' | 'expiring' | 'high_float'>('all');
+  const [selectedFilter, setSelectedFilter] = useState<'all' | 'critical' | 'safe' | 'locked' | 'expiring' | 'high_float'>('all');
 
   useEffect(() => {
     let isMounted = true;
@@ -186,6 +186,7 @@ export function PromoterSharesService() {
       const matchSearch = !search || s.symbol.toLowerCase().includes(search.toLowerCase()) || s.name.toLowerCase().includes(search.toLowerCase());
       if (!matchSearch) return false;
       if (selectedFilter === 'critical') return s.lockInStatus === 'Critical Supply Shock';
+      if (selectedFilter === 'safe') return s.lockInStatus === 'Unlocked' || s.lockInStatus === 'Locked';
       if (selectedFilter === 'locked') return s.lockInStatus === 'Locked';
       if (selectedFilter === 'expiring') return s.lockInStatus === 'Expiring Soon' || s.lockInStatus === 'Critical Supply Shock';
       if (selectedFilter === 'high_float') return s.publicPct != null && s.publicPct >= 40;
@@ -235,10 +236,11 @@ export function PromoterSharesService() {
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
         {[
           { id: 'all', label: `All Scrips (${stocks.length})` },
-          { id: 'critical', label: `🚨 Critical Shock ≤60D (${criticalCount})` },
-          { id: 'expiring', label: `⚠️ Expiring ≤90D (${expiringCount})` },
-          { id: 'locked', label: '🔒 Fully Locked Promoters' },
-          { id: 'high_float', label: '📊 High Public Float (>40%)' },
+          { id: 'critical', label: `Critical Shock ≤60D (${criticalCount})` },
+          { id: 'safe', label: 'Safe to Buy (>90D / Unlocked)' },
+          { id: 'expiring', label: `Expiring ≤90D (${expiringCount})` },
+          { id: 'locked', label: 'Locked Promoters' },
+          { id: 'high_float', label: 'High Public Float (>40%)' },
         ].map((tab) => (
           <button
             key={tab.id}
@@ -277,9 +279,20 @@ export function PromoterSharesService() {
             </thead>
             <tbody className="divide-y divide-slate-800/40 font-mono">
               {filteredStocks.map((s) => (
-                <tr key={s.symbol} className="transition hover:bg-slate-900/40">
+                <tr
+                  key={s.symbol}
+                  onClick={() => onSelectStock?.({ symbol: s.symbol, name: s.name, sector: s.sector, ltp: s.ltp })}
+                  className={`transition hover:bg-slate-900/60 ${onSelectStock ? 'cursor-pointer' : ''}`}
+                >
                   <td className="p-2.5 sm:p-3">
-                    <div className="font-bold text-white text-sm tracking-wide">{s.symbol}</div>
+                    <div className="font-bold text-white text-sm tracking-wide flex items-center gap-1.5">
+                      <span>{s.symbol}</span>
+                      {s.daysRemaining > 0 && s.daysRemaining <= 45 && (
+                        <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-rose-600/30 text-rose-300 border border-rose-500/50">
+                          VETO
+                        </span>
+                      )}
+                    </div>
                     <div className="text-[10px] text-slate-400 font-sans truncate max-w-[110px] sm:max-w-[170px]">{s.name}</div>
                   </td>
                   <td className="p-2.5 sm:p-3 text-center font-sans whitespace-nowrap">

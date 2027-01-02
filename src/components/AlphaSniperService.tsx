@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { Crosshair, RefreshCw, ShieldCheck, Search, AlertTriangle, CheckCircle2, XCircle } from 'lucide-react';
 import { fetchAlphaSniperPicks, fetchAlphaSymbolScan } from '../utils/servicesApi';
+import { computeRiskPositionSize } from '../utils/stockDecisionChecklist';
 import LoadingShimmerBar from './LoadingShimmerBar';
 
 interface Props {
@@ -182,6 +183,23 @@ export default function AlphaSniperService({ onSelectStock, stocks = [] }: Props
               </span>
             ))}
           </div>
+
+          {(() => {
+            const s1 = computeRiskPositionSize(primary.ltp, primary.executionPlan?.slPrice, 100000, 1.0);
+            const s5 = computeRiskPositionSize(primary.ltp, primary.executionPlan?.slPrice, 500000, 1.0);
+            if (!s1 || s1.kitta <= 0) return null;
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-950/90 border border-emerald-500/25 text-[11px] font-mono">
+                <span className="text-slate-300 font-sans font-bold">1% Risk Position Size (10-kitta lots):</span>
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="text-emerald-300 font-bold">Rs. 1L → {s1.kitta} kitta (Max Loss Rs. {s1.maxRiskNpr.toLocaleString()})</span>
+                  {s5 && s5.kitta > 0 && (
+                    <span className="text-sky-300 font-bold">Rs. 5L → {s5.kitta} kitta</span>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </div>
       ) : !loading && (
         <div className="bg-slate-900/90 border border-amber-500/30 rounded-xl p-4 space-y-2">

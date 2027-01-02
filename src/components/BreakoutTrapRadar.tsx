@@ -42,6 +42,7 @@ export function BreakoutTrapRadar({
   const activeDate = String(propSelectedDate || propDate || '').trim();
   const [activeTab, setActiveTab] = useState<'scanner' | 'audit' | 'playbook'>('scanner');
   const [selectedFilter, setSelectedFilter] = useState<string>('ALL');
+  const [cleanLiquidOnly, setCleanLiquidOnly] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedStockSymbol, setSelectedStockSymbol] = useState(initialSymbol || 'NABIL');
   const [loading, setLoading] = useState(true);
@@ -174,6 +175,17 @@ export function BreakoutTrapRadar({
       list = list.filter((s) => s.breakoutEval.t2Hazard === '💤 PRE_BREAKOUT_COIL');
     }
 
+    if (cleanLiquidOnly) {
+      list = list.filter((s) => {
+        const epsVal = s.eps != null && s.eps !== '' ? Number(s.eps) : null;
+        const volVal = Number(s.volume || 0);
+        if (epsVal != null && Number.isFinite(epsVal) && epsVal <= 0) return false;
+        if (volVal > 0 && volVal < 5000) return false;
+        if (s.exitSafety.exitTrapScore >= 75 || s.breakoutEval.bullTrapProbability >= 55) return false;
+        return true;
+      });
+    }
+
     return list.sort((a, b) => {
       if (sortBy === 'quality') return b.breakoutEval.qualityScore - a.breakoutEval.qualityScore;
       if (sortBy === 'trapProb') return b.breakoutEval.bullTrapProbability - a.breakoutEval.bullTrapProbability;
@@ -182,7 +194,7 @@ export function BreakoutTrapRadar({
       if (sortBy === 'rvol') return b.breakoutEval.rvol - a.breakoutEval.rvol;
       return 0;
     });
-  }, [analyzedStocks, searchQuery, selectedFilter, sortBy]);
+  }, [analyzedStocks, searchQuery, selectedFilter, cleanLiquidOnly, sortBy]);
 
   // Active stock for Deep Audit
   const activeStock = useMemo(() => {
@@ -339,6 +351,18 @@ export function BreakoutTrapRadar({
 
             {/* Filter Buttons */}
             <div className="flex items-center gap-1 overflow-x-auto pb-1 md:pb-0 scrollbar-none">
+              <button
+                type="button"
+                onClick={() => setCleanLiquidOnly(v => !v)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-colors border ${
+                  cleanLiquidOnly
+                    ? 'bg-emerald-600 text-white border-emerald-400 shadow'
+                    : 'bg-slate-950/60 text-emerald-300 border-emerald-500/35 hover:border-emerald-400'
+                }`}
+                title="Exclude loss-makers (EPS <= 0), thin-liquidity (<5k vol), and bull traps"
+              >
+                {cleanLiquidOnly ? '✓ Clean & Liquid' : 'Clean & Liquid'}
+              </button>
               {[
                 { id: 'ALL', label: 'All' },
                 { id: 'RETEST', label: '🟢 Prime Retest', color: 'emerald' },

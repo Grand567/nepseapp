@@ -113,6 +113,7 @@ import StockTradersZoneStrip from './StockTradersZoneStrip';
 import { BrokerSmartMoneyCard } from './stock/BrokerSmartMoneyCard';
 import MarketDepthDecisionDesk from './stock/MarketDepthDecisionDesk';
 import { isLockInSupplyCliffTrap } from '../utils/scanners';
+import { evaluateFiveGateBuyChecklist } from '../utils/stockDecisionChecklist';
 import { AiGuruQuantitativeCard } from './AiGuruQuantitativeCard';
 import { runAiQuantitativeAssessment } from '../services/aiGuru/runAiQuantitativeAssessment';
 
@@ -4786,6 +4787,104 @@ export default function StockDetailModal({
                   }, 120);
                 }}
               />
+              {/* ── 0. Unified 5-Gate Buy Readiness Card (1-Tap Jump to Core Tabs) ── */}
+              {(() => {
+                const lockCheck = isLockInSupplyCliffTrap(d?.symbol, d);
+                const checklist = evaluateFiveGateBuyChecklist({
+                  stock: d,
+                  fundamentals: rawFundamentalsForHub || d,
+                  brokerAnalysis: realBrokerAnalysis || d?.realBrokerAnalysis || null,
+                  cumLedger,
+                  orderFlowVeto: overviewOrderFlowVeto,
+                  entryExitPlan,
+                  marketDepth,
+                  isMarketOpenNow: isMarketOpen(),
+                  lockInDaysRemaining: lockCheck?.daysRemaining ?? null,
+                  isOverextended,
+                });
+                const toneMap = {
+                  emerald: { bg: 'rgba(16,185,129,0.10)', border: 'rgba(16,185,129,0.40)', text: '#34d399' },
+                  rose: { bg: 'rgba(244,63,94,0.12)', border: 'rgba(244,63,94,0.45)', text: '#fb7185' },
+                  amber: { bg: 'rgba(245,158,11,0.11)', border: 'rgba(245,158,11,0.42)', text: '#fbbf24' },
+                  sky: { bg: 'rgba(56,189,248,0.10)', border: 'rgba(56,189,248,0.38)', text: '#38bdf8' },
+                  slate: { bg: 'rgba(148,163,184,0.08)', border: 'rgba(148,163,184,0.28)', text: '#cbd5e1' },
+                };
+                const topPal = toneMap[checklist.overallTone] || toneMap.slate;
+                const gateStyle = (st) => {
+                  if (st === 'PASS') return { bg: 'rgba(16,185,129,0.12)', border: 'rgba(16,185,129,0.35)', color: '#34d399', tag: 'PASS' };
+                  if (st === 'VETO') return { bg: 'rgba(244,63,94,0.14)', border: 'rgba(244,63,94,0.45)', color: '#fb7185', tag: 'VETO' };
+                  if (st === 'CAUTION') return { bg: 'rgba(245,158,11,0.12)', border: 'rgba(245,158,11,0.38)', color: '#fbbf24', tag: 'WARN' };
+                  if (st === 'WAIT') return { bg: 'rgba(56,189,248,0.10)', border: 'rgba(56,189,248,0.32)', color: '#38bdf8', tag: 'LIVE' };
+                  return { bg: 'rgba(148,163,184,0.08)', border: 'rgba(148,163,184,0.22)', color: '#94a3b8', tag: 'SYNC' };
+                };
+                return (
+                  <div style={{
+                    background: '#0e1525',
+                    border: `1px solid ${topPal.border}`,
+                    borderRadius: 14,
+                    padding: '12px 14px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10
+                  }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 11, fontWeight: 900, letterSpacing: '0.05em', color: '#94a3b8', textTransform: 'uppercase' }}>
+                          5-Gate Buy Readiness
+                        </span>
+                        <span style={{
+                          background: topPal.bg,
+                          border: `1px solid ${topPal.border}`,
+                          color: topPal.text,
+                          borderRadius: 999,
+                          padding: '2px 9px',
+                          fontSize: 11,
+                          fontWeight: 800
+                        }}>
+                          {checklist.overallLabel}
+                        </span>
+                      </div>
+                      {checklist.sizing1L && checklist.sizing1L.kitta > 0 && (
+                        <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: '#cbd5e1', fontWeight: 700 }}>
+                          1% Risk Size: <strong style={{ color: '#34d399' }}>1L→{checklist.sizing1L.kitta}k</strong>
+                          {checklist.sizing5L?.kitta > 0 ? <> · <strong style={{ color: '#38bdf8' }}>5L→{checklist.sizing5L.kitta}k</strong></> : null}
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))', gap: 6 }}>
+                      {checklist.gates.map((g) => {
+                        const gs = gateStyle(g.status);
+                        return (
+                          <button
+                            key={g.id}
+                            type="button"
+                            onClick={() => setActiveTab(g.targetTab)}
+                            style={{
+                              textAlign: 'left',
+                              background: gs.bg,
+                              border: `1px solid ${gs.border}`,
+                              borderRadius: 10,
+                              padding: '7px 9px',
+                              cursor: 'pointer',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 2
+                            }}
+                          >
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
+                              <span style={{ fontSize: 10.5, fontWeight: 800, color: '#e2e8f0' }}>{g.label}</span>
+                              <span style={{ fontSize: 9.5, fontWeight: 900, color: gs.color, fontFamily: 'var(--font-mono)' }}>{gs.tag}</span>
+                            </div>
+                            <span style={{ fontSize: 10.5, color: gs.color, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                              {g.summary}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
               {/* ── 1. Hero Quote & Key Badges Card ── */}
               <div style={{
                 background: '#111827',

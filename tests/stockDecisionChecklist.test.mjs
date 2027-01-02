@@ -1,0 +1,76 @@
+// tests/stockDecisionChecklist.test.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  computeRiskPositionSize,
+  computeTopBrokerChurnPct,
+  evaluateFiveGateBuyChecklist,
+} from '../src/utils/stockDecisionChecklist.js';
+
+test('computeRiskPositionSize enforces 1% risk and 10-kitta NEPSE lots', () => {
+  // Entry 400, SL 380 -> risk/share = 20. On Rs. 1,00,000, 1% risk = Rs. 1,000 -> 50 kitta
+  const s1 = computeRiskPositionSize(400, 380, 100000, 1.0);
+  assert.equal(s1.kitta, 50);
+  assert.equal(s1.maxRiskNpr, 1000);
+  assert.equal(s1.capitalDeployed, 20000);
+
+  // Breached stop-loss returns null
+  assert.equal(computeRiskPositionSize(400, 410, 100000, 1.0), null);
+});
+
+test('computeTopBrokerChurnPct distinguishes clean accumulation from wash churn', () => {
+  const clean = [
+    { buyVol: 10000, sellVol: 500 },
+    { buyVol: 8000, sellVol: 1000 },
+  ];
+  assert.ok(computeTopBrokerChurnPct(clean, 5) < 15);
+
+  const churny = [
+    { buyVol: 10000, sellVol: 8500 },
+    { buyVol: 9000, sellVol: 7500 },
+  ];
+  assert.ok(computeTopBrokerChurnPct(churny, 5) > 80);
+});
+
+test('evaluateFiveGateBuyChecklist vetoes loss-makers, high NPL, high churn, and 45D lock-in cliffs', () => {
+  // 1. Loss-maker + lock-in cliff -> hard VETO
+  const bad = evaluateFiveGateBuyChecklist({
+    stock: { symbol: 'SINDU', sector: 'Development Banks', ltp: 340 },
+    fundamentals: { eps: -44.59, npl: 8.2 },
+    brokerAnalysis: { brokers: [{ buyVol: 10000, sellVol: 6000 }] }, // 60% churn
+    entryExitPlan: { levels: { stopLoss: 320, target1: 380 }, netRR: 2.0 },
+    isMarketOpenNow: false,
+    lockInDaysRemaining: 25,
+  });
+  assert.equal(bad.overallStatus, 'VETO');
+  assert.equal(bad.gates.find((g) => g.id === 'fundamentals').status, 'VETO');
+  assert.equal(bad.gates.find((g) => g.id === 'broker_dominance').status, 'VETO');
+  assert.equal(bad.gates.find((g) => g.id === 'lockin').status, 'VETO');
+
+  // 2. Clean profitable stock after-hours -> WAIT_OPEN (honest about closed market depth)
+  const cleanClosed = evaluateFiveGateBuyChecklist({
+    stock: { symbol: 'GBBL', sector: 'Development Banks', ltp: 400 },
+    fundamentals: { eps: 14.5, npl: 2.8, car: 12.6 },
+    brokerAnalysis: { smartMoneyNetFlowPct: 18.5, brokers: [{ buyVol: 12000, sellVol: 1200 }] },
+    entryExitPlan: { levels: { stopLoss: 380, target1: 445 }, netRR: 2.1 },
+    isMarketOpenNow: false,
+    lockInDaysRemaining: null,
+  });
+  assert.equal(cleanClosed.overallStatus, 'WAIT_OPEN');
+  assert.equal(cleanClosed.vetoCount, 0);
+  assert.equal(cleanClosed.passCount, 4);
+  assert.equal(cleanClosed.sizing1L.kitta, 50);
+
+  // 3. Clean profitable stock during live market with OBIR >= 1.1 -> READY
+  const cleanLive = evaluateFiveGateBuyChecklist({
+    stock: { symbol: 'GBBL', sector: 'Development Banks', ltp: 400 },
+    fundamentals: { eps: 14.5, npl: 2.8, car: 12.6 },
+    brokerAnalysis: { smartMoneyNetFlowPct: 18.5, brokers: [{ buyVol: 12000, sellVol: 1200 }] },
+    entryExitPlan: { levels: { stopLoss: 380, target1: 445 }, netRR: 2.1 },
+    marketDepth: { totalBuyQty: 25000, totalSellQty: 15000 },
+    isMarketOpenNow: true,
+    lockInDaysRemaining: 180,
+  });
+  assert.equal(cleanLive.overallStatus, 'READY');
+  assert.equal(cleanLive.passCount, 5);
+});

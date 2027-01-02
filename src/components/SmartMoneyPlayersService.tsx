@@ -40,6 +40,8 @@ export default function SmartMoneyPlayersService({ initialMode = 'players-choice
   const [brokerId, setBrokerId] = useState<string>(initialBrokerId ? String(initialBrokerId) : '58');
   const [sessions, setSessions] = useState<number>(5);
   const [sideTab, setSideTab] = useState<'buy' | 'sell'>('buy');
+  const [cleanOnly, setCleanOnly] = useState<boolean>(false);
+  const [searchTerm, setSearchTerm] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
   const [data, setData] = useState<any>(null);
 
@@ -117,15 +119,39 @@ export default function SmartMoneyPlayersService({ initialMode = 'players-choice
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex bg-slate-950 p-1 rounded-lg border border-slate-800">
             <button type="button" onClick={() => setMode('players-choices')} className={`px-2.5 py-1 rounded-md text-xs font-bold ${mode === 'players-choices' ? 'bg-emerald-600 text-white' : 'text-slate-400'}`}>
-              🏛️ Players Choices
+              Players Choices
             </button>
             <button type="button" onClick={() => setMode('broker-favourites')} className={`px-2.5 py-1 rounded-md text-xs font-bold ${mode === 'broker-favourites' ? 'bg-amber-500 text-slate-950' : 'text-slate-400'}`}>
-              👑 Broker Favourites
+              Broker Favourites
             </button>
             <button type="button" onClick={() => setMode('circuit-setup')} className={`px-2.5 py-1 rounded-md text-xs font-bold ${mode === 'circuit-setup' ? 'bg-rose-600 text-white' : 'text-slate-400'}`}>
-              ⚡ Circuit Setup (±15%)
+              Circuit Setup (±15%)
             </button>
           </div>
+
+          {mode === 'players-choices' && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setCleanOnly(v => !v)}
+                className={`px-2.5 py-1 rounded-md text-xs font-bold border transition cursor-pointer ${
+                  cleanOnly
+                    ? 'bg-emerald-600 border-emerald-400 text-white shadow'
+                    : 'bg-slate-950 border-slate-700 text-emerald-300 hover:border-emerald-500/60'
+                }`}
+                title="Hide high-churn (≥35%) and cornered stocks"
+              >
+                {cleanOnly ? '✓ Clean Institutional (Churn <35%)' : 'Clean Only (Churn <35%)'}
+              </button>
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Filter symbol..."
+                className="w-28 sm:w-36 px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white placeholder-slate-500"
+              />
+            </div>
+          )}
 
           {mode !== 'circuit-setup' && (
             <div className="flex items-center gap-1">
@@ -254,12 +280,26 @@ export default function SmartMoneyPlayersService({ initialMode = 'players-choice
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60">
-              {(data?.choices || []).map((c: any) => (
+              {(data?.choices || [])
+                .filter((c: any) => {
+                  if (searchTerm.trim() && !String(c.symbol || '').toLowerCase().includes(searchTerm.trim().toLowerCase())) return false;
+                  if (cleanOnly) {
+                    if (c.corneringRisk === 'HIGH_CORNERING_RISK') return false;
+                    if (c.brokerChurnPct != null && Number(c.brokerChurnPct) >= 35) return false;
+                  }
+                  return true;
+                })
+                .map((c: any) => (
                 <tr key={c.symbol} onClick={() => handleOpen(c.symbol)} className="hover:bg-slate-800/50 cursor-pointer">
                   <td className="px-3 py-2.5">
-                    <div className="font-black text-white flex items-center gap-1.5">
+                    <div className="font-black text-white flex items-center gap-1.5 flex-wrap">
                       {c.symbol}
                       {c.rsRating != null && <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-sky-500/15 text-sky-300">RS {c.rsRating}</span>}
+                      {c.eps != null && Number.isFinite(Number(c.eps)) && (
+                        <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded ${Number(c.eps) > 0 ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/20 text-rose-300'}`}>
+                          EPS {Number(c.eps).toFixed(1)}
+                        </span>
+                      )}
                     </div>
                     <div className="text-[10px] text-slate-400">Rs. {Number(c.ltp || 0).toFixed(1)} ({c.pChange >= 0 ? '+' : ''}{c.pChange}%)</div>
                   </td>

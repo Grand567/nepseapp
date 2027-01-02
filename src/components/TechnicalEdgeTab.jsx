@@ -312,6 +312,53 @@ function TechnicalEdgeContent({
             <span>· ATR(14): <strong style={{ color: '#F8FAFC' }}>Rs. {report.indicators.atr14} ({report.indicators.atrPct}%)</strong></span>
           )}
         </div>
+
+        {/* Buy-Zone & Distance to Nearest Support / Resistance Strip */}
+        {(() => {
+          const px = Number(report.ltp || 0);
+          if (!(px > 0)) return null;
+          const supports = (report.levels?.supports || []).map((s) => Number(s?.price ?? s)).filter((v) => Number.isFinite(v) && v > 0 && v <= px).sort((a, b) => b - a);
+          const resistances = (report.levels?.resistances || []).map((r) => Number(r?.price ?? r)).filter((v) => Number.isFinite(v) && v > px).sort((a, b) => a - b);
+          const nearSup = supports[0] ?? null;
+          const nearRes = resistances[0] ?? null;
+          if (!nearSup && !nearRes) return null;
+          const supDistPct = nearSup ? +(((px - nearSup) / px) * 100).toFixed(1) : null;
+          const resDistPct = nearRes ? +(((nearRes - px) / px) * 100).toFixed(1) : null;
+          let zoneLabel = 'Mid-Range Setup';
+          let zoneColor = '#38BDF8';
+          if (supDistPct != null && supDistPct <= 3.0 && (resDistPct == null || resDistPct >= 4.0)) {
+            zoneLabel = 'Near Support — High R:R Zone';
+            zoneColor = '#34D399';
+          } else if (resDistPct != null && resDistPct <= 2.2) {
+            zoneLabel = 'Near Overhead Resistance — Wait for Breakout/Pullback';
+            zoneColor = '#FBBF24';
+          }
+          return (
+            <div style={{
+              marginTop: 10,
+              padding: '8px 10px',
+              borderRadius: 10,
+              background: 'rgba(15, 23, 42, 0.72)',
+              border: '1px solid rgba(255,255,255,0.07)',
+              display: 'flex',
+              flexWrap: 'wrap',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 8,
+              fontSize: 11.5,
+            }}>
+              <span style={{ fontWeight: 800, color: zoneColor }}>{zoneLabel}</span>
+              <div style={{ display: 'flex', gap: 10, fontFamily: 'var(--font-mono)', flexWrap: 'wrap' }}>
+                {nearSup != null && (
+                  <span style={{ color: '#34D399' }}>Support: Rs. {fmt(nearSup, 1)} (-{supDistPct}%)</span>
+                )}
+                {nearRes != null && (
+                  <span style={{ color: '#FB7185' }}>Resist: Rs. {fmt(nearRes, 1)} (+{resDistPct}%)</span>
+                )}
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* 2. Inline 3-Month Price Chart with Key Levels Drawn On */}
